@@ -1,0 +1,6 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<MotorWorkbenchTrial version="4" waveVersion="4" name="未命名试验">
+  <group name="抖动对照" repeat="Once" count="1" seconds="3600" finishRound="false">
+    <wave name="720/−360 单轮" mode="Position" shape="恒值" seconds="6" infinite="false" durationUnit="秒" periodUnit="秒" servoCurrent="10" motorCurrent="0" useMotorCurrent="false" motionCurve="平滑正弦" holdAfterRamp="false" timing="给定时长" cycles="1" offset="720" amplitude="-360" frequency="0" phase="0" fraction="1" duty="0.5" easeIn="false" join="false" stepPoints="false" positionCycles="3" action="PositionTimed" arrivalTimeout="30" firstLegSeconds="3" />
+  </group>
+</MotorWorkbenchTrial>

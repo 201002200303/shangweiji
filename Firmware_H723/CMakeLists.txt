@@ -1,0 +1,136 @@
+cmake_minimum_required(VERSION 3.20)
+project(BoardFirmware_H723 LANGUAGES C ASM)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(PROTOCOL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Source/board" CACHE PATH "MotorWorkbench protocol")
+add_library(bench_core src/bench.c src/devices.c src/board_profile.c src/recipe_journal.c src/motor_mailbox.c)
+target_include_directories(bench_core PUBLIC include "${PROTOCOL_DIR}")
+target_link_libraries(bench_core PUBLIC m)
+
+if(NOT CMAKE_CROSSCOMPILING)
+    enable_testing()
+    target_compile_options(bench_core PRIVATE -Wall -Wextra -Werror -pedantic)
+    add_executable(wire_vectors "${PROTOCOL_DIR}/test_vectors.c")
+    target_include_directories(wire_vectors PRIVATE "${PROTOCOL_DIR}")
+    target_compile_options(wire_vectors PRIVATE -Wall -Wextra -Werror -pedantic)
+    add_executable(bench_tests tests/bench_tests.c)
+    target_compile_options(bench_tests PRIVATE -Wall -Wextra -Werror -pedantic)
+    target_link_libraries(bench_tests PRIVATE bench_core)
+    add_executable(recipe_journal_tests tests/recipe_journal_tests.c)
+    target_compile_options(recipe_journal_tests PRIVATE -Wall -Wextra -Werror -pedantic)
+    target_link_libraries(recipe_journal_tests PRIVATE bench_core)
+    add_test(NAME wire_vectors COMMAND wire_vectors "${PROTOCOL_DIR}/vectors.txt")
+    add_test(NAME bench_state_and_devices COMMAND bench_tests "${PROTOCOL_DIR}/vectors.txt")
+    add_test(NAME stream_modes_and_safety COMMAND bench_tests --stream)
+    add_test(NAME recipe_journal COMMAND recipe_journal_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/v220-params-slot.bin")
+else()
+    set(MWB_H723_BOARD "V2" CACHE STRING "Target board revision (V1 or V2)")
+    set_property(CACHE MWB_H723_BOARD PROPERTY STRINGS V1 V2)
+    if(MWB_H723_BOARD STREQUAL "V1")
+        set(FIRMWARE_NAME BoardFirmware_H723_V1-v2.3.0)
+        set(default_usb_root "${CMAKE_CURRENT_SOURCE_DIR}/../三合一测试板_1116/三合一测试板/h7_board_test")
+        set(V1_USB_ROOT "${default_usb_root}" CACHE PATH "V1 reference h7_board_test tree at commit 5f44a3f")
+        set(usb_device "${V1_USB_ROOT}/USB_DEVICE")
+        set(usb_middleware "${V1_USB_ROOT}/Middlewares/ST/STM32_USB_Device_Library")
+        set(usb_inputs
+            "${usb_device}/App/usb_device.c"
+            "${usb_device}/App/usbd_desc.c"
+            "${usb_device}/Target/usbd_conf.c"
+            "${usb_middleware}/Core/Src/usbd_core.c"
+            "${usb_middleware}/Core/Src/usbd_ctlreq.c"
+            "${usb_middleware}/Core/Src/usbd_ioreq.c"
+            "${usb_middleware}/Class/CDC/Src/usbd_cdc.c")
+        set(BOARD_SOURCES h723/h723_v1_ina238.c h723/h723_usb_cdc.c h723/h723_recipe.c h723/h723_flash.c h723/h723_flash_probe.S)
+        foreach(usb_source IN LISTS usb_inputs)
+            get_filename_component(source_name "${usb_source}" NAME)
+            configure_file("${usb_source}" "${CMAKE_CURRENT_BINARY_DIR}/usb/${source_name}" COPYONLY)
+            list(APPEND BOARD_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/usb/${source_name}")
+        endforeach()
+    elseif(MWB_H723_BOARD STREQUAL "V2")
+        set(FIRMWARE_NAME BoardFirmware_H723)
+    else()
+        message(FATAL_ERROR "MWB_H723_BOARD must be V1 or V2.")
+    endif()
+    set(STM32CUBEH7_ROOT "" CACHE PATH "STM32CubeH7 SDK root")
+    set(HAL_DIR "${STM32CUBEH7_ROOT}/Drivers/STM32H7xx_HAL_Driver" CACHE PATH "ST HAL component")
+    set(DEVICE_DIR "${STM32CUBEH7_ROOT}/Drivers/CMSIS/Device/ST/STM32H7xx" CACHE PATH "ST CMSIS device component")
+    set(CMSIS_CORE_DIR "${STM32CUBEH7_ROOT}/Drivers/CMSIS" CACHE PATH "CMSIS Core root containing Include")
+    set(CMSIS_STARTUP_FILE "${DEVICE_DIR}/Source/Templates/gcc/startup_stm32h723xx.s" CACHE FILEPATH "STM32H723 GNU startup source")
+    set(CMSIS_SYSTEM_FILE "${DEVICE_DIR}/Source/Templates/system_stm32h7xx.c" CACHE FILEPATH "STM32H7 CMSIS system source")
+    if(NOT EXISTS "${HAL_DIR}/Inc/stm32h7xx_hal.h" OR
+       NOT EXISTS "${DEVICE_DIR}/Include/stm32h723xx.h" OR NOT EXISTS "${CMSIS_STARTUP_FILE}" OR
+       NOT EXISTS "${CMSIS_SYSTEM_FILE}" OR
+       NOT EXISTS "${CMSIS_CORE_DIR}/Include/core_cm7.h")
+        message(FATAL_ERROR "Provide STM32CubeH7 HAL and CMSIS, or set HAL_DIR, DEVICE_DIR, CMSIS_CORE_DIR, CMSIS_STARTUP_FILE and CMSIS_SYSTEM_FILE.")
+    endif()
+
+    set(CHIP_FLAGS -mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard)
+    set(HAL_COMPONENTS hal hal_cortex hal_rcc hal_rcc_ex hal_pwr hal_pwr_ex hal_flash hal_flash_ex
+        hal_gpio hal_exti hal_dma hal_dma_ex hal_adc hal_adc_ex hal_uart hal_uart_ex hal_spi hal_spi_ex
+        hal_i2c hal_i2c_ex hal_fdcan hal_tim hal_tim_ex hal_rng hal_iwdg)
+    if(MWB_H723_BOARD STREQUAL "V1")
+        list(APPEND HAL_COMPONENTS hal_pcd hal_pcd_ex ll_usb)
+    endif()
+    set(HAL_SOURCES)
+    foreach(component IN LISTS HAL_COMPONENTS)
+        list(APPEND HAL_SOURCES "${HAL_DIR}/Src/stm32h7xx_${component}.c")
+    endforeach()
+
+    add_library(st_hal STATIC ${HAL_SOURCES})
+    target_include_directories(st_hal PUBLIC h723 "${HAL_DIR}/Inc" "${DEVICE_DIR}/Include" "${CMSIS_CORE_DIR}/Include")
+    target_compile_definitions(st_hal PUBLIC USE_HAL_DRIVER STM32H723xx USE_PWR_LDO_SUPPLY)
+    if(MWB_H723_BOARD STREQUAL "V1")
+        target_compile_definitions(st_hal PUBLIC MWB_H723_USB_CDC)
+    endif()
+    target_compile_options(st_hal PRIVATE ${CHIP_FLAGS} -Os -ffunction-sections -fdata-sections)
+    target_compile_options(bench_core PRIVATE ${CHIP_FLAGS} -Os -ffunction-sections -fdata-sections -Wall -Wextra -Werror -pedantic)
+
+    set(FIRMWARE_TARGET "${FIRMWARE_NAME}.elf")
+    # Keep GCC's object paths independent of the SDK checkout path on Windows.
+    configure_file("${CMSIS_STARTUP_FILE}" "${CMAKE_CURRENT_BINARY_DIR}/startup_stm32h723xx.s" COPYONLY)
+    configure_file("${CMSIS_SYSTEM_FILE}" "${CMAKE_CURRENT_BINARY_DIR}/system_stm32h7xx.c" COPYONLY)
+    add_executable(${FIRMWARE_TARGET} h723/main.c h723/h723_init.c h723/h723_runtime.c ${BOARD_SOURCES}
+        "${CMAKE_CURRENT_BINARY_DIR}/startup_stm32h723xx.s" "${CMAKE_CURRENT_BINARY_DIR}/system_stm32h7xx.c")
+    if(MWB_H723_BOARD STREQUAL "V1")
+        target_compile_definitions(${FIRMWARE_TARGET} PRIVATE MWB_H723_V1)
+        target_include_directories(${FIRMWARE_TARGET} PRIVATE h723 "${V1_USB_ROOT}/Core/Inc" "${usb_device}/App"
+            "${usb_device}/Target" "${usb_middleware}/Core/Inc" "${usb_middleware}/Class/CDC/Inc")
+        target_link_options(${FIRMWARE_TARGET} PRIVATE -Wl,--defsym=__mwb_app_sector0_only=1)
+        set(MWB_V1_START_GPIO "" CACHE STRING "Verified V1 START pin, e.g. PC6")
+        set(MWB_V1_STOP_GPIO "" CACHE STRING "Verified V1 STOP pin, e.g. PC7")
+        set(MWB_V1_KEY_POLARITY "" CACHE STRING "Verified V1 button polarity (LOW or HIGH)")
+        if(MWB_V1_START_GPIO OR MWB_V1_STOP_GPIO OR MWB_V1_KEY_POLARITY)
+            set(reserved_pins PA0 PA1 PA2 PA3 PA5 PA6 PA7 PA11 PA12 PA13 PA14 PB0 PB1 PB8 PB9 PC4 PC5 PC13
+                PD11 PD12 PD13 PE2 PE3 PF0 PF1 PF2 PF3 PF6 PF7 PF8 PF9 PG3 PG5)
+            if(MWB_V1_START_GPIO STREQUAL MWB_V1_STOP_GPIO OR NOT MWB_V1_KEY_POLARITY MATCHES "^(LOW|HIGH)$")
+                message(FATAL_ERROR "Use two distinct verified buttons and explicitly set their polarity.")
+            endif()
+            foreach(button START STOP)
+                set(pin "${MWB_V1_${button}_GPIO}")
+                if(pin IN_LIST reserved_pins OR NOT pin MATCHES "^P([A-G])([0-9]|1[0-5])$")
+                    message(FATAL_ERROR "${button} must use a verified GPIO without an existing controller function.")
+                endif()
+                target_compile_definitions(${FIRMWARE_TARGET} PRIVATE
+                    MWB_${button}_PORT=GPIO${CMAKE_MATCH_1} MWB_${button}_PIN=GPIO_PIN_${CMAKE_MATCH_2})
+            endforeach()
+            if(MWB_V1_KEY_POLARITY STREQUAL "LOW")
+                target_compile_definitions(${FIRMWARE_TARGET} PRIVATE MWB_KEY_ACTIVE_LEVEL=GPIO_PIN_RESET)
+            else()
+                target_compile_definitions(${FIRMWARE_TARGET} PRIVATE MWB_KEY_ACTIVE_LEVEL=GPIO_PIN_SET)
+            endif()
+        endif()
+    endif()
+    target_compile_options(${FIRMWARE_TARGET} PRIVATE ${CHIP_FLAGS} -Os -ffunction-sections -fdata-sections -Wall -Wextra)
+    target_link_libraries(${FIRMWARE_TARGET} PRIVATE bench_core st_hal)
+    target_link_options(${FIRMWARE_TARGET} PRIVATE ${CHIP_FLAGS} --specs=nano.specs --specs=nosys.specs
+        -T${CMAKE_CURRENT_SOURCE_DIR}/h723/STM32H723ZE_FLASH.ld -Wl,--gc-sections,-Map=${FIRMWARE_NAME}.map)
+    set_property(TARGET ${FIRMWARE_TARGET} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/h723/STM32H723ZE_FLASH.ld")
+    if(CMAKE_OBJCOPY)
+        add_custom_command(TARGET ${FIRMWARE_TARGET} POST_BUILD
+            COMMAND "${CMAKE_OBJCOPY}" -O binary $<TARGET_FILE:${FIRMWARE_TARGET}> ${FIRMWARE_NAME}.bin
+            COMMAND "${CMAKE_OBJCOPY}" -O ihex $<TARGET_FILE:${FIRMWARE_TARGET}> ${FIRMWARE_NAME}.hex
+            BYPRODUCTS ${FIRMWARE_NAME}.bin ${FIRMWARE_NAME}.hex)
+    endif()
+endif()

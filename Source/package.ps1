@@ -1,0 +1,91 @@
+﻿param()
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$root = Split-Path $PSScriptRoot -Parent
+& (Join-Path $PSScriptRoot 'check-versions.ps1')
+& (Join-Path $PSScriptRoot 'build.ps1')
+$release = 'MotorWorkbench-v2.0.0'
+$zipName = "$release.zip"
+$files = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
+function Add-File([string]$name,[string]$file) {
+    $files.Add($name.Replace('\','/'),(Get-Item -LiteralPath $file).FullName)
+}
+function Add-Tree([string]$prefix, [string]$directory) {
+    $directory = (Resolve-Path -LiteralPath $directory).Path
+    foreach ($item in (Get-ChildItem -LiteralPath $directory -Recurse -File -Force)) {
+        if ($item.FullName -match '[\\/]__pycache__[\\/]') { continue }
+        Add-File ($prefix+'/'+$item.FullName.Substring($directory.Length+1)) $item.FullName
+    }
+}
+$docs = 'README_1_开发.txt','README_2_版本记录.txt','README_3_版本清单.txt'
+foreach ($name in $docs + @('BUILD.txt','README.md','使用说明.md')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $root $name) -Force
+    Add-File $name (Join-Path $root $name)
+}
+foreach ($name in @("$release.exe",'MotorWorkbench.exe')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $root $name) -Force
+    Add-File $name (Join-Path $root $name)
+}
+Add-File 'AGENTS.md' (Join-Path $root 'AGENTS.md')
+if ((Get-FileHash "$root/AGENTS.md").Hash -ne (Get-FileHash "$PSScriptRoot/AGENTS.md").Hash) {throw 'Source/AGENTS.md differs from root'}
+foreach ($item in (Get-ChildItem -LiteralPath $PSScriptRoot -File -Force)) {
+    if ($item.Name -match '^(SHA256SUMS|README_[123]_.*_v\d|last-trial\.)' -or $item.Extension -in '.exe','.zip','.sha256') { continue }
+    Add-File ("Source/"+$item.Name) $item.FullName
+}
+foreach ($dir in 'board','licenses','vendor','TestRecipes','tests','validation/v2.0.0') {
+    Add-Tree "Source/$dir" "$PSScriptRoot/$dir"
+}
+$antd = & (Join-Path $PSScriptRoot 'restore-ui.ps1')
+Add-File ('Source/'+$antd.Substring($PSScriptRoot.Length+1)) $antd
+Add-Tree 'licenses' "$PSScriptRoot/licenses"
+foreach ($item in (Get-ChildItem "$PSScriptRoot/licenses" -File)) {
+    Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $root ('licenses/'+$item.Name)) -Force
+}
+foreach ($name in $docs + @('README.md','CMakeLists.txt')) {
+    Add-File "Firmware_H723/$name" (Join-Path $root "Firmware_H723/$name")
+}
+foreach ($dir in 'h723','include','src','tests','tools','validation/V1-v2.3.0','validation/V2-v2.3.0') {
+    Add-Tree "Firmware_H723/$dir" "$root/Firmware_H723/$dir"
+}
+$utf8 = [Text.UTF8Encoding]::new($false)
+$path = Join-Path $root $zipName
+$temp = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+$lines = [Collections.Generic.List[string]]::new()
+try {
+    $archive = [IO.Compression.ZipFile]::Open($temp, 'Create')
+    try {
+        foreach ($file in $files.GetEnumerator()) {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.Value,$file.Key) | Out-Null
+            $lines.Add((Get-FileHash -LiteralPath $file.Value).Hash.ToLowerInvariant()+'  '+$file.Key)
+        }
+        $entry = $archive.CreateEntry('SHA256SUMS.txt')
+        $writer = [IO.StreamWriter]::new($entry.Open(),$utf8)
+        try {foreach ($line in $lines) { $writer.WriteLine($line) }} finally {$writer.Dispose()}
+    } finally { $archive.Dispose() }
+    $archive = [IO.Compression.ZipFile]::OpenRead($temp)
+    try {
+        foreach ($line in $lines) {
+            $parts = $line -split '  ',2
+            $stream = $archive.GetEntry($parts[1]).Open()
+            try { if ((Get-FileHash -InputStream $stream).Hash -ne $parts[0]) { throw "ZIP hash mismatch $($parts[1])" } }
+            finally { $stream.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+    if ([IO.File]::Exists($path)) {
+        $backup = $temp + '.previous'
+        [IO.File]::Replace($temp,$path,$backup)
+        [IO.File]::Delete($backup)
+    } else { [IO.File]::Move($temp,$path) }
+} finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+Copy-Item -LiteralPath $path -Destination (Join-Path $PSScriptRoot $zipName) -Force
+$zipHash = (Get-FileHash -LiteralPath $path).Hash.ToLowerInvariant()
+foreach ($directory in $root,$PSScriptRoot) {
+    $rows = foreach ($name in "$release.exe",'MotorWorkbench.exe',$zipName) {
+        $hash=(Get-FileHash -LiteralPath (Join-Path $directory $name)).Hash.ToLowerInvariant()
+        if ($name -eq $zipName -and $hash -ne $zipHash) {throw 'ZIP copy hash mismatch'}
+        "$hash  $name"
+    }
+    [IO.File]::WriteAllLines((Join-Path $directory 'SHA256SUMS.txt'),[string[]]$rows,$utf8)
+    [IO.File]::WriteAllText((Join-Path $directory "$zipName.sha256"),"$zipHash  $zipName`n",$utf8)
+}
+"PASS $zipName entries=$($lines.Count) verified sha256=$zipHash"

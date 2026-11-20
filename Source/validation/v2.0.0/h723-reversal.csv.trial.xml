@@ -1,0 +1,7 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<MotorWorkbenchTrial version="7" waveVersion="4" name="未命名试验">
+  <group name="流式台架" repeat="Once" count="1" seconds="3600" finishRound="false">
+    <wave name="转速 30" mode="Velocity" shape="恒值" seconds="30" infinite="false" durationUnit="秒" periodUnit="秒" servoCurrent="2" holdAfterRamp="false" timing="给定时长" cycles="1" offset="30" amplitude="0" frequency="0" phase="0" fraction="1" duty="0.5" easeIn="false" join="false" stepPoints="false" brakeNm="16.5" />
+    <wave name="转速 -30" mode="Velocity" shape="恒值" seconds="30" infinite="false" durationUnit="秒" periodUnit="秒" servoCurrent="2" holdAfterRamp="false" timing="给定时长" cycles="1" offset="-30" amplitude="0" frequency="0" phase="0" fraction="1" duty="0.5" easeIn="false" join="false" stepPoints="false" brakeNm="10" />
+  </group>
+</MotorWorkbenchTrial>

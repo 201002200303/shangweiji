@@ -1,0 +1,10 @@
+MotorWorkbench v2.0.0 · Windows / .NET Framework 4.8
+在仓库根目录以 PowerShell 执行：
+  .\Source\build.ps1
+  .\Source\verify.ps1
+  .\Source\check-versions.ps1
+  .\Source\package.ps1
+build 可用 -OutputDirectory 指定输出目录。verify 只运行离线测试，需要 Windows 图形桌面。
+package 验证文档并重新编译，然后将 EXE、ZIP 及散列同步到根目录与 Source。
+包内 Source/.deps 提供 AntdUI，Source/vendor 提供 ScottPlot，解包后可离线重建上位机。
+固件编译与板型配置见 Firmware_H723/README.md。V1、V2 目标分别输出到 validation 下对应版本目录。

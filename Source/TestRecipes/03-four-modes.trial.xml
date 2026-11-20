@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MotorWorkbenchTrial version="4" waveVersion="4" name="四模式独立回归">
+  <group name="逐段选择运行" repeat="Once" count="1" seconds="3600" finishRound="false">
+    <wave name="位置 30° 往返" mode="Position" shape="恒值" seconds="4" infinite="false" durationUnit="秒" periodUnit="秒" servoCurrent="2" motorCurrent="0" useMotorCurrent="false" motionCurve="平滑正弦" holdAfterRamp="false" timing="给定时长" cycles="1" offset="30" amplitude="-30" frequency="0" phase="0" fraction="1" duty="0.5" easeIn="false" join="false" stepPoints="false" positionCycles="1" action="PositionTimed" arrivalTimeout="30" firstLegSeconds="2" />
+    <wave name="转速 ±100 rpm" mode="Velocity" shape="正弦" seconds="4" infinite="false" durationUnit="秒" periodUnit="秒" servoCurrent="10" holdAfterRamp="false" timing="给定时长" cycles="1" offset="0" amplitude="100" frequency="0.25" phase="0" fraction="1" duty="0.5" easeIn="false" join="false" stepPoints="false" />
+    <wave name="电流 0.5 A 短段" mode="Current" shape="恒值" seconds="0.25" infinite="false" durationUnit="秒" periodUnit="秒" servoCurrent="2" holdAfterRamp="false" timing="给定时长" cycles="1" offset="0.5" amplitude="0" frequency="0" phase="0" fraction="1" duty="0.5" easeIn="false" join="false" stepPoints="false" />
+    <wave name="扭矩 +0.6 N·m 短段" mode="Torque" shape="恒值" seconds="0.5" infinite="false" durationUnit="秒" periodUnit="秒" servoCurrent="2" holdAfterRamp="false" timing="给定时长" cycles="1" offset="0.6" amplitude="0" frequency="0" phase="0" fraction="1" duty="0.5" easeIn="false" join="false" stepPoints="false" />
+  </group>
+</MotorWorkbenchTrial>

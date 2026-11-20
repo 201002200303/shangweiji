@@ -1,0 +1,45 @@
+[WARNING] Ignore caches that are heterogeneous
+PASS: thermal plateau, cooldown, bisection, 102 C priority, timeout and simulated CAN zero confirmation
+PASS: profile persistence, configurable limits, monitor policies, lazy 24-hour plan, frequency/cycles linkage, v3 recipe, position precision and long timer
+PASS: position commands and feedback using simulated CAN link
+PASS: mode switch, native wheel routing, both axes, live gating, queue edit, start/stop, close and logs
+PASS: manual vectors, diagnostic decoders, UUID aggregation, dashboard and diagnostics layouts
+PASS: four timed motion modes, cancellation, command failure and zero-ack failure
+PASS: G474 text replies, UTF-8/GBK, split telemetry, command order, start timeout cleanup and unconfirmed stop
+PASS: live temperature progress from type 1 and type 3, and source reset
+PASS: selected execution, workspace and recipe roundtrip, cumulative arrival, timed miss, arrival timeout, speed hold and peak reporting
+PASS: trial composition, phase/arc, joins, XML migration, count/timed/infinite loops, terminal value, shared angle origin, AntdUI controls and offline stop
+PASS: manual protocol fixtures, captured fault, shape controls, signed defaults, effective ceilings, XML, shaped reversal and broad runtime viewport
+PASS: ENCOS mixed frame, position mode editor, recipe and report, trajectory velocity, range rejection and fault cleanup
+PASS: 40s paging boundaries, partial pages, colored repeated timeline, actual timer and unknown-duration state
+PASS: coupled XML v6, independent limits, legacy execution guard, failed command cleanup and CSV schema
+PASS: board protocol C/C# vectors, payload fields, split/joined streams, CRC, length and sequence wrap
+PASS: virtual board dual-stable timing, unload, sequence deduplication, watchdog, stale feedback, fault latch and reboot
+PASS: board session handshake, ACK retry, empty and loaded steps, disconnect, BOOT_ID restart, CLEAR_FAULT and append-only CSV
+PASS: original USB1 captured ASCII, partial and failed samples, stale recovery, read-only link and dashboard gating
+PASS H723 USB frames: 5 ms, mode mask 0x3F, E0 1C [-30000,30000] mA; calibration +9/-9 plateaus, 11 FF points, 16.5 Nm=3001 mV
+PASS H723 virtual Flash reboot; 12000 commands / 60 s, measured 16.500 -> -10.000 Nm; K2/Idle/watchdog 600 ms zero, overshoot accepted, current=-2.250 A
+PASS virtual position 4s/5ms: RMS 2.782 deg, peak command step 1.414 deg
+PASS virtual position 5s/5ms: RMS 3.018 deg, peak command step 1.131 deg
+PASS virtual position 6s/5ms: RMS 3.180 deg, peak command step 0.942 deg
+PASS MIT at 5 ms, Kp=501 rejected
+PASS virtual position 4s/2ms: RMS 2.782 deg, peak command step 0.565 deg
+PASS virtual position 5s/2ms: RMS 2.539 deg, peak command step 0.452 deg
+PASS virtual position 6s/2ms: RMS 2.382 deg, peak command step 0.377 deg
+PASS MIT at 2 ms, Kp=501 rejected
+PASS device WinForms: E0 1C readback; Overload checkbox + 5000 mNm written to Flash, reboot and 5100 mNm trip
+PASS closing device window preserves Composer run; closing during calibration cancels worker and confirms Idle
+PASS H723 30s +30rpm/16.5Nm -> 30s -30rpm/10Nm, 12001 dispatched, boundary at 30.000s
+PASS H723 smooth 4s: n=798, measured range=[-0.092,360.126] deg, RMS=3.471 deg, max abs error=6.761 deg
+PASS H723 smooth 5s: n=998, measured range=[-0.059,360.081] deg, RMS=2.775 deg, max abs error=5.407 deg
+PASS H723 smooth 6s: n=1198, measured range=[-0.041,360.056] deg, RMS=2.311 deg, max abs error=4.505 deg
+PASS H723 MIT period=2ms, 2001 setpoints; Rest, -2A, +0.5Nm
+PASS H723 MIT period=5ms, 801 setpoints; Rest, -2A, +0.5Nm
+PASS v6 BothStable at 0.670s, 50 hold points, unload and standstill confirmed
+PASS feedback-gated arrival planned 4s, observed finish=4.475s, final angle=0.002 deg
+PASS final MIT setpoint rejected: 中止 · 流式给定被板卡拒绝 · UnsafePlan
+PASS H723 TrialComposer WinForms, XML v7, CSV and HTML
+PASS: infinite-tail execution, cancellation, XML, unreachable segment, unit conversion, UI render
+[WARNING] Ignore caches that are heterogeneous
+PASS: coupled editor, planned torque, dashboard and dual-track render, board CSV/HTML torque and unload
+PASS regression artifacts D:/MotorWorkbench/tmp/mwb-v200-release

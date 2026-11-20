@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WorkbenchSettings xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>自定义试验</Name>
+  <MaxCurrent>0</MaxCurrent>
+  <MaxTorque>0</MaxTorque>
+  <RatedTorque>0</RatedTorque>
+  <MaxSpeed>0</MaxSpeed>
+  <MaxTravel>0</MaxTravel>
+  <ServoCurrent>2</ServoCurrent>
+  <ArrivalDegrees>1</ArrivalDegrees>
+  <ArrivalRpm>0.5</ArrivalRpm>
+  <SpeedTolerance>1</SpeedTolerance>
+  <StableSeconds>0.15</StableSeconds>
+  <EntryAction>关闭</EntryAction>
+  <EntrySpeed>0.5</EntrySpeed>
+  <PositionEntryAction>关闭</PositionEntryAction>
+  <PositionEntryError>1</PositionEntryError>
+  <SpeedAction>关闭</SpeedAction>
+  <FeedbackSpeed>30</FeedbackSpeed>
+  <TemperatureAction>关闭</TemperatureAction>
+  <Temperature>80</Temperature>
+  <RateAction>关闭</RateAction>
+  <CurrentRate>6.4</CurrentRate>
+  <TorqueRate>2</TorqueRate>
+  <PositionRate>180</PositionRate>
+  <SpeedRate>10</SpeedRate>
+  <ControlTimeout>100</ControlTimeout>
+  <ReadTimeout>800</ReadTimeout>
+  <WriteTimeout>500</WriteTimeout>
+  <LostReplyCount>3</LostReplyCount>
+  <LateAction>停止</LateAction>
+  <LateMilliseconds>250</LateMilliseconds>
+  <LateCount>3</LateCount>
+  <PositionFeedbackRange>12.5</PositionFeedbackRange>
+  <SpeedFeedbackRange>18</SpeedFeedbackRange>
+  <UseType3CurrentFeedback>true</UseType3CurrentFeedback>
+  <LogDirectory />
+</WorkbenchSettings>

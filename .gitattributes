@@ -1,0 +1,6 @@
+# Firmware manifests cover the exact bytes, including line endings in HEX and map files.
+Firmware_H723/validation/** -text
+Firmware_H723/tests/*.bin -text
+*.exe binary
+*.zip binary
+*.dll binary

@@ -1,0 +1,14 @@
+# Local toolchains, bench captures and scratch builds
+/.jointbench-build-deps/
+/.mwb-before-*/
+/tmp/
+/Logs/
+/Review/
+/JointBench/dist/
+/JointBench/validation/
+**/__pycache__/
+*.exe
+*.zip
+/last-trial.xml
+/Source/validation/*/check.exe
+/Firmware_H723/.build*/

@@ -1,0 +1,10 @@
+﻿*.exe
+*.pdb
+*.user
+bin/
+obj/
+
+.deps/
+
+Logs/
+last-trial.xml

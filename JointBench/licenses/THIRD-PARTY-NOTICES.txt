@@ -1,0 +1,7 @@
+JointBench includes AntdUI 2.4.19.
+Copyright (C) Tom <17379620>. All Rights Reserved.
+Licensed under the Apache License, Version 2.0.
+https://github.com/AntdUI/AntdUI
+https://www.nuget.org/packages/AntdUI/2.4.19
+A copy of the license is included in Apache-2.0.txt.
+The AntdUI assembly is redistributed unmodified and embedded in JointBench-v1.1.0.exe.
