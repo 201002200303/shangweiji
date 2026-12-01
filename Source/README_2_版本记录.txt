@@ -1,9 +1,42 @@
-当前版本 v2.0.0
-发布日期 2026-11-20
+当前版本 v2.3.0
+发布日期 2026-12-01
 
 MotorWorkbench 版本记录
 
 版本历史
+
+v2.3.0  2026-12-01  功能与修复
+转动带载增加「目标扭矩自动定压」及 1.5 N·m 正弦电流模板。恒速寻压收敛后，保持 OUT1 电压进入用户电机波形。组合内相邻同目标段和连续轮次可复用锁定电压。界面与历史记录保留运行阶段，寻压超时会安全停机。动态闭环搭配停转或换向电机波形时显示警告。编排、标定和设备参数的数值输入支持清空、负数、小数编辑与失焦归一化。
+涉及文件为 Source/ModernBridge.cs、H723Connection.cs、H723VirtualBoard.cs、ModernWorkbenchForm.cs、AssemblyInfo.cs、web-ui、ui.html、gui-tests、构建验收与打包脚本及三份 README。
+前端构建与 TypeScript 检查通过，legacy-scan 为 0 findings。版本同步检查和离线回归通过，桌面 GUI 验收 8/8。T7 在虚拟 H723 上 1.108 s 锁定 0.277 V，执行阶段 OUT1 指令恒定，DYN-200 峰值 −1.522 / +1.523 N·m。T8 通过 WebView2 键盘输入验证清空、重输、失焦和 Enter。桌面报告及截图在 Source/validation/gui-acceptance/。实机自动定载与换向扭矩待连台架验收。
+交付 MotorWorkbench-v2.3.0.exe、MotorWorkbench.exe 和 MotorWorkbench-v2.3.0.zip（含 Firmware_H723 v2.4.3 ARM 镜像及校验值），更换 EXE 后重启上位机。
+
+v2.2.1  2026-11-30  修复
+修复示波器通道与视图配置在切换多视图/标签页/重启后丢失的问题，并配套 Firmware_H723 v2.4.2 实机验证版堵转闭环：
+1）示波器配置自动持久化：新增 `/api/prefs` 本地持久化（`%LocalAppData%\MotorWorkbench\ui-prefs.json`）并与 React 顶层状态 + localStorage 联动；勾选的通道、视图模式（三联/双联/单图）、时间窗口（5s/10s/30s/60s/全部）以及深浅色主题在切换「计划预览 ↔ 实时示波器」、切换「三联 ↔ 双联 ↔ 单图」、切换顶部导航页以及重启软件后均默认完整保留。
+2）多联视图尊重用户勾选：三联/双联模式下不再强行显示已被用户取消勾选的分图通道。
+3）配套固件与虚拟板升级至 v2.4.2：实机 COM13 已刷入并验证 200 Hz 主动速度阻尼 + 50 Hz 微抖振双向卸荷堵转闭环（0→2→1 N·m 实机平均误差 0.0856 N·m，稳态 1.021 N·m 零抖动）。
+涉及文件：Source/ModernBridge.cs、Source/H723VirtualBoard.cs、Source/ModernWorkbenchForm.cs、Source/AssemblyInfo.cs、Source/build.ps1、Source/package.ps1、Source/gui-verify.ps1、Source/web-ui/src/api.ts、Source/web-ui/src/App.tsx、Source/web-ui/src/components/TrialWorkspace.tsx、Source/web-ui/src/components/UPlotOscilloscope.tsx 及三份 README。
+验证：前端单文件构建通过；桌面 GUI 自动化验收 `Source/gui-verify.ps1` 6/6 全过；版本格式校验 `Source/check-versions.ps1` 与发布包 `Source/package.ps1` 核验通过。
+交付：MotorWorkbench-v2.2.1.exe、MotorWorkbench.exe 与 MotorWorkbench-v2.2.1.zip（含 Firmware_H723 v2.4.2），重启上位机生效。
+
+v2.2.0  2026-11-30  功能
+回归经典的「组合 + 段」编排架构，彻底修复示波器抖动，并配套 Firmware_H723 v2.4.1 自适应 Kt 堵转闭环：
+1）修复示波器跳动：UPlotOscilloscope 严格按采样数组 useMemo 缓存数据并 React.memo 隔离状态心跳，停机后不再触发 setData；图例锁定单行定高 + ResizeObserver 阈值防抖，彻底消除画布抖动。
+2）恢复 v1.8 经典「组合 + 段」树形编排：支持新建/折叠/复制/移动/删除组合与段、勾选参与运行（运行勾选 / 运行全部）、编排撤销栈；组合支持「运行一次 / 重复指定次数 / 循环指定时长 / 无限循环」四种循环策略；时长与循环单位补全为「毫秒 / 秒 / 分钟 / 小时」；波形库补全 6 种形状（恒值 / 线性斜坡 / 四分之一正弦弧 / 正弦波 / 三角波 / 方波脉冲）。
+3）简化并直观化交互命名：将原抽象术语改为「转动带载（电机控制 + 磁粉制动器）」与「堵转（抱死电压 + 自适应 Kt 闭环）」；同步遵循 Google Chrome modern-web-guidance（0 findings）与 Linear/Foxglove 低饱和单色工业设计。
+涉及文件：Source/ModernBridge.cs、Source/H723VirtualBoard.cs、Source/ModernWorkbenchForm.cs、Source/AssemblyInfo.cs、Source/build.ps1、Source/package.ps1、Source/gui-verify.ps1、Source/gui-tests/GuiRunner.cs、Source/web-ui/src/* 及三份 README。
+验证：modern-web-guidance legacy-scan 0 findings；Vite 单文件前端构建通过；桌面 GUI 自动化验收 `Source/gui-verify.ps1` 6/6 全过（含 v2.4.1 握手、组合按时长循环、满载定压 + 正弦电流、自适应 Kt 堵转零反转闭环及 CSV/HTML 导出）；版本格式校验 `Source/check-versions.ps1` 与发布包 `Source/package.ps1` SHA-256 核验通过。
+交付：MotorWorkbench-v2.2.0.exe、MotorWorkbench.exe 与 MotorWorkbench-v2.2.0.zip（含 Firmware_H723 v2.4.1），重启上位机生效。
+
+v2.1.0  2026-11-30  功能
+全面升级为「C# 核心通信与安全引擎 + WebView2 桌面窗体 + React/uPlot 现代示波器界面」，配套 Firmware_H723 v2.4.0：
+1）双通道正交试验编排与堵转闭环：保留旧 USB-CAN 全部电机模式（速度/位置/电流/MIT/电机扭矩），新增独立的磁粉制动器通道（关闭 / 定压加载或电压曲线 / DYN-200 扭矩闭环动态斜坡、正弦、阶梯曲线），以及一键「堵转扭矩闭环」模式（制动器锁止 + DYN-200 反馈闭环调电机相电流）；支持满载定压 + 正弦电流正反转等任意组合，并提供 4 套快捷模板与双通道实时计划预览。
+2）专业多联同步示波器（uPlot）：支持三联专业/双联/单图叠加视图、13 路通道（含目标扭矩/DYN-200/转速/角度/相电流/OUT1 指令与回采/母线电压电流功率/板载 NTC/电机温度）、多图联动十字准星、5s/10s/30s/60s/全部窗口、冻结回看、框选缩放、一键全屏示波器及深色示波器/浅色工控一键主题切换，顶部配备 6 卡片高对比实时 KPI 与常驻红色急停按钮。
+3）3 步向导式标定与台架预设管理：空载调零与小数位一键切换 -> 2 参数自动扫曲线（实时绘制 OUT1 电压-扭矩散点折线图）-> 2 秒闭环精度自检与命名预设保存（内置实测「小电机+小磁粉制动器」0->5 V / 0->2.78 N·m 预设），换台架一键切换写入 Flash。同时保留 `--classic` 启动原 WinForms 界面。
+涉及文件：Source/ModernBridge.cs、Source/ModernWorkbenchForm.cs、Source/WorkbenchPresets.cs、Source/H723Connection.cs、Source/H723VirtualBoard.cs、Source/UiKit.cs、Source/AssemblyInfo.cs、Source/compiler-resources.ps1、Source/build.ps1、Source/verify.ps1、Source/gui-verify.ps1、Source/gui-tests/GuiRunner.cs、Source/package.ps1、Source/web-ui/*、Source/board/mwb_board_protocol.h、tests/H723Checks.cs 及三份 README。
+验证：前端 Vite 单文件构建通过（317 KB 嵌入单 EXE）；桌面 GUI 自动化验收 `Source/gui-verify.ps1` 6/6 全过（T1 真实 WebView2 桌面窗体启动与版本一致、T2 虚拟 H723 v2.4.0 握手 modeMask=0x7F、T3 DYN-200 调零与 2 秒闭环自检目标 1.5 N·m 实测 1.505 N·m 误差 ±0.005 N·m、T4 双通道 1.0->2.5 N·m 斜坡加载 + 三联 uPlot 示波器 + CSV/HTML 导出、T5 5 V 定压锁载 + ±0.8 A 正弦电流正反转、T6 6 V 锁止堵转扭矩闭环），关键截图与 report.html 留存于 Source/validation/gui-acceptance/；离线回归 `Source/verify.ps1` 与版本格式校验 `Source/check-versions.ps1` 通过。
+交付：重新构建并打包 MotorWorkbench-v2.1.0.exe（单文件便携版，5.9 MB）、MotorWorkbench.exe 与 MotorWorkbench-v2.1.0.zip（含 Firmware_H723 v2.4.0），需重启上位机启用新界面。
 
 v2.0.0  2026-11-20  不兼容与重大功能升级
 TrialComposer 合并 H723 多模式流与设备参数工作流。新增 XML v7 制动扭矩、Rest、位置速度限制，支持组循环、正反加载与离线虚拟板。USB-CAN 保留原执行与 44 列日志。H723 专属列记录制动扭矩、OUT1、母线与 NTC；ScottPlot 4.1.74 绘制运行曲线和独立 HTML 中的高清 PNG。设备页可读写参数、双向标定与保存，出厂软保护掩码为 None。
@@ -202,3 +235,5 @@ v1.0.0-rc1、v1.0.0-rc2、1.1.0-preview.1、1.1.0-preview.2。来源为历史便
 2026-11-18，新增 Review/V1烧录与单板闭环实施方案.md，记录 V1 原厂镜像和回退点、SWD 烧录、固件与上位机适配及实机分步验收。此为审核稿，未执行烧录、软件改动或实机验收。
 
 2026-11-18，V1 烧录与单板闭环实施方案增加 41 秒连续扭矩曲线验收用例，明确板端多段轨迹、两秒线性升降和实测验收口径。
+
+2026-11-20，新增 Source/TestRecipes/H723-V1-v2.3.0_统一实机验收流程.md，覆盖分区烧录与回退、握手量程、五种空载模式、双向标定、带载换向、急停与断链的操作、通过标准及留证。纯文档更新，版本与发布日期沿用。

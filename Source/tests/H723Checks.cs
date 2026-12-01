@@ -16,7 +16,7 @@ namespace MotorWorkbench
             FeedforwardPoint[] fit;
             using(var c=H723Connection.OpenVirtual(board,true))
             {
-                Assert(c.PeriodMs==5 && c.Features.ModeMask==63,"200 Hz handshake");
+                Assert(c.PeriodMs==5 && c.Features.ModeMask==127,"200 Hz handshake");
                 var defaults=c.ReadParams();
                 Assert(defaults.ProtectMask==0 && defaults.DynDecimals==1 && defaults.DacMismatchMilliV==1500,"factory defaults");
                 var range=c.PhaseRange();

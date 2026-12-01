@@ -17,7 +17,9 @@ namespace MotorWorkbench
         private static readonly Color Blue = Color.FromArgb(25, 91, 199);
         private static readonly Color Ink = Color.FromArgb(28, 45, 67);
         private static readonly Color Muted = Color.FromArgb(77, 96, 119);
-        private readonly AntdUI.Select ports = new AntdUI.Select { List=true, WheelModifyEnabled=false, Height=42 };
+        private readonly AntdUI.Select ports = Environment.GetEnvironmentVariable("MWB_GUI_TEST") == "1"
+            ? (AntdUI.Select)new AccessibleSelect { List=true, WheelModifyEnabled=false, Height=42 }
+            : new AntdUI.Select { List=true, WheelModifyEnabled=false, Height=42 };
         private readonly Button refresh = ButtonFor("刷新", false);
         private readonly Button connect = ButtonFor("连接串口", true);
         private readonly Button discover = ButtonFor("查询电机 ID", true);
@@ -37,7 +39,7 @@ namespace MotorWorkbench
         private readonly Label amps = LabelFor("—", 25, Ink);
         private readonly Label temperature = LabelFor("温度 · 暂无实测", 10, Muted);
         private readonly AntdUI.Input log = new AntdUI.Input { Multiline=true };
-        private readonly ComboBox transport = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 158 };
+        private readonly ComboBox transport = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 185 };
         private readonly Label boardMetrics = LabelFor("主控板未连接", 10, Ink);
         private readonly Button clearFault = ButtonFor("清除故障", false);
         private readonly Timer boardTimer = new Timer { Interval = 200 };
@@ -46,7 +48,7 @@ namespace MotorWorkbench
         private bool DiagnosticMode { get { return transport.SelectedIndex == 2; } }
         private ThreeInOneMonitor diagnostic;
         private ThreeInOneSample loggedDiagnostic;
-        private Adapter adapter;
+        private ICanLink adapter;
         private TrialComposer waveWindow;
         private int id;
         private double? displayOrigin;
@@ -87,6 +89,23 @@ namespace MotorWorkbench
             status.Margin = new Padding(8, 8, 0, 0);
             motorEnable.Margin = new Padding(12, 8, 4, 0);
             modeEnable.Margin = new Padding(8, 8, 4, 0);
+            transport.Name = "cmbTransport";
+            ports.Name = "cmbPort";
+            refresh.Name = "btnRefresh";
+            connect.Name = "btnConnect";
+            discover.Name = "btnDiscover";
+            read.Name = "btnRead";
+            zeroPosition.Name = "btnZeroPosition";
+            waves.Name = "btnTrialComposer";
+            manual.Name = "btnManual";
+            g474.Name = "btnG474";
+            motorEnable.Name = "chkMotorEnable";
+            modeEnable.Name = "chkModeEnable";
+            status.Name = "lblStatus";
+            boardMetrics.Name = "lblBoardMetrics";
+            clearFault.Name = "btnClearFault";
+            log.Name = "txtLog";
+            temperature.Name = "lblTemperature";
             transport.Items.AddRange(new object[] { "H723 主控板 USB", "传统 USB-CAN", "三合一诊断 USB1" });
             transport.SelectedIndex = -1;
             transport.Margin = new Padding(4, 8, 8, 0);
@@ -102,6 +121,7 @@ namespace MotorWorkbench
             metrics.Controls.Add(Card("当前速度", "输出轴转速", speed, false), 2, 0);
             metrics.Controls.Add(Card("相电流", "驱动器反馈", amps, true), 3, 0);
             var device = ButtonFor("设备参数 / 标定", false);
+            device.Name = "btnH723Device";
             device.Click += delegate { if (board != null) using (var window = new H723DeviceForm(board)) window.ShowDialog(this); };
             var boardCard = Row(Color.White);
             boardMetrics.Margin = new Padding(8, 10, 12, 8);
@@ -118,6 +138,7 @@ namespace MotorWorkbench
                 ResetMotor();
                 metrics.Visible = !BoardMode && !DiagnosticMode;
                 boardCard.Visible = BoardMode || DiagnosticMode;
+                if (metricHost.ClientSize.Width > 0) metrics.Width = boardCard.Width = metricHost.ClientSize.Width;
                 device.Visible = clearFault.Visible = BoardMode;
                 RefreshPorts();
                 baud.Text = BoardMode ? "921600 / 8N1" : "115200 / 8N1";
@@ -140,7 +161,8 @@ namespace MotorWorkbench
             serialHint.Margin = new Padding(8, 8, 0, 0);
             waves.Click += delegate
             {
-                if (waveWindow == null || waveWindow.IsDisposed) waveWindow = new TrialComposer(adapter, id, true);
+                if (waveWindow == null || waveWindow.IsDisposed)
+                    waveWindow = new TrialComposer(adapter, id, Environment.GetEnvironmentVariable("MWB_GUI_TEST") != "1");
                 if (BoardMode) waveWindow.SetBoardConnection(board, motorEnable.Checked, modeEnable.Checked);
                 else waveWindow.SetConnection(adapter, id, motorEnable.Checked, modeEnable.Checked);
                 waveWindow.ShowDialog(this);
@@ -154,6 +176,7 @@ namespace MotorWorkbench
                 modeEnable.Checked = false;
             };
             var export = ButtonFor("导出通信日志", false);
+            export.Name = "btnExportLog";
             export.Click += delegate { ExportLog(); };
             g474.Click += delegate
             {
@@ -164,7 +187,11 @@ namespace MotorWorkbench
                 }
                 using (var window = new G474Window(ports.Text)) window.ShowDialog(this);
             };
-            actions.Controls.AddRange(new Control[] { discover, read, zeroPosition, manual, waves, g474, export, UiKit.Button("设备与监控",()=>SettingsStore.Edit(this)), UiKit.Button("版本信息", () => UiKit.ShowVersion(this)), serialHint });
+            var settingsBtn = UiKit.Button("设备与监控", () => SettingsStore.Edit(this));
+            settingsBtn.Name = "btnSettings";
+            var versionBtn = UiKit.Button("版本信息", () => UiKit.ShowVersion(this));
+            versionBtn.Name = "btnVersion";
+            actions.Controls.AddRange(new Control[] { discover, read, zeroPosition, manual, waves, g474, export, settingsBtn, versionBtn, serialHint });
             layout.Controls.Add(actions, 0, 3);
 
             var logHeading = new TableLayoutPanel
@@ -223,17 +250,20 @@ namespace MotorWorkbench
                 }
                 if (adapter != null)
                 {
-                    Adapter previous = adapter;
+                    ICanLink previous = adapter;
                     adapter = null;
                     ResetMotor();
                     SetStatus("串口未连接", false);
-                    await Run(() => Task.Run(() => previous.Dispose()));
+                    await Run(() => Task.Run(() => ((IDisposable)previous).Dispose()));
                     return;
                 }
                 string name = (string)ports.SelectedValue;
                 await Run(async delegate
                 {
-                    adapter = await Task.Run(() => new Adapter(name));
+                    adapter = await Task.Run(() =>
+                        name == "virtual-can" && Environment.GetEnvironmentVariable("MWB_GUI_TEST") == "1"
+                            ? (ICanLink)new VirtualCanLink()
+                            : new Adapter(name));
                     SetStatus(name + " 已打开 · 等待查询", false);
                     WriteLog("INFO  " + name + " 已打开");
                 });
@@ -288,7 +318,7 @@ namespace MotorWorkbench
                 if (diagnostic != null) { diagnostic.Dispose(); diagnostic = null; }
                 if (adapter != null)
                 {
-                    adapter.Dispose();
+                    ((IDisposable)adapter).Dispose();
                     adapter = null;
                 }
             };
@@ -379,6 +409,7 @@ namespace MotorWorkbench
             ports.Items.Clear();
             ports.Items.AddRange(names);
             if (BoardMode) ports.Items.AddRange(new string[] { "virtual", "virtual:2" });
+            else if (!DiagnosticMode && Environment.GetEnvironmentVariable("MWB_GUI_TEST") == "1") ports.Items.Add("virtual-can");
             int index = Array.IndexOf(names, previous ?? "COM5");
             ports.SelectedIndex = index >= 0 ? index : (names.Length == 1 ? 0 : -1);
             UpdateControls();

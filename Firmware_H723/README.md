@@ -72,6 +72,8 @@ cmake --build /tmp/mwb-h723-v1 --parallel
 
 V1 成品 `BoardFirmware_H723_V1-v1.2.0` 的 ELF、HEX、BIN、map 与 SHA‑256 清单位于 `validation/V1-v1.2.0/`。历史版本工件保留在各自目录。V2 构建沿用 `BoardFirmware_H723` 文件名。v1.2.0 的离线验收包括 V1/V2 交叉构建、V1 镜像占用区的核对和 CTest 3/3。此前 v1.1.1 已完成 SWD 备份、烧录与复位回读、USB1 COM12 握手、配方冷启动读回和实体键输入测量。操作者确认当前实板 U33 未贴装。[v1.2.0 离线测试](../Review/V1Programming/2026-11-19-v1.2.0/offline/01-firmware-host.txt) · [v1.1.1 单板验收](../Review/V1Programming/2026-11-18-v1.1.1/单板验收.md)
 
+v2.4.3 的 V1 与 V2 ARM 成品和 SHA-256 清单分别在 `validation/V1-v2.4.3/` 与 `validation/V2-v2.4.3/`。V1 成品仍使用 K1（PG8）和 K2（PG7）的低电平映射。主机 CTest 4/4 通过。ARM 镜像已构建校验，实机烧录待连台架后执行。
+
 ## 旧 AT24C02C 配置
 
 以 JSON 整数输入现场确认的值。`--board v1` 生成 V1 专用档案，板型字节 11 为 1，并由 CRC 覆盖。旧 V2 档案的板型字节仍为 0。下面生成未授权文件供离线核对。现场完成校准和签核后才使用 `--arm` 生成已授权的 64 字节 EEPROM 镜像，并由现场人员写入偏移 `0x00` 后读回复核。

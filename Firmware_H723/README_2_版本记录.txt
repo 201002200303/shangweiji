@@ -1,9 +1,29 @@
-当前版本 v2.3.0
-发布日期 2026-11-20
+当前版本 v2.4.3
+发布日期 2026-12-01
 
 STM32H723 V1 联合台架固件版本记录
 
 版本历史
+
+v2.4.3  2026-12-01  修复
+流式动态制动闭环在有效反馈低于 1.5 rpm 时保留前馈和上次 PID 修正，冻结积分。重新转动后恢复闭环。切换到非零定压时沿用原 DAC 斜率起点，避免速度寻压切换到电流波形时 OUT1 跌落。
+涉及文件为 src/bench.c、tests/bench_tests.c、CMakeLists.txt 及三份 README。
+主机 CTest 4/4 全过，覆盖过零停转冻结、反向恢复至 ±25 mN·m 和有限斜率下的定压切换。V1/V2 ARM 镜像已构建校验，归档 validation/V1-v2.4.3 与 validation/V2-v2.4.3，附 SHA-256。实机烧录待连台架后执行，烧录后需复位。配套 MotorWorkbench v2.3.0。
+
+v2.4.2  2026-11-30  修复
+重构堵转扭矩闭环控制律，彻底解决高减速比齿轮箱静态自锁卡死（如卡在 1.500 N·m 无法升降）与起动突破静摩擦过冲问题：1）去除原在线 `Kt=实测/电流` 估计（静摩擦下低电流会导致 Kt 畸变至 75 N·m/A）；2）改为「增量自适应增益 PI + 静摩擦死区 2.8x 快越 + 有界双向卸荷电流（允许安全范围内的负向微电流释放 30:1 减速箱弹性蓄能）+ 200 Hz 硬件级主动速度阻尼（5 ms 内刹住 Stribeck 静摩擦突变）+ 50 Hz 零均值微抖振（打破静摩擦并实现 <10 mA 子分辨率，进入稳态死区自动静音）」。
+涉及文件为 include/bench.h、src/bench.c、CMakeLists.txt、tests/bench_tests.c 及三份 README。
+验证结果为主机 CTest 4/4 全过（覆盖 0.6 N·m/A 直驱与 20 N·m/A + 1.2 N·m 静摩擦 30:1 减速箱 0→2→1 N·m 升降全过程），V1 与 V2 ARM 交叉编译通过并归档 validation/V1-v2.4.2 与 validation/V2-v2.4.2。V1 镜像已通过 ST-Link 烧录并校验至实机 COM13（仅写 Sector 0，保留已有 6 点前馈表与 DynDecimals=3），实机运行 0→2→1 N·m 堵转曲线全程平滑跟随（avg|err|=0.0856 N·m，1.0 N·m 稳态保持 1.021 N·m 零抖动）。配套上位机为 MotorWorkbench v2.2.1。
+
+v2.4.1  2026-11-30  修复
+升级堵转扭矩闭环控制律并补强磁滞卸荷补偿：1）regulate_stall_current 改为「在线辨识电机力矩常数 Kt + 无量纲归一化扭矩空间 PI（kp_norm=0.22，ki_norm=1.80/s）+ 无扰切换 + 同向单边防反转钳位 + 电流变化率软限幅」，彻底消除 30:1 等大减速比高 Kt 电机下的 ±1 A 正反转抽搐震荡，同时兼容 0.6～11+ N·m/A 不同规格电机；2）regulate_v2 针对磁粉制动器剩磁滞后增加降载加速补偿（1.35x）。
+涉及文件为 include/bench.h、src/bench.c、CMakeLists.txt、tests/bench_tests.c 及三份 README。
+验证结果为主机 CTest 4/4 全过（覆盖 11.0 N·m/A 高减速比与 0.6 N·m/A 直驱双机型堵转零反转收敛），V1 与 V2 ARM 交叉编译通过并归档 validation/V1-v2.4.1 与 validation/V2-v2.4.1（含 SHA256SUMS.txt）。V1 镜像已通过 ST-Link 烧录并校验至实机 COM13（仅写 Sector 0，保留已存前馈表），握手确认 FW=2.4.1、mode_mask=0x7F。配套上位机为 MotorWorkbench v2.2.0。
+
+v2.4.0  2026-11-30  功能
+升级扭矩闭环控制律并扩展正交制动与堵转模式：1）regulate_v2 改为基于前馈曲线局部斜率自动归一化 PI 增益（kp>=0.45*slope，ki>=3.20*slope，默认 kp_x100=4000、ki_x100=20000），消除小磁粉制动器下传统固定增益 50 倍偏小导致的 ~0.2 N·m 慢收敛静差；2）StreamSetpoint（0x26）新增 MWB_STREAM_BRAKE_DIRECT_MV（bit 31）支持在任意电机模式下逐帧下发开环定压/电压曲线（如定压锁载 + 电机正弦电流正反转）；3）新增 MWB_STREAM_STALL_TORQUE（模式 6，mode_mask=0x7F），支持制动器锁止并以 DYN-200 扭矩反馈直接闭环调节电机相电流跟踪任意曲线。
+涉及文件为 Source/board/mwb_board_protocol.h、include/bench.h、src/bench.c、CMakeLists.txt、tests/bench_tests.c 及三份 README。
+验证结果为主机 CTest 4/4 全过（含小制动器 +0.25 N·m 漂移下 <=25 mN·m 收敛、定压 + 正弦电流、堵转电流闭环三项新回归），V1 与 V2 ARM 交叉编译通过并归档 validation/V1-v2.4.0 与 validation/V2-v2.4.0（含 SHA256SUMS.txt）。V1 镜像已通过 ST-Link 烧录并校验至实机 COM13（仅写 Sector 0，保留 Sector 1-3 已存小磁粉制动器 6 点前馈表与 DynDecimals=3），握手确认 FW=2.4.0、mode_mask=0x7F、flash=True。配套上位机为 MotorWorkbench v2.1.0。
 
 v2.3.0  2026-11-20  功能
 加入按需扩展握手、六种电机/制动流式给定与流式角度遥测。MIT 编解码使用驱动器回读的量程，默认 DYN-200 一位小数、回采容差 1500 mV 和零软保护掩码。旧空载荷握手、位置单步、在线调试与 Flash 参数格式继续兼容。
@@ -65,3 +85,5 @@ v1.0.0  2026-11-18  首版
 2026-11-18，V1 实板已更新为 v1.1.1。双份 512 KiB 备份、复位整片回读、USB1 握手和 41 秒配方断电读回通过。EEPROM 0x50 两次无应答，K1/K2 已核验空闲电平，动态按压待验。证据位于 Review/V1Programming/2026-11-18-v1.1.1/单板验收.md。
 
 2026-11-18，操作者确认当前 V1 实板 U33 未贴装。以 JointBench v1.1.0 和固件 v1.1.1 复验正式窗体对 COM12 的连接、读回编辑和预览、断开，另复验模拟工况和 CSV、PNG 导出。板端实机启动保持未授权。记录见 Review/V1Programming/2026-11-18-v1.1.1/单板验收.md。
+
+2026-11-20，新增 Source/TestRecipes/H723-V1-v2.3.0_统一实机验收流程.md，覆盖分区烧录与回退、握手量程、五种空载模式、双向标定、带载换向、急停与断链的操作、通过标准及留证。纯文档更新，版本与发布日期沿用。

@@ -58,6 +58,16 @@ static void apply(bench *b)
 static void clear_pid(bench *b)
 {
     b->pid_seen = 0;
+    b->stall_pid_seen = 0;
+    b->stall_dither_tick = 0;
+    b->stall_spd_sign = 0;
+    b->stall_base_ma = 0.0f;
+    b->stall_ctrl_ma = 0.0f;
+    b->stall_gain_ma_nm = 0.0f;
+    b->stall_last_meas = 0.0f;
+    b->stall_last_target = 0.0f;
+    b->stall_dtau_filt = 0.0f;
+    b->stall_stuck_s = 0.0f;
     b->ramp_demand = b->integrator = b->derivative = b->last_measured = b->desired_mv = b->slew_mv = b->live_pid_out = 0;
 }
 
@@ -222,8 +232,8 @@ void bench_v2_defaults(bench_v2_params *p)
     p->dac_slew_mv_s = 50000;
     p->dac_bias_mv = 0;
     p->dac_mismatch_mv = 1500;
-    p->kp_x100 = 1500;
-    p->ki_x100 = 4000;
+    p->kp_x100 = 4000;
+    p->ki_x100 = 20000;
     p->kd_x100 = 50;
     p->protect_mask = 0;
     p->motor_max_age_ms = 200;
@@ -378,6 +388,178 @@ static float feedforward_mv(const bench_v2_params *p, uint32_t target_mnm)
     return v1 + (v1 - v0) * ((float)target_mnm - t1) / (t1 - t0);
 }
 
+static float feedforward_slope(const bench_v2_params *p, uint32_t target_mnm)
+{
+    float best = 0.0f;
+    if (p->ff_count < 2) return 0.0f;
+    for (unsigned i = 0; i + 1u < p->ff_count; ++i)
+    {
+        float dt = (float)(p->ff[i + 1].torque_mnm - p->ff[i].torque_mnm) * 0.001f;
+        float dv = (float)(p->ff[i + 1].mv - p->ff[i].mv);
+        if (dt >= 0.05f && dv > 0.0f)
+        {
+            float s = dv / dt;
+            best = s;
+            if (target_mnm <= p->ff[i + 1].torque_mnm) return clamp(s, 50.0f, 4000.0f);
+        }
+    }
+    if (best > 0.0f) return clamp(best, 50.0f, 4000.0f);
+    {
+        float dt = (float)(p->ff[p->ff_count - 1].torque_mnm - p->ff[0].torque_mnm) * 0.001f;
+        float dv = (float)(p->ff[p->ff_count - 1].mv - p->ff[0].mv);
+        if (dt > 0.005f && dv > 0.0f) return clamp(dv / dt, 50.0f, 4000.0f);
+    }
+    return 0.0f;
+}
+
+static void regulate_direct_mv(bench *b, uint16_t direct_mv)
+{
+    const bench_v2_params *p = &b->v2;
+    float limit_mv = (float)effective_dac_limit(p);
+    float target_mv = clamp((float)direct_mv, 0.0f, limit_mv);
+    b->integrator = 0.0f;
+    b->live_pid_out = 0.0f;
+    b->pid_seen = 0;
+    b->desired_mv = target_mv;
+    if (p->dac_slew_mv_s == 0) b->slew_mv = target_mv;
+    else
+    {
+        float seconds = b->live_mode == MWB_LIVE_STREAM ? b->stream_period_ms * 0.001f : 0.005f;
+        float max_step = p->dac_slew_mv_s * seconds;
+        b->slew_mv = clamp(target_mv, b->slew_mv - max_step, b->slew_mv + max_step);
+    }
+    b->brake_mv = (uint16_t)lroundf(clamp(b->slew_mv, 0.0f, limit_mv));
+}
+
+static void regulate_stall_current(bench *b)
+{
+    float limit_ma = (float)b->stall_limit_ma;
+    int32_t cmd_ma = 0;
+    if (b->stall_limit_ma <= 0)
+    {
+        b->stall_pid_seen = 0;
+        b->stall_base_ma = b->stall_ctrl_ma = 0.0f;
+    }
+    else if (b->input.valid & (1u << BENCH_TORQUE))
+    {
+        uint32_t tick = b->input.at[BENCH_TORQUE];
+        float target_nm = b->stall_target_mnm * 0.001f;
+        float measured_nm = b->input.torque_milli * 0.001f;
+        float err = target_nm - measured_nm;
+        float spd_rpm = (b->input.valid & (1u << BENCH_MOTOR)) ? (b->input.rpm_milli * 0.001f) : 0.0f;
+
+        if (b->stall_target_mnm == 0 && fabsf(measured_nm) <= 0.04f)
+        {
+            b->stall_pid_seen = 0;
+            b->stall_base_ma = b->stall_ctrl_ma = 0.0f;
+            b->stall_dtau_filt = 0.0f;
+            b->stall_stuck_s = 0.0f;
+            cmd_ma = 0;
+        }
+        else
+        {
+            float dead = 0.020f;
+            float damp_ma = 0.0f;
+            float dither_ma = 0.0f;
+
+            if (b->stall_spd_sign == 0 && fabsf(spd_rpm) > 1.5f && fabsf(b->stall_ctrl_ma) > 15.0f)
+                b->stall_spd_sign = (spd_rpm * b->stall_ctrl_ma) > 0.0f ? 1 : -1;
+
+            if (!b->stall_pid_seen || tick != b->stall_pid_at)
+            {
+                float dt = b->stall_pid_seen ? clamp((tick - b->stall_pid_at) * 0.001f, 0.005f, 0.25f) : 0.025f;
+                float d_tau_raw, d_ref_dt, eff_err, kp, ki, kd, unwind_lim, lo_ma, hi_ma, next_base, desired;
+
+                if (!b->stall_pid_seen)
+                {
+                    b->stall_gain_ma_nm = clamp(limit_ma * 0.05f, 35.0f, 120.0f);
+                    b->stall_last_meas = measured_nm;
+                    b->stall_last_target = target_nm;
+                    b->stall_dtau_filt = 0.0f;
+                    b->stall_stuck_s = 0.0f;
+                }
+
+                d_tau_raw = (measured_nm - b->stall_last_meas) / dt;
+                d_ref_dt = (target_nm - b->stall_last_target) / dt;
+                b->stall_dtau_filt += 0.50f * (d_tau_raw - b->stall_dtau_filt);
+
+                /* Online gain adaptation: tame sharp overshoot, boost gradually if sluggish on low-Kt motors. */
+                if (fabsf(d_tau_raw) > 6.5f && (d_tau_raw * err) < 0.0f)
+                    b->stall_gain_ma_nm = fmaxf(18.0f, b->stall_gain_ma_nm * 0.88f);
+                if (fabsf(err) > 0.16f && (b->stall_dtau_filt * err) < (1.80f * err * err) &&
+                    fabsf(b->stall_ctrl_ma) < limit_ma * 0.88f)
+                {
+                    b->stall_stuck_s += dt;
+                    if (b->stall_stuck_s >= 0.20f)
+                    {
+                        b->stall_gain_ma_nm = fminf(limit_ma * 0.80f, b->stall_gain_ma_nm * 1.28f);
+                        b->stall_stuck_s = 0.0f;
+                    }
+                }
+                else b->stall_stuck_s = 0.0f;
+
+                dead = fabsf(d_ref_dt) < 0.05f ? 0.032f : 0.018f;
+                eff_err = fabsf(err) < dead ? 0.0f : (err > 0.0f ? err - dead : err + dead);
+
+                kp = 0.55f * b->stall_gain_ma_nm;
+                ki = 4.20f * b->stall_gain_ma_nm;
+                kd = fminf(0.14f * b->stall_gain_ma_nm, 25.0f);
+
+                /* Fast-cross boost when shaft is stuck inside gearbox static friction band. */
+                if (fabsf(err) > 0.04f && fabsf(b->stall_dtau_filt) < 0.12f && fabsf(spd_rpm) < 1.0f)
+                    ki *= 2.8f;
+
+                /* Allow bounded reverse unwinding current so geared shafts can release elastic wind-up smoothly. */
+                unwind_lim = fminf(limit_ma, fmaxf(150.0f, limit_ma * 0.40f));
+                lo_ma = target_nm < -0.02f ? -limit_ma : -unwind_lim;
+                hi_ma = target_nm > 0.02f ? limit_ma : unwind_lim;
+
+                /* Cross-target friction relief: trim only bounded stiction windup (<= 25 mA) without collapsing direct-drive holding current. */
+                if (((target_nm - b->stall_last_meas) * err) < 0.0f && fabsf(measured_nm - b->stall_last_meas) > 0.08f)
+                    b->stall_base_ma -= clamp(b->stall_base_ma * 0.35f, -25.0f, 25.0f);
+
+                next_base = clamp(b->stall_base_ma + ki * eff_err * dt, lo_ma, hi_ma);
+                desired = next_base + kp * eff_err + 0.30f * b->stall_gain_ma_nm * d_ref_dt - kd * b->stall_dtau_filt;
+                if ((desired >= lo_ma && desired <= hi_ma) ||
+                    (desired > hi_ma && eff_err < 0.0f) ||
+                    (desired < lo_ma && eff_err > 0.0f))
+                    b->stall_base_ma = next_base;
+
+                b->stall_ctrl_ma = clamp(
+                    b->stall_base_ma + kp * eff_err + 0.30f * b->stall_gain_ma_nm * d_ref_dt - kd * b->stall_dtau_filt,
+                    lo_ma, hi_ma);
+
+                b->stall_last_meas = measured_nm;
+                b->stall_last_target = target_nm;
+                b->stall_pid_at = tick;
+                b->stall_pid_seen = 1;
+            }
+            else
+            {
+                dead = fabsf(target_nm - b->stall_last_target) < 0.002f ? 0.032f : 0.018f;
+            }
+
+            /* 200 Hz active velocity damping arrests Stribeck breakaway lunges in 5 ms. */
+            if (b->stall_spd_sign != 0 && fabsf(spd_rpm) > 1.2f)
+            {
+                float eff_spd = spd_rpm > 0.0f ? (spd_rpm - 1.2f) : (spd_rpm + 1.2f);
+                damp_ma = clamp(-(float)b->stall_spd_sign * 15.0f * eff_spd, -220.0f, 220.0f);
+            }
+
+            /* 50 Hz zero-mean micro-dither breaks stiction and gives sub-10mA PWM resolution; silent inside deadband. */
+            b->stall_dither_tick++;
+            if (fabsf(err) > (dead + 0.006f))
+            {
+                float dither_amp = clamp(b->stall_gain_ma_nm * 0.60f, 28.0f, 55.0f);
+                dither_ma = ((b->stall_dither_tick >> 1) & 1u) ? dither_amp : -dither_amp;
+            }
+
+            cmd_ma = (int32_t)lroundf(clamp(b->stall_ctrl_ma + damp_ma + dither_ma, -limit_ma, limit_ma));
+        }
+    }
+    b->stream_length = (uint8_t)encos_effort_command(b->stream_can, 0, cmd_ma);
+}
+
 static void regulate_v2(bench *b, uint32_t target_mnm)
 {
     const bench_v2_params *p = &b->v2;
@@ -396,21 +578,43 @@ static void regulate_v2(bench *b, uint32_t target_mnm)
             uint32_t tick = b->input.at[BENCH_TORQUE];
             if (!b->pid_seen || tick != b->torque_pid_at)
             {
-                float kp = p->kp_x100 * 0.01f;
-                float ki = p->ki_x100 * 0.01f;
-                float kd = p->kd_x100 * 0.01f;
                 float measured = magnitude(b->input.torque_milli) / 1000.0f;
-                float error = target_mnm / 1000.0f - measured;
-                float dt = b->pid_seen ? clamp((tick - b->torque_pid_at) * 0.001f, 0.005f, 0.25f) : 0.025f;
-                float slope = b->pid_seen ? (measured - b->last_measured) / dt : 0.0f;
-                float p_term, next_i, raw;
-                b->derivative += 0.30f * (slope - b->derivative);
-                p_term = kp * error - kd * b->derivative;
-                next_i = clamp(b->integrator + ki * error * dt, -limit_mv, limit_mv);
-                raw = ff + p_term + next_i;
-                if ((raw >= 0.0f && raw <= limit_mv) || (raw > limit_mv && error < 0.0f) || (raw < 0.0f && error > 0.0f))
-                    b->integrator = next_i;
-                b->live_pid_out = p_term + b->integrator;
+                int hold_pid = b->live_mode == MWB_LIVE_STREAM && b->stream_mode != MWB_STREAM_STALL_TORQUE &&
+                    (b->input.valid & (1u << BENCH_MOTOR)) && magnitude(b->input.rpm_milli) < 1500;
+                if (hold_pid)
+                {
+                    /* At low slip, torque no longer indicates the set brake capacity. Hold the last correction. */
+                    b->derivative = 0.0f;
+                }
+                else
+                {
+                    float slope = feedforward_slope(p, target_mnm);
+                    float kp = p->kp_x100 * 0.01f;
+                    float ki = p->ki_x100 * 0.01f;
+                    float kd = p->kd_x100 * 0.01f;
+                    float error = target_mnm / 1000.0f - measured;
+                    float dt = b->pid_seen ? clamp((tick - b->torque_pid_at) * 0.001f, 0.005f, 0.25f) : 0.025f;
+                    float slope_meas = b->pid_seen ? (measured - b->last_measured) / dt : 0.0f;
+                    float p_term, next_i, raw;
+                    if (slope > 0.0f)
+                    {
+                        if (p->kp_x100 > 0) kp = fmaxf(kp, 0.45f * slope);
+                        if (p->ki_x100 > 0) ki = fmaxf(ki, 3.20f * slope);
+                    }
+                    if (error < -0.04f)
+                    {
+                        /* Magnetic powder brake hysteresis compensation on unloading ramps. */
+                        kp *= 1.35f;
+                        ki *= 1.35f;
+                    }
+                    b->derivative += 0.30f * (slope_meas - b->derivative);
+                    p_term = kp * error - kd * b->derivative;
+                    next_i = clamp(b->integrator + ki * error * dt, -limit_mv, limit_mv);
+                    raw = ff + p_term + next_i;
+                    if ((raw >= 0.0f && raw <= limit_mv) || (raw > limit_mv && error < 0.0f) || (raw < 0.0f && error > 0.0f))
+                        b->integrator = next_i;
+                    b->live_pid_out = p_term + b->integrator;
+                }
                 b->torque_pid_at = tick;
                 b->last_measured = measured;
                 b->pid_seen = 1;
@@ -610,11 +814,22 @@ void bench_tick(bench *b, uint32_t now, const bench_inputs *inputs)
             else
             {
                 b->curve_elapsed = now - b->phase_at;
-                b->curve_target = b->live_target_mnm;
+                b->curve_target = (b->live_mode == MWB_LIVE_STREAM && b->stream_mode == MWB_STREAM_STALL_TORQUE)
+                                      ? magnitude(b->stall_target_mnm)
+                                      : b->live_target_mnm;
                 if (b->live_mode == MWB_LIVE_POSITION && magnitude(b->input.rpm_milli) < POSITION_LOAD_MIN_MRPM)
                 {
                     b->brake_mv = 0;
                     clear_pid(b);
+                }
+                else if (b->live_mode == MWB_LIVE_STREAM && b->stream_mode == MWB_STREAM_STALL_TORQUE)
+                {
+                    regulate_direct_mv(b, b->live_direct_mv);
+                    regulate_stall_current(b);
+                }
+                else if (b->live_mode == MWB_LIVE_STREAM && b->live_brake_direct)
+                {
+                    regulate_direct_mv(b, b->live_direct_mv);
                 }
                 else regulate_v2(b, b->live_target_mnm);
             }
@@ -1214,7 +1429,10 @@ static uint8_t stream_setpoint(bench *b, const mwb_frame *frame)
 {
     const uint8_t *p = frame->payload;
     uint8_t data[8] = {0}, mode = p[MWB_STREAM_MODE], reply = 1;
-    uint32_t run = mwb_get_u32(p + MWB_STREAM_RUN), brake = mwb_get_u32(p + MWB_STREAM_BRAKE_MNM);
+    uint32_t run = mwb_get_u32(p + MWB_STREAM_RUN), brake_raw = mwb_get_u32(p + MWB_STREAM_BRAKE_MNM);
+    uint8_t brake_direct = (brake_raw & MWB_STREAM_BRAKE_DIRECT_MV) != 0u;
+    uint32_t brake = brake_direct ? 0u : brake_raw;
+    uint16_t direct_mv = brake_direct ? (uint16_t)(brake_raw & 0xFFFFu) : 0u;
     int32_t speed = mwb_get_i32(p + MWB_STREAM_SPEED_MRPM), current = mwb_get_i32(p + MWB_STREAM_CURRENT_MA);
     int32_t pos = mwb_get_i32(p + MWB_STREAM_POSITION_MDEG), torque = mwb_get_i32(p + MWB_STREAM_FF_MNM);
     int active = b->live_mode == MWB_LIVE_STREAM;
@@ -1229,6 +1447,8 @@ static uint8_t stream_setpoint(bench *b, const mwb_frame *frame)
     case MWB_STREAM_REST:
         length = encos_command(data, 0, 0, 1);
         brake = 0;
+        brake_direct = 0;
+        direct_mv = 0;
         break;
     case MWB_STREAM_SPEED:
         if (current < 0 || (uint32_t)current > b->v2.motor_limit_ma ||
@@ -1245,10 +1465,23 @@ static uint8_t stream_setpoint(bench *b, const mwb_frame *frame)
                                      mwb_get_u32(p + MWB_STREAM_KD_X1000), torque);
         break;
     case MWB_STREAM_CURRENT:
-        if (!brake && magnitude(current) <= b->v2.motor_limit_ma) length = encos_effort_command(data, 0, current);
+        if (magnitude(current) <= b->v2.motor_limit_ma) length = encos_effort_command(data, 0, current);
         break;
     case MWB_STREAM_MOTOR_TORQUE:
-        if (!brake) length = encos_effort_command(data, 1, torque);
+        length = encos_effort_command(data, 1, torque);
+        break;
+    case MWB_STREAM_STALL_TORQUE:
+        if (current > 0 && (uint32_t)current <= b->v2.motor_limit_ma)
+        {
+            uint16_t lim = effective_dac_limit(&b->v2);
+            brake_direct = 1;
+            direct_mv = (brake_raw & MWB_STREAM_BRAKE_DIRECT_MV)
+                            ? (uint16_t)(brake_raw & 0xFFFFu)
+                            : (brake_raw > 0 && brake_raw <= lim ? (uint16_t)brake_raw : lim);
+            if (direct_mv > lim) direct_mv = lim;
+            brake = 0;
+            length = encos_effort_command(data, 0, 0);
+        }
         break;
     default: return MWB_INVALID_PAYLOAD;
     }
@@ -1259,14 +1492,32 @@ static uint8_t stream_setpoint(bench *b, const mwb_frame *frame)
         b->run = run;
         enter(b, MWB_LIVE_TRACK);
     }
-    if (!active || b->stream_mode != mode || (!brake && b->live_target_mnm)) zero(b);
+    if (!active || b->stream_mode != mode || (!brake_direct && !brake && b->live_target_mnm)) {
+        int preserve_out1 = active && b->stream_mode != MWB_STREAM_REST && brake_direct && direct_mv > 0;
+        uint16_t brake_mv = b->brake_mv;
+        float slew_mv = b->slew_mv;
+        zero(b);
+        if (preserve_out1) {
+            b->brake_mv = brake_mv;
+            b->slew_mv = slew_mv;
+        }
+    }
     b->stream_mode = mode;
     b->stream_seq = frame->seq;
     b->stream_length = (uint8_t)length;
     b->stream_reply_type = reply;
-    memcpy(b->stream_can, data, sizeof data);
+    if (mode != MWB_STREAM_STALL_TORQUE || !active) memcpy(b->stream_can, data, sizeof data);
     b->last_heartbeat = b->now;
+    b->live_brake_direct = brake_direct;
+    b->live_direct_mv = direct_mv;
     b->live_target_mnm = brake;
+    if (mode == MWB_STREAM_STALL_TORQUE) {
+        b->stall_target_mnm = torque;
+        b->stall_limit_ma = current;
+    } else {
+        b->stall_target_mnm = 0;
+        b->stall_limit_ma = 0;
+    }
     if (mode == MWB_STREAM_REST) apply(b);
     return MWB_OK;
 }
@@ -1327,8 +1578,8 @@ static void receive(void *context, const mwb_frame *frame)
         features.payload[MWB_FEATURES_FLAGS] = ((b->v2_enabled || bench_limits_valid(&b->limits)) ? MWB_FEATURE_LOCAL_ARMED : 0) |
                                                (b->configured && !b->offline_running ? MWB_FEATURE_CONFIGURED : 0);
         features.payload[MWB_FEATURES_FW_MAJOR] = b->v2_enabled ? 2 : 1;
-        features.payload[MWB_FEATURES_FW_MINOR] = b->stream_output ? 3 : (b->v2_enabled ? (b->position_output ? 2 : 0) : 2);
-        features.payload[MWB_FEATURES_FW_PATCH] = 0;
+        features.payload[MWB_FEATURES_FW_MINOR] = b->stream_output ? 4 : (b->v2_enabled ? (b->position_output ? 2 : 0) : 2);
+        features.payload[MWB_FEATURES_FW_PATCH] = b->stream_output ? 3 : 0;
         if (extended) extend_caps(b, &features);
         b->io.transmit(b->io.context, &features, 1);
         return;

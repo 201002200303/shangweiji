@@ -85,6 +85,8 @@ namespace MotorWorkbench
         public TrialSegmentEditor()
         {
             Dock = DockStyle.Fill; AutoScroll = true; BackColor = Color.White; Controls.Add(form);
+            name.Name = "edStepName"; mode.Name = "edControlMode"; brake.Name = "edBrakeNm";
+            first.Name = "edFirstVal"; second.Name = "edSecondVal"; duration.Name = "edDuration";
             TrialUi.Row(form, "名称", name); TrialUi.Row(form, "控制量", mode);
             rPositionMode = TrialUi.Row(form, "位置模式", positionMode);
             rBrake = TrialUi.Row(form, "制动扭矩 N·m", brake);

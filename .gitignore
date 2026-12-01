@@ -12,3 +12,5 @@
 /last-trial.xml
 /Source/validation/*/check.exe
 /Firmware_H723/.build*/
+/Source/web-ui/node_modules/
+/Source/web-ui/dist/

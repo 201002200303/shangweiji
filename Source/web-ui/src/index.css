@@ -1,0 +1,172 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Modern Web Guidance: native color-scheme + light-dark() + color-mix(in oklab) + standard scrollbars */
+:root {
+  color-scheme: light;
+  --floor: #f4f5f7;
+  --chrome: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f8f9fb;
+  --elevated: #eef0f4;
+  --scope-bg: #fafbfd;
+  --hairline: color-mix(in oklab, #0f172a 10%, transparent);
+  --hairline-strong: color-mix(in oklab, #0f172a 18%, transparent);
+  --ink: #0f172a;
+  --ink-2: #334155;
+  --muted: #64748b;
+  --accent: #0f172a;
+  --accent-fg: #ffffff;
+  --accent-soft: color-mix(in oklab, #0f172a 7%, transparent);
+  --danger: #dc2626;
+  --ok: #10b981;
+  --warn: #f59e0b;
+  --input-bg: #f8f9fb;
+  --sheen: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+.dark {
+  color-scheme: dark;
+  --floor: #090a0d;
+  --chrome: #0d0f14;
+  --surface: #111319;
+  --surface-2: #151821;
+  --elevated: #1c202c;
+  --scope-bg: #0b0d12;
+  --hairline: rgba(255, 255, 255, 0.075);
+  --hairline-strong: rgba(255, 255, 255, 0.14);
+  --ink: #eef1f6;
+  --ink-2: #b9c1cf;
+  --muted: #707a8d;
+  --accent: #eef1f6;
+  --accent-fg: #090a0d;
+  --accent-soft: rgba(255, 255, 255, 0.07);
+  --danger: #ef4444;
+  --ok: #10b981;
+  --warn: #f59e0b;
+  --input-bg: #0b0d12;
+  --sheen: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline-strong) transparent;
+}
+
+html, body, #root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--floor);
+  color: var(--ink);
+  font-family: "Inter", "Microsoft YaHei UI", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular {
+  font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-input {
+  background: var(--input-bg);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+  border-radius: 6px;
+  transition: border-color 80ms ease, background-color 80ms ease;
+}
+
+.studio-input:hover {
+  border-color: var(--hairline-strong);
+}
+
+.studio-input:focus {
+  outline: none;
+  border-color: color-mix(in oklab, var(--ink) 45%, transparent);
+}
+
+.studio-btn {
+  border: 1px solid var(--hairline);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  border-radius: 6px;
+  box-shadow: var(--sheen);
+  transition: background-color 80ms ease, border-color 80ms ease, color 80ms ease;
+}
+
+.studio-btn:hover:not(:disabled) {
+  background: var(--elevated);
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.studio-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.studio-btn-primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-weight: 600;
+  transition: opacity 80ms ease, transform 80ms ease;
+}
+
+.studio-btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.studio-btn-primary:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.hairline-b { border-bottom: 1px solid var(--hairline); }
+.hairline-t { border-top: 1px solid var(--hairline); }
+.hairline-r { border-right: 1px solid var(--hairline); }
+.hairline-l { border-left: 1px solid var(--hairline); }
+.hairline { border: 1px solid var(--hairline); }
+
+.kpi-strip {
+  container-type: inline-size;
+}
+
+/* Crisp oscilloscope legend — fixed single-line height prevents ResizeObserver jitter */
+.uplot {
+  font-family: "JetBrains Mono", Consolas, monospace;
+}
+.uplot .u-legend {
+  font-size: 11px;
+  text-align: left;
+  padding: 2px 10px;
+  height: 22px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+}
+.uplot .u-series th {
+  font-weight: 500;
+  color: var(--muted);
+}
+.uplot .u-value {
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native View Transitions (modern-web-guidance) */
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 140ms;
+    animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+}

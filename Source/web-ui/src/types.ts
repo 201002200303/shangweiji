@@ -1,0 +1,406 @@
+export interface Sample {
+  t: number;
+  angle: number | null;
+  speed: number | null;
+  targetTorque: number;
+  torque: number | null;
+  phaseA: number | null;
+  outCmdV: number | null;
+  outMeasV: number | null;
+  busV: number | null;
+  busA: number | null;
+  busW: number | null;
+  ntcC: number | null;
+  motorC: number | null;
+  motorCmd: number;
+  stage: string;
+  fault: string;
+  stepIndex: number;
+  round: number;
+}
+
+export interface CalPoint {
+  dir: string;
+  mv: number;
+  v: number;
+  torqueNm: number;
+  torqueMnm: number;
+  speedRpm: number;
+  phaseA: number;
+}
+
+export interface CalVerifyResult {
+  passed: boolean;
+  targetNm: number;
+  avgMeasuredNm: number;
+  avgErrorNm: number;
+  maxErrorNm: number;
+  samples: number;
+}
+
+export interface AppState {
+  version: string;
+  url: string;
+  connected: boolean;
+  transport: string;
+  port: string;
+  ports: string[];
+  firmware: string;
+  modeMask: number;
+  periodMs: number;
+  supportsStall: boolean;
+  activePreset: string;
+  running: boolean;
+  previewMode: boolean;
+  calibrating: boolean;
+  debugging: boolean;
+  debugSpeedRpm: number;
+  debugCurrentA: number;
+  debugDacMv: number;
+  status: string;
+  lastError: string;
+  latest: Sample | null;
+  runElapsedS: number;
+  runTotalS: number;
+  runStepIndex: number;
+  runRound: number;
+  runGroupName?: string;
+  runStepName?: string;
+  lockStage: 'CalibratingLoad' | 'Executing' | null;
+  lockedBrakeV: number | null;
+  lockedTargetNm: number | null;
+  lockElapsedS: number;
+  lockTimeoutS: number | null;
+  historyCount: number;
+  calMessage: string;
+  calProgress: number;
+  calPoints: CalPoint[];
+  calVerify: CalVerifyResult | null;
+}
+
+export interface FeedforwardPt {
+  torqueMnm: number;
+  mv: number;
+}
+
+export interface BenchPreset {
+  name: string;
+  note: string;
+  dynDecimals: number;
+  maxTorqueNm: number;
+  maxCurrentA: number;
+  dacLimitMv: number;
+  kpX100: number;
+  kiX100: number;
+  kdX100: number;
+  updatedAt: string;
+  feedforward: FeedforwardPt[];
+}
+
+export interface BoardParams {
+  loadedFromFlash: boolean;
+  k2StopPressed: boolean;
+  dynAddress: number;
+  dynDecimals: number;
+  dynSign: number;
+  dynZeroMilliNm: number;
+  motorLimitMa: number;
+  dacRangeMv: number;
+  dacLimitMv: number;
+  dacMismatchMv: number;
+  kpX100: number;
+  kiX100: number;
+  kdX100: number;
+  protectMask: number;
+  tripNm: number;
+  motorTripC: number;
+  ntcTripC: number;
+  busMinV: number;
+  busMaxV: number;
+  busMaxA: number;
+  feedforward: FeedforwardPt[];
+}
+
+export type TimeUnit = 'ms' | 's' | 'min' | 'h';
+export type RepeatPolicy = 'once' | 'count' | 'duration' | 'infinite';
+export type WaveShape = 'const' | 'ramp' | 'quarter_sine' | 'sine' | 'triangle' | 'pulse';
+export type MotorMode = 'speed' | 'position' | 'current' | 'mit' | 'torque' | 'rest';
+export type BrakeMode = 'off' | 'lock_nm' | 'closed_nm' | 'direct_v';
+
+export const LOCK_LOAD_DEFAULTS = { lockSpeedRpm: 20, lockCurrentA: 1.5, lockTimeoutS: 5 };
+
+export const TIME_UNIT_LABELS: Record<TimeUnit, string> = {
+  ms: '毫秒',
+  s: '秒',
+  min: '分钟',
+  h: '小时'
+};
+
+export const REPEAT_POLICY_LABELS: Record<RepeatPolicy, string> = {
+  once: '运行一次',
+  count: '重复指定次数',
+  duration: '循环指定时长',
+  infinite: '无限循环'
+};
+
+export function toSeconds(value: number, unit: TimeUnit): number {
+  const v = Number.isFinite(value) && value > 0 ? value : 1;
+  switch (unit) {
+    case 'ms': return Math.max(0.01, v / 1000);
+    case 'min': return v * 60;
+    case 'h': return v * 3600;
+    default: return Math.max(0.01, v);
+  }
+}
+
+export function formatDuration(value: number, unit: TimeUnit): string {
+  return `${value} ${TIME_UNIT_LABELS[unit]}`;
+}
+
+export interface TrialStep {
+  id: string;
+  name: string;
+  enabled: boolean;
+  mode: 'dual' | 'stall'; // dual = 转动带载, stall = 堵转
+  durationVal: number;
+  durationUnit: TimeUnit;
+  // 电机控制
+  motorMode: MotorMode;
+  motorShape: WaveShape;
+  motorStart: number;
+  motorEnd: number;
+  motorAmp: number;
+  motorFreqHz: number;
+  motorDuty: number;
+  motorCurrentA: number;
+  motorSpeedLimitRpm: number;
+  mitKp: number;
+  mitKd: number;
+  // 磁粉制动器
+  brakeMode: BrakeMode;
+  brakeShape: WaveShape;
+  brakeStart: number;
+  brakeEnd: number;
+  brakeAmp: number;
+  brakeFreqHz: number;
+  brakeDuty: number;
+  lockSpeedRpm?: number;
+  lockCurrentA?: number;
+  lockTimeoutS?: number;
+  // 堵转
+  stallLockV: number;
+  stallMaxCurrentA: number;
+  stallShape: WaveShape;
+  stallStartNm: number;
+  stallEndNm: number;
+  stallAmpNm: number;
+  stallFreqHz: number;
+  stallDuty: number;
+}
+
+export interface TrialGroup {
+  id: string;
+  name: string;
+  enabled: boolean;
+  collapsed: boolean;
+  repeatPolicy: RepeatPolicy;
+  repeatCount: number;
+  repeatDurationVal: number;
+  repeatDurationUnit: TimeUnit;
+  steps: TrialStep[];
+}
+
+export interface ChannelMeta {
+  key: keyof Sample;
+  label: string;
+  unit: string;
+  color: string;
+  pane: 0 | 1 | 2;
+  dashed?: boolean;
+  defaultOn: boolean;
+}
+
+export const CHANNELS: ChannelMeta[] = [
+  { key: 'targetTorque', label: '目标扭矩', unit: 'N·m', color: '#38bdf8', pane: 0, dashed: true, defaultOn: true },
+  { key: 'torque', label: 'DYN-200 实测', unit: 'N·m', color: '#f97316', pane: 0, defaultOn: true },
+  { key: 'speed', label: '电机转速', unit: 'rpm', color: '#34d399', pane: 1, defaultOn: true },
+  { key: 'phaseA', label: '相电流', unit: 'A', color: '#c084fc', pane: 1, defaultOn: true },
+  { key: 'angle', label: '累计角度', unit: '°', color: '#eab308', pane: 1, defaultOn: false },
+  { key: 'motorCmd', label: '主控给定', unit: '', color: '#06b6d4', pane: 1, dashed: true, defaultOn: false },
+  { key: 'outCmdV', label: 'OUT1 指令', unit: 'V', color: '#60a5fa', pane: 2, dashed: true, defaultOn: true },
+  { key: 'outMeasV', label: 'OUT1 回采', unit: 'V', color: '#fb7185', pane: 2, defaultOn: true },
+  { key: 'busV', label: '母线电压', unit: 'V', color: '#2dd4bf', pane: 2, defaultOn: false },
+  { key: 'busA', label: '母线电流', unit: 'A', color: '#facc15', pane: 2, defaultOn: false },
+  { key: 'busW', label: '母线功率', unit: 'W', color: '#fb923c', pane: 2, defaultOn: false },
+  { key: 'ntcC', label: '板载 NTC', unit: '°C', color: '#f43f5e', pane: 2, defaultOn: true },
+  { key: 'motorC', label: '电机温度', unit: '°C', color: '#ec4899', pane: 2, defaultOn: false }
+];
+
+function uid() { return Math.random().toString(36).slice(2, 9); }
+
+export function makeStep(partial?: Partial<TrialStep>): TrialStep {
+  return {
+    id: uid(),
+    name: '新波形段',
+    enabled: true,
+    mode: 'dual',
+    durationVal: 3,
+    durationUnit: 's',
+    motorMode: 'speed',
+    motorShape: 'const',
+    motorStart: 20,
+    motorEnd: 20,
+    motorAmp: 5,
+    motorFreqHz: 0.5,
+    motorDuty: 0.5,
+    motorCurrentA: 1.0,
+    motorSpeedLimitRpm: 60,
+    mitKp: 10,
+    mitKd: 0.5,
+    brakeMode: 'closed_nm',
+    brakeShape: 'ramp',
+    brakeStart: 1.0,
+    brakeEnd: 2.5,
+    brakeAmp: 0.5,
+    brakeFreqHz: 0.5,
+    brakeDuty: 0.5,
+    ...LOCK_LOAD_DEFAULTS,
+    stallLockV: 6.0,
+    stallMaxCurrentA: 1.0,
+    stallShape: 'ramp',
+    stallStartNm: 0.0,
+    stallEndNm: 2.0,
+    stallAmpNm: 0.5,
+    stallFreqHz: 0.5,
+    stallDuty: 0.5,
+    ...partial
+  };
+}
+
+export function makeGroup(partial?: Partial<TrialGroup>): TrialGroup {
+  return {
+    id: uid(),
+    name: '新组合',
+    enabled: true,
+    collapsed: false,
+    repeatPolicy: 'once',
+    repeatCount: 3,
+    repeatDurationVal: 1,
+    repeatDurationUnit: 'min',
+    steps: [makeStep()],
+    ...partial
+  };
+}
+
+export const TRIAL_TEMPLATES: { name: string; desc: string; groups: () => TrialGroup[] }[] = [
+  {
+    name: '堵转斜坡验证 (0→2→1 N·m)',
+    desc: '抱死制动器 6 V，自适应 Kt 闭环平滑升矩、降矩与恒矩保持',
+    groups: () => [
+      makeGroup({
+        name: '堵转组合',
+        repeatPolicy: 'once',
+        steps: [
+          makeStep({ name: '斜坡升矩', mode: 'stall', durationVal: 3, durationUnit: 's', stallLockV: 6.0, stallMaxCurrentA: 1.0, stallShape: 'ramp', stallStartNm: 0.0, stallEndNm: 2.0 }),
+          makeStep({ name: '斜坡降矩', mode: 'stall', durationVal: 3, durationUnit: 's', stallLockV: 6.0, stallMaxCurrentA: 1.0, stallShape: 'ramp', stallStartNm: 2.0, stallEndNm: 1.0 }),
+          makeStep({ name: '恒矩保持', mode: 'stall', durationVal: 3, durationUnit: 's', stallLockV: 6.0, stallMaxCurrentA: 1.0, stallShape: 'const', stallStartNm: 1.0, stallEndNm: 1.0 })
+        ]
+      })
+    ]
+  },
+  {
+    name: '转动带载 + 多组合耐久循环',
+    desc: '准备组合（运行一次）+ 耐久加载组合（重复 5 次）',
+    groups: () => [
+      makeGroup({
+        name: '准备组合',
+        repeatPolicy: 'once',
+        steps: [
+          makeStep({ name: '起转建载', durationVal: 2, durationUnit: 's', motorMode: 'speed', motorShape: 'const', motorStart: 20, brakeMode: 'closed_nm', brakeShape: 'quarter_sine', brakeStart: 0.5, brakeEnd: 1.0 })
+        ]
+      }),
+      makeGroup({
+        name: '耐久循环组合',
+        repeatPolicy: 'count',
+        repeatCount: 3,
+        steps: [
+          makeStep({ name: '斜坡升载', durationVal: 3, durationUnit: 's', motorMode: 'speed', motorShape: 'const', motorStart: 20, brakeMode: 'closed_nm', brakeShape: 'ramp', brakeStart: 1.0, brakeEnd: 2.5 }),
+          makeStep({ name: '稳态保持', durationVal: 2, durationUnit: 's', motorMode: 'speed', motorShape: 'const', motorStart: 20, brakeMode: 'closed_nm', brakeShape: 'const', brakeStart: 2.5, brakeEnd: 2.5 })
+        ]
+      })
+    ]
+  },
+  {
+    name: '自动定载 1.5 N·m + 正弦电流正反转',
+    desc: '恒速寻压至 1.5 N·m 后锁定 OUT1，以 0.5 Hz ±2.0 A 正弦电流执行',
+    groups: () => [
+      makeGroup({
+        name: '正反转组合',
+        repeatPolicy: 'duration',
+        repeatDurationVal: 10,
+        repeatDurationUnit: 's',
+        steps: [
+          makeStep({ name: '正弦电流', durationVal: 6, durationUnit: 's', motorMode: 'current', motorShape: 'sine', motorStart: 0, motorAmp: 2.0, motorFreqHz: 0.5, brakeMode: 'lock_nm', brakeShape: 'const', brakeStart: 1.5, brakeEnd: 1.5 })
+        ]
+      })
+    ]
+  },
+  {
+    name: '三档阶梯精度验收 (0.5→1.5→2.5)',
+    desc: '转动带载三档恒值阶梯，检验归一化闭环稳态误差',
+    groups: () => [
+      makeGroup({
+        name: '阶梯验收',
+        repeatPolicy: 'once',
+        steps: [
+          makeStep({ name: '0.5 N·m 档', durationVal: 2.5, durationUnit: 's', brakeMode: 'closed_nm', brakeShape: 'const', brakeStart: 0.5, brakeEnd: 0.5 }),
+          makeStep({ name: '1.5 N·m 档', durationVal: 2.5, durationUnit: 's', brakeMode: 'closed_nm', brakeShape: 'const', brakeStart: 1.5, brakeEnd: 1.5 }),
+          makeStep({ name: '2.5 N·m 档', durationVal: 2.5, durationUnit: 's', brakeMode: 'closed_nm', brakeShape: 'const', brakeStart: 2.5, brakeEnd: 2.5 })
+        ]
+      })
+    ]
+  }
+];
+
+export function evalWave(
+  shape: WaveShape, t: number, dur: number,
+  start: number, end: number, amp: number, freqHz: number, duty = 0.5
+): number {
+  const u = dur > 0 ? Math.max(0, Math.min(1, t / dur)) : 1;
+  const f = Math.max(0.0001, freqHz);
+  const cyc = t * f - Math.floor(t * f);
+  switch (shape) {
+    case 'ramp': return start + (end - start) * u;
+    case 'quarter_sine': return start + (end - start) * Math.sin(0.5 * Math.PI * u);
+    case 'sine': return start + amp * Math.sin(2 * Math.PI * f * t);
+    case 'triangle': {
+      const tri = cyc < 0.25 ? 4 * cyc : cyc < 0.75 ? 2 - 4 * cyc : 4 * cyc - 4;
+      return start + amp * tri;
+    }
+    case 'pulse': {
+      const d = Math.max(0.05, Math.min(0.95, duty));
+      return cyc < d ? end : start;
+    }
+    default: return start;
+  }
+}
+
+export function serializeGroupsForRun(groups: TrialGroup[], onlyChecked: boolean) {
+  return groups
+    .filter((g) => !onlyChecked || g.enabled)
+    .map((g) => ({
+      name: g.name,
+      enabled: true,
+      repeatPolicy: g.repeatPolicy,
+      repeatCount: g.repeatCount,
+      repeatDurationS: toSeconds(g.repeatDurationVal, g.repeatDurationUnit),
+      steps: g.steps
+        .filter((s) => !onlyChecked || s.enabled)
+        .map((s) => ({
+          ...s,
+          enabled: true,
+          durationS: toSeconds(s.durationVal, s.durationUnit)
+        }))
+    }))
+    .filter((g) => g.steps.length > 0);
+}

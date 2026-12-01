@@ -25,6 +25,7 @@
 3. 更新 README_3 的头部三行及最新数据行，清除旧行的星号。
 4. 较大改动时更新 README_1 的开发日志和最后更新日期。发布后若项目概览与实际版本不符，同步当前版本。
 5. 校验同软件版本严格递增，README_2 “版本历史”与 README_3 行数、版本号和日期一一对应，清单行宽和列位合规。按改动范围完成验证，并填写实际结果。
+   - 涉及上位机（`Source/`）UI、交互逻辑、通信协议或试验编排的改动，交付前**必须**同时运行离线回归（`powershell -ExecutionPolicy Bypass -File Source/verify.ps1`）与桌面 GUI 自动化验收（`powershell -ExecutionPolicy Bypass -File Source/gui-verify.ps1`），确认真实窗口启动、控件交互、虚拟板卡/虚拟 CAN 闭环、报告导出、布局无遮挡截断及版本一致性全部通过，并留存 `Source/validation/gui-acceptance/report.html` 及关键页面截图。
 6. 涉及 EXE 或 ZIP 的实质改动要重新构建、打包，并核对成品版本和校验值。新 ZIP 的根目录放三份 README，`Source/` 内放本文件和三份 README，方便只拿到源码包的协作者查阅。源码、规则和文档一并提交 Git。
 
 纯文档改动保持软件版本和发布日期，在 README_2 文末“文档变更”追加日期与内容。README_3 只在版本清单内容变化时同步。已有历史 EXE、ZIP 和校验文件继续作为对应发布的快照。

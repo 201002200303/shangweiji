@@ -110,6 +110,11 @@ typedef struct {
     bench_stream_output stream_output;
     uint16_t stream_period_ms, stream_seq;
     uint8_t stream_mode, stream_can[8], stream_length, stream_reply_type;
+    uint8_t live_brake_direct, stall_pid_seen, stall_dither_tick;
+    int8_t stall_spd_sign;
+    int32_t stall_target_mnm, stall_limit_ma;
+    uint32_t stall_pid_at;
+    float stall_base_ma, stall_ctrl_ma, stall_gain_ma_nm, stall_last_meas, stall_last_target, stall_dtau_filt, stall_stuck_s;
 } bench;
 
 void bench_init(bench *b, uint32_t boot, const bench_limits *limits, const bench_io *io);

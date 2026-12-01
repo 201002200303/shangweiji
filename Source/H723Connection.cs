@@ -5,12 +5,15 @@ using System.Threading;
 
 namespace MotorWorkbench
 {
-    internal enum H723Mode : byte { Rest, Speed, Position, Mit, Current, Torque }
+    internal enum H723Mode : byte { Rest, Speed, Position, Mit, Current, Torque, StallTorque }
 
     internal struct H723Setpoint
     {
+        public const uint BrakeDirectMvFlag = 0x80000000u;
         public H723Mode Mode;
         public double AngleDegrees, SpeedRpm, SpeedLimitRpm, CurrentA, FeedTorqueNm, Kp, Kd, BrakeNm;
+        public bool BrakeDirect;
+        public ushort BrakeDirectMv;
 
         internal static int Milli(double value) { return checked((int)Math.Round(value * 1000)); }
         private static uint PositiveMilli(double value)
@@ -21,15 +24,16 @@ namespace MotorWorkbench
         internal BoardFrame Encode(ushort seq, uint boot, uint run)
         {
             var p = this;
-            if (run == 0 || (byte)p.Mode > 5 || (p.Mode == H723Mode.Position && !(p.SpeedLimitRpm > 0)))
+            if (run == 0 || (byte)p.Mode > 6 || (p.Mode == H723Mode.Position && !(p.SpeedLimitRpm > 0)))
                 throw new ArgumentException("流式给定模式、运行编号或位置速度上限无效。");
-            if ((p.Mode == H723Mode.Speed || p.Mode == H723Mode.Position) && p.CurrentA < 0)
+            if ((p.Mode == H723Mode.Speed || p.Mode == H723Mode.Position || p.Mode == H723Mode.StallTorque) && p.CurrentA < 0)
                 throw new ArgumentOutOfRangeException("CurrentA");
+            uint brakeWord = p.BrakeDirect ? (BrakeDirectMvFlag | p.BrakeDirectMv) : PositiveMilli(p.BrakeNm);
             return new BoardFrame(seq, BoardMessage.StreamSetpoint, BoardProtocol.Payload(w => {
                 w.Write(boot); w.Write(run); w.Write((byte)p.Mode);
                 w.Write(Milli(p.AngleDegrees)); w.Write(Milli(p.Mode == H723Mode.Position ? p.SpeedLimitRpm : p.SpeedRpm));
                 w.Write(Milli(p.CurrentA)); w.Write(Milli(p.FeedTorqueNm));
-                w.Write(PositiveMilli(p.Kp)); w.Write(PositiveMilli(p.Kd)); w.Write(PositiveMilli(p.BrakeNm));
+                w.Write(PositiveMilli(p.Kp)); w.Write(PositiveMilli(p.Kd)); w.Write(brakeWord);
             }));
         }
     }
@@ -142,8 +146,13 @@ namespace MotorWorkbench
         }
         public void Send(H723Setpoint point)
         {
+            Send(null, point);
+        }
+        internal void Send(uint? owner, H723Setpoint point)
+        {
             lock (sendGate)
             {
+                if (owner.HasValue && owner.Value != runId) throw new OperationCanceledException("试验会话已结束。");
                 Check();
                 if (!Supports(point.Mode)) throw new ArgumentException("板卡未声明此模式 · " + point.Mode);
                 session.SendStream(runId, point);

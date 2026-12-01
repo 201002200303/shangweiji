@@ -384,4 +384,67 @@ namespace MotorWorkbench
             if (Connected && send != null) send(BoardProtocol.Encode(frame));
         }
     }
+
+    internal sealed class VirtualCanLink : ICanLink, IDisposable
+    {
+        private float angleDeg;
+        private float speedRpm;
+        private float currentA;
+
+        public CanFrame Query(CanFrame request, Func<CanFrame, bool> matches, Action<string> log, int timeout = 800)
+        {
+            if (request.Id == 0x7ff && request.Data.Length >= 4 && request.Data[3] == 0x82)
+            {
+                return new CanFrame(0x7ff, new byte[] { 0xff, 0xff, 0x01, 0x00, 0x01 });
+            }
+            if (request.Data.Length >= 2 && request.Data[0] == 0xe0)
+            {
+                byte sub = request.Data[1];
+                float val = sub == 1 ? angleDeg : (sub == 2 ? speedRpm : currentA);
+                if (sub == 1 || sub == 2 || sub == 3)
+                {
+                    byte[] fb = BitConverter.GetBytes(val);
+                    Array.Reverse(fb);
+                    return new CanFrame(1, new byte[] { 0xa0, sub, fb[0], fb[1], fb[2], fb[3] });
+                }
+                if (sub >= 0x17 && sub <= 0x1c)
+                {
+                    short lo = sub == 0x1c ? (short)-300 : (short)0;
+                    short hi = sub == 0x1c ? (short)300 : (short)500;
+                    return new CanFrame(1, new byte[] { 0xa0, sub, (byte)(lo >> 8), (byte)lo, (byte)(hi >> 8), (byte)hi });
+                }
+            }
+            if (request.Data.Length >= 1)
+            {
+                byte mode = (byte)(request.Data[0] >> 5);
+                if (mode == 3) // 0x61 zero current
+                {
+                    speedRpm = 0f;
+                    currentA = 0f;
+                    return new CanFrame(1, new byte[] { 0x20, 0x80, 0x00, 0x7f, 0xff, 0x7f, 0x4b, 0x4b });
+                }
+                if (mode == 2 && request.Data.Length >= 7) // 0x41/0x43 velocity
+                {
+                    byte[] rb = { request.Data[4], request.Data[3], request.Data[2], request.Data[1] };
+                    speedRpm = BitConverter.ToSingle(rb, 0);
+                    angleDeg += speedRpm * 6f * 0.005f;
+                    currentA = Math.Abs(speedRpm) > 0.1f ? 0.8f : 0f;
+                    return new CanFrame(1, new byte[] { 0x20, 0x80, 0x00, 0x85, 0x08, 0x00, 0x4b, 0x4b });
+                }
+                if (mode == 1 && request.Data.Length == 8) // position
+                {
+                    ulong packed = 0;
+                    for (int i = 0; i < 8; i++) packed = (packed << 8) | request.Data[i];
+                    uint ab = (uint)((packed >> 29) & 0xffffffffu);
+                    float target = BitConverter.ToSingle(BitConverter.GetBytes(ab), 0);
+                    angleDeg += (target - angleDeg) * 0.25f;
+                    speedRpm = Math.Abs(target - angleDeg) > 0.5f ? 15f : 0f;
+                    return new CanFrame(1, new byte[] { 0x20, 0x80, 0x00, 0x82, 0x08, 0x00, 0x4b, 0x4b });
+                }
+            }
+            return new CanFrame(1, new byte[] { 0x20, 0x80, 0x00, 0x7f, 0xff, 0x7f, 0x4b, 0x4b });
+        }
+
+        public void Dispose() { }
+    }
 }

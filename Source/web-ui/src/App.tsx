@@ -1,0 +1,412 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { api, subscribeStream } from './api';
+import { AppState, BenchPreset, BoardParams, Sample, TRIAL_TEMPLATES, TrialGroup } from './types';
+import { TrialWorkspace } from './components/TrialWorkspace';
+import { defaultScopePrefs, ScopePrefs } from './components/UPlotOscilloscope';
+import { CalibrationWizard } from './components/CalibrationWizard';
+import { DeviceSafetyPanel } from './components/DeviceSafetyPanel';
+import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw } from 'lucide-react';
+
+type TabKey = 'trial' | 'calibration' | 'device';
+
+const INITIAL_STATE: AppState = {
+  version: '2.3.0',
+  url: '',
+  connected: false,
+  transport: 'none',
+  port: '',
+  ports: [],
+  firmware: '',
+  modeMask: 0,
+  periodMs: 5,
+  supportsStall: false,
+  activePreset: '小电机+小磁粉制动器',
+  running: false,
+  previewMode: false,
+  calibrating: false,
+  debugging: false,
+  debugSpeedRpm: 0,
+  debugCurrentA: 1.0,
+  debugDacMv: 0,
+  status: '就绪',
+  lastError: '',
+  latest: null,
+  runElapsedS: 0,
+  runTotalS: 0,
+  runStepIndex: 0,
+  runRound: 1,
+  runGroupName: '',
+  runStepName: '',
+  lockStage: null,
+  lockedBrakeV: null,
+  lockedTargetNm: null,
+  lockElapsedS: 0,
+  lockTimeoutS: null,
+  historyCount: 0,
+  calMessage: '',
+  calProgress: 0,
+  calPoints: [],
+  calVerify: null
+};
+
+function withTransition(fn: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => void };
+  if (doc.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    doc.startViewTransition(fn);
+  } else {
+    fn();
+  }
+}
+
+export default function App() {
+  const [tab, setTab] = useState<TabKey>('trial');
+  const [dark, setDark] = useState<boolean>(true);
+  const [scopePrefs, setScopePrefsState] = useState<ScopePrefs>(() => {
+    try {
+      const raw = window.localStorage.getItem('mwb_scope_prefs_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const def = defaultScopePrefs();
+        return {
+          layout: parsed.layout === 'single' || parsed.layout === 'dual' || parsed.layout === 'triple' ? parsed.layout : def.layout,
+          windowS: typeof parsed.windowS === 'number' ? parsed.windowS : def.windowS,
+          enabled: parsed.enabled && typeof parsed.enabled === 'object' ? { ...def.enabled, ...parsed.enabled } : def.enabled
+        };
+      }
+    } catch { }
+    return defaultScopePrefs();
+  });
+  const [state, setState] = useState<AppState>(INITIAL_STATE);
+  const [samples, setSamples] = useState<Sample[]>([]);
+  const [presets, setPresets] = useState<BenchPreset[]>([]);
+  const [params, setParams] = useState<BoardParams | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState<string>('h723-virtual');
+  const [groups, setGroupsState] = useState<TrialGroup[]>(() => TRIAL_TEMPLATES[0].groups());
+  const [undoStack, setUndoStack] = useState<TrialGroup[][]>([]);
+  const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
+  const [connecting, setConnecting] = useState<boolean>(false);
+
+  const persistPrefs = useCallback((nextScope: ScopePrefs, nextDark: boolean) => {
+    try { window.localStorage.setItem('mwb_scope_prefs_v1', JSON.stringify(nextScope)); } catch { }
+    api.setPrefs({ scope: nextScope, dark: nextDark }).catch(() => { });
+  }, []);
+
+  const setScopePrefs = useCallback((next: ScopePrefs) => {
+    setScopePrefsState(next);
+    persistPrefs(next, dark);
+  }, [dark, persistPrefs]);
+
+  const toggleDark = useCallback(() => {
+    withTransition(() => {
+      setDark((prev) => {
+        const next = !prev;
+        persistPrefs(scopePrefs, next);
+        return next;
+      });
+    });
+  }, [scopePrefs, persistPrefs]);
+
+  const setGroups = useCallback((next: TrialGroup[], recordUndo = false) => {
+    setGroupsState((prev) => {
+      if (recordUndo) {
+        setUndoStack((st) => [...st.slice(-19), prev]);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((st) => {
+      if (st.length === 0) return st;
+      const last = st[st.length - 1];
+      setGroupsState(last);
+      return st.slice(0, -1);
+    });
+  }, []);
+
+  const showToast = useCallback((msg: string, err = false) => setToast({ msg, err }), []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', dark);
+  }, [dark]);
+
+  const refreshPresets = useCallback(async () => {
+    try { setPresets((await api.getPresets()).presets); } catch { }
+  }, []);
+
+  const refreshParams = useCallback(async () => {
+    try { setParams((await api.getParams()).params); } catch { setParams(null); }
+  }, []);
+
+  useEffect(() => {
+    api.getState().then((s) => {
+      setState(s);
+      if (s.ports.length > 0 && !s.connected) {
+        setSelectedTarget(s.ports.includes('COM13') ? 'COM13' : s.ports[0]);
+      }
+    }).catch(() => { });
+    api.getPrefs().then((r) => {
+      const p = r?.prefs;
+      if (!p) return;
+      if (typeof p.dark === 'boolean') setDark(p.dark);
+      if (p.scope && typeof p.scope === 'object') {
+        const def = defaultScopePrefs();
+        const sc = p.scope;
+        const merged: ScopePrefs = {
+          layout: sc.layout === 'single' || sc.layout === 'dual' || sc.layout === 'triple' ? sc.layout : def.layout,
+          windowS: typeof sc.windowS === 'number' ? sc.windowS : def.windowS,
+          enabled: sc.enabled && typeof sc.enabled === 'object' ? { ...def.enabled, ...sc.enabled } : def.enabled
+        };
+        setScopePrefsState(merged);
+        try { window.localStorage.setItem('mwb_scope_prefs_v1', JSON.stringify(merged)); } catch { }
+      }
+    }).catch(() => { });
+    refreshPresets();
+
+    return subscribeStream(
+      (s) => setState(s),
+      (batch) => {
+        setSamples((prev) => (prev.length > 15000 ? prev.slice(prev.length - 12000).concat(batch) : prev.concat(batch)));
+      }
+    );
+  }, [refreshPresets]);
+
+  useEffect(() => {
+    if (state.connected) refreshParams();
+    else setParams(null);
+  }, [state.connected, refreshParams]);
+
+  const handleConnectToggle = async () => {
+    if (state.connected) {
+      try { await api.disconnect(); showToast('已断开板卡连接'); }
+      catch (e: any) { showToast(e.message, true); }
+      return;
+    }
+    setConnecting(true);
+    try {
+      const isVirtual = selectedTarget === 'h723-virtual';
+      const s = await api.connect(isVirtual ? 'h723-virtual' : 'h723-serial', selectedTarget);
+      setState(s);
+      showToast(`已连接 ${s.port} · FW v${s.firmware}`);
+    } catch (e: any) { showToast(e.message, true); }
+    finally { setConnecting(false); }
+  };
+
+  const handleRefreshPorts = async () => {
+    try {
+      const r = await api.getPorts();
+      setState((prev) => ({ ...prev, ports: r.ports }));
+      showToast(r.ports.length ? `已发现串口：${r.ports.join(', ')}` : '未检测到物理串口');
+    } catch (e: any) { showToast(e.message, true); }
+  };
+
+  const handleEstop = async () => {
+    try { await api.estop(); showToast('急停已执行：电机与制动器均已归零', true); }
+    catch (e: any) { showToast(e.message, true); }
+  };
+
+  const handleStartRun = async (onlyChecked: boolean, previewOnly: boolean) => {
+    try {
+      setSamples([]);
+      await api.startRunGroups(groups, onlyChecked, previewOnly);
+    } catch (e: any) { showToast(e.message, true); }
+  };
+
+  const handleStopRun = async () => {
+    try { await api.stopRun(); } catch (e: any) { showToast(e.message, true); }
+  };
+
+  const switchTab = (next: TabKey) => {
+    if (next === tab) return;
+    withTransition(() => setTab(next));
+  };
+
+  const seekingLoad = state.running && state.lockStage === 'CalibratingLoad';
+  const loadTarget = state.lockedTargetNm?.toFixed(2);
+  const loadVoltage = state.lockedBrakeV?.toFixed(2);
+  const lockedLoad = state.running && state.lockStage === 'Executing' && loadVoltage !== undefined;
+  const loadStatus = seekingLoad
+    ? `自动定载中（目标 ${loadTarget} N·m · 正在恒速寻压…）`
+    : lockedLoad ? `已锁定 ${loadTarget} N·m @ ${loadVoltage} V · 正在运行${state.runStepName || '试验波形'}` : '';
+
+  return (
+    <div className="h-screen w-screen flex flex-col overflow-hidden" style={{ background: 'var(--floor)', color: 'var(--ink)' }}>
+      {/* Slim 44px Studio Header */}
+      <header className="h-[44px] shrink-0 px-3.5 hairline-b flex items-center justify-between gap-4" style={{ background: 'var(--chrome)' }}>
+        <div className="flex items-center gap-5 h-full">
+          <div className="flex items-center gap-2 whitespace-nowrap">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" className="shrink-0">
+              <rect x="2.5" y="2.5" width="19" height="19" rx="4.5" stroke="currentColor" strokeWidth="1.7" opacity="0.85" />
+              <path d="M5.5 14.5L9 10L12.5 14L16 8.5L18.5 11.5" stroke="#38bdf8" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span className="text-[13px] font-semibold tracking-tight">MotorWorkbench</span>
+            <span className="tabular text-[11px] px-1.5 py-0.5 rounded" style={{ background: 'var(--accent-soft)', color: 'var(--muted)' }}>
+              {state.version}
+            </span>
+          </div>
+
+          <nav className="flex items-center gap-1 h-full text-[12.5px] whitespace-nowrap">
+            {[
+              { id: 'trial', label: '试验示波台', icon: Activity },
+              { id: 'calibration', label: '标定向导', icon: Compass },
+              { id: 'device', label: '设备与安全', icon: Shield }
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => switchTab(item.id as TabKey)}
+                  className="relative h-full px-3 flex items-center gap-1.5 transition-colors duration-75"
+                  style={{ color: active ? 'var(--ink)' : 'var(--muted)', fontWeight: active ? 600 : 500 }}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" style={{ opacity: active ? 1 : 0.7 }} />
+                  <span>{item.label}</span>
+                  {active && <span className="absolute bottom-0 left-2 right-2 h-[2px] rounded-full" style={{ background: 'var(--ink)' }} />}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs whitespace-nowrap shrink-0">
+          {state.firmware && (
+            <span className="hidden lg:inline-flex items-center gap-1.5 tabular text-[11px] px-2 py-1 rounded-md hairline" style={{ color: 'var(--muted)' }}>
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+              FW {state.firmware} · {state.periodMs}ms
+            </span>
+          )}
+
+          <div className="flex items-center gap-1.5 h-[28px] px-2 rounded-md hairline" style={{ background: 'var(--surface-2)' }}>
+            <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${state.connected ? 'bg-emerald-500' : 'bg-zinc-500'}`} />
+            <select
+              value={state.connected ? (state.transport === 'h723-virtual' ? 'h723-virtual' : state.port) : selectedTarget}
+              disabled={state.connected}
+              onChange={(e) => setSelectedTarget(e.target.value)}
+              className="bg-transparent tabular text-[11.5px] outline-none cursor-pointer disabled:opacity-75"
+              style={{ color: 'var(--ink)' }}
+            >
+              <option value="h723-virtual" style={{ background: 'var(--chrome)', color: 'var(--ink)' }}>虚拟 H723 (v2.4.3)</option>
+              {state.ports.map((p) => (
+                <option key={p} value={p} style={{ background: 'var(--chrome)', color: 'var(--ink)' }}>{p} · 实机 H723</option>
+              ))}
+            </select>
+            {!state.connected && (
+              <button onClick={handleRefreshPorts} className="p-0.5 opacity-60 hover:opacity-100" title="刷新串口">
+                <RefreshCw className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <button
+            onClick={handleConnectToggle}
+            disabled={connecting}
+            className={`h-[28px] px-3 text-[12px] ${state.connected ? 'studio-btn' : 'studio-btn-primary'}`}
+          >
+            {connecting ? '连接中…' : state.connected ? '断开' : '连接'}
+          </button>
+
+          <button
+            onClick={toggleDark}
+            className="h-[28px] w-[28px] studio-btn flex items-center justify-center"
+            title={dark ? '切换浅色外观' : '切换深色示波器外观'}
+          >
+            {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            onClick={handleEstop}
+            className="h-[28px] px-3 rounded-md bg-red-600 hover:bg-red-500 text-white text-[12px] font-semibold flex items-center gap-1.5 transition-colors duration-75"
+          >
+            <OctagonAlert className="w-3.5 h-3.5 shrink-0" /> 急停
+          </button>
+        </div>
+      </header>
+
+      {loadStatus && (
+        <div className={`shrink-0 px-3.5 py-1 hairline-b text-[12px] tabular flex flex-wrap items-center gap-x-3 ${seekingLoad ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}`}
+          style={{ background: 'var(--surface)' }}>
+          <span role="status">{loadStatus}</span>
+          {seekingLoad && state.lockTimeoutS != null && (
+            <span style={{ color: 'var(--muted)' }}>
+              寻压 {state.lockElapsedS.toFixed(1)} / {state.lockTimeoutS.toFixed(1)} s
+            </span>
+          )}
+        </div>
+      )}
+
+      <main className="flex-1 min-h-0 overflow-hidden">
+        {tab === 'trial' && (
+          <TrialWorkspace
+            state={state}
+            samples={samples}
+            groups={groups}
+            setGroups={setGroups}
+            canUndo={undoStack.length > 0}
+            onUndo={handleUndo}
+            dark={dark}
+            scopePrefs={scopePrefs}
+            onChangeScopePrefs={setScopePrefs}
+            onStart={handleStartRun}
+            onStop={handleStopRun}
+          />
+        )}
+        {tab === 'calibration' && (
+          <CalibrationWizard
+            state={state}
+            presets={presets}
+            params={params}
+            dark={dark}
+            onRefreshPresets={refreshPresets}
+            onRefreshParams={refreshParams}
+            onToast={showToast}
+          />
+        )}
+        {tab === 'device' && (
+          <DeviceSafetyPanel
+            state={state}
+            params={params}
+            onRefreshParams={refreshParams}
+            onToast={showToast}
+          />
+        )}
+      </main>
+
+      <footer className="h-[24px] shrink-0 px-3.5 hairline-t flex items-center justify-between text-[11px]" style={{ background: 'var(--chrome)', color: 'var(--muted)' }}>
+        <div className="flex items-center gap-3 truncate">
+          <span style={{ color: 'var(--ink-2)' }} className="truncate">{state.status}</span>
+          {state.running && (
+            <span className="tabular text-emerald-500 truncate">
+              {state.runGroupName} · {state.runStepName} · 第 {state.runRound} 轮
+              {seekingLoad ? ' · 恒速寻压' : lockedLoad ? ' · 锁压执行' : ''}
+              {' · '}{state.runElapsedS.toFixed(1)}
+              {state.runTotalS > 0 ? ` / ${state.runTotalS.toFixed(1)} s` : ' s (无限)'}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-4 shrink-0 tabular">
+          <span>预设：{state.activePreset}</span>
+          <span>样本：{samples.length}</span>
+        </div>
+      </footer>
+
+      {toast && (
+        <div
+          className="fixed bottom-8 right-4 z-50 px-3.5 py-2 rounded-lg text-xs font-medium shadow-lg hairline backdrop-blur-md"
+          style={{
+            background: toast.err ? 'rgba(220,38,38,0.92)' : 'var(--elevated)',
+            color: toast.err ? '#ffffff' : 'var(--ink)'
+          }}
+        >
+          {toast.msg}
+        </div>
+      )}
+    </div>
+  );
+}

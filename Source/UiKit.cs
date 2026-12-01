@@ -10,10 +10,10 @@ namespace MotorWorkbench
     internal static class Bootstrap
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             Initialize();
-            Run();
+            Run(args);
         }
 
         internal static void Initialize()
@@ -26,7 +26,8 @@ namespace MotorWorkbench
         private static Assembly ResolveDependency(object sender, ResolveEventArgs args)
         {
             string name = new AssemblyName(args.Name).Name;
-            if (name != "AntdUI" && name != "ScottPlot" && name != "ScottPlot.WinForms") return null;
+            if (name != "AntdUI" && name != "ScottPlot" && name != "ScottPlot.WinForms" &&
+                name != "Microsoft.Web.WebView2.Core" && name != "Microsoft.Web.WebView2.WinForms") return null;
             using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("MotorWorkbench." + name + ".dll"))
             {
                 if (stream == null) return null;
@@ -39,9 +40,21 @@ namespace MotorWorkbench
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Run()
+        private static void Run(string[] args)
         {
-            Application.Run(new Dashboard());
+            bool classic = false;
+            int port = 0;
+            if (args != null)
+            {
+                foreach (var a in args)
+                {
+                    if (string.Equals(a, "--classic", StringComparison.OrdinalIgnoreCase)) classic = true;
+                    else if (a.StartsWith("--port=", StringComparison.OrdinalIgnoreCase))
+                        int.TryParse(a.Substring(7), out port);
+                }
+            }
+            if (classic) Application.Run(new Dashboard());
+            else Application.Run(new ModernWorkbenchForm(port));
         }
     }
 
@@ -60,6 +73,43 @@ namespace MotorWorkbench
             Font = new Font("Microsoft YaHei UI", 10);
         }
 
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x00F5 && Enabled) { OnClick(EventArgs.Empty); return; }
+            base.WndProc(ref m);
+        }
+    }
+
+    internal sealed class AccessibleSelect : AntdUI.Select
+    {
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new SelectAccessibleObject(this);
+        }
+
+        private sealed class SelectAccessibleObject : ControlAccessibleObject
+        {
+            private readonly AccessibleSelect owner;
+            public SelectAccessibleObject(AccessibleSelect owner) : base(owner) { this.owner = owner; }
+            public override AccessibleRole Role { get { return AccessibleRole.ComboBox; } }
+            public override string Value
+            {
+                get { return owner.SelectedValue == null ? "" : owner.SelectedValue.ToString(); }
+                set
+                {
+                    if (owner.InvokeRequired) { owner.Invoke(new Action(() => Value = value)); return; }
+                    for (int i = 0; i < owner.Items.Count; i++)
+                    {
+                        if (string.Equals(Convert.ToString(owner.Items[i]), value, StringComparison.Ordinal))
+                        {
+                            owner.SelectedIndex = i;
+                            return;
+                        }
+                    }
+                    throw new InvalidOperationException("Item not found: " + value);
+                }
+            }
+        }
     }
 
     internal static class UiKit
@@ -91,7 +141,7 @@ namespace MotorWorkbench
                 var text = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
                     ScrollBars = ScrollBars.Vertical, BackColor = Color.White };
                 string info = "MotorWorkbench " + Application.ProductVersion + Environment.NewLine
-                    + "设备配置 EC-A4310-P2-36 / COM 115200 8N1" + Environment.NewLine
+                    + "默认接口：H723 主控板 USB (921600 8N1) / 传统 USB-CAN (115200 8N1)" + Environment.NewLine
                     + "运行记录 " + Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Logs") + Environment.NewLine + Environment.NewLine;
                 foreach (string name in new[] { "THIRD-PARTY-NOTICES.txt", "Apache-2.0.txt", "ScottPlot-MIT.txt" })
                 {

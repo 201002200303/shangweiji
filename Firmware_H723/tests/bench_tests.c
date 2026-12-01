@@ -1209,6 +1209,53 @@ static void mailbox_regression(void)
     puts("PASS: FDCAN mailbox stub: query preemption, pending reversal/mode replacement, asynchronous cancel, zero before restart");
 }
 
+static void rotating_brake_regression(void)
+{
+    fixture f;
+    float held_integrator, plant_nm;
+    uint16_t held_mv;
+    init_stream(&f, 5);
+    f.board.v2.kp_x100 = 1500;
+    f.board.v2.ki_x100 = 4000;
+    f.board.v2.ff_count = 2;
+    f.board.v2.ff[0].torque_mnm = 0;
+    f.board.v2.ff[0].mv = 0;
+    f.board.v2.ff[1].torque_mnm = 2000;
+    f.board.v2.ff[1].mv = 4000;
+    for (int i = 0; i < 24; ++i) {
+        stream_point(&f, MWB_STREAM_SPEED, 0, 20000, 1500, 0, 0, 1500);
+        step(&f, 20000, 1300);
+    }
+    held_integrator = f.board.integrator;
+    held_mv = f.mv;
+    assert(held_integrator > 0 && held_mv < 5000);
+    for (int i = 0; i < 200; ++i) {
+        stream_point(&f, MWB_STREAM_SPEED, 0, -20000, 1500, 0, 0, 1500);
+        step(&f, i < 100 ? 0 : -1400, 0);
+        assert(f.board.integrator == held_integrator && f.mv == held_mv);
+    }
+    plant_nm = 0.0f;
+    for (int i = 0; i < 300; ++i) {
+        stream_point(&f, MWB_STREAM_SPEED, 0, -20000, 1500, 0, 0, 1500);
+        plant_nm += 0.25f * (f.mv * 0.0005f - 0.15f - plant_nm);
+        step(&f, -20000, (int32_t)(-plant_nm * 1000.0f));
+        if (i == 7) assert(f.board.integrator != held_integrator);
+    }
+    assert(f.input.torque_milli >= -1525 && f.input.torque_milli <= -1475);
+    puts("PASS: rotating brake holds its PI output below 1.5 rpm, resumes on reverse motion and converges within 25 mNm");
+
+    /* Preserve output across the Speed -> Current transition even with a finite slew rate. */
+    held_mv = f.mv;
+    f.board.v2.dac_slew_mv_s = 1000;
+    stream_point(&f, MWB_STREAM_CURRENT, 0, 0, -1000, 0, 0, MWB_STREAM_BRAKE_DIRECT_MV | held_mv);
+    assert(f.mv == held_mv && f.board.brake_mv == held_mv);
+    step(&f, -20000, -1500);
+    assert(f.mv == held_mv && f.stream_mode == MWB_STREAM_CURRENT && f.stream_can[0] == 0x61);
+    stream_point(&f, MWB_STREAM_REST, 0, 0, 0, 0, 0, 0);
+    assert(f.mv == 0);
+    puts("PASS: Speed -> Current switches to latched DAC voltage without a slew dip; Rest immediately unloads");
+}
+
 static void stream_regression(void)
 {
     fixture f;
@@ -1221,9 +1268,11 @@ static void stream_regression(void)
         query.length = 0;
         feed(&f, &query);
         assert(f.last.length == MWB_FEATURES_SIZE && (mwb_get_u32(f.last.payload+4) & MWB_FEATURE_STREAM_MODES));
+        assert(f.last.payload[MWB_FEATURES_FW_MAJOR] == 2 && f.last.payload[MWB_FEATURES_FW_MINOR] == 4 &&
+               f.last.payload[MWB_FEATURES_FW_PATCH] == 3);
         query.length = query.payload[0] = 1;
         feed(&f, &query);
-        assert(f.last.length == 17 && mwb_get_u16(f.last.payload+13) == 63 && mwb_get_u16(f.last.payload+15) == period);
+        assert(f.last.length == 17 && mwb_get_u16(f.last.payload+13) == 127 && mwb_get_u16(f.last.payload+15) == period);
         query.message = MWB_GET_CAPS;
         feed(&f, &query);
         assert(f.last.message == MWB_CAPS && f.last.length == 17 && mwb_get_u16(f.last.payload+15) == period);
@@ -1331,6 +1380,78 @@ static void stream_regression(void)
         }
     }
     puts("PASS: all six individually selected protection bits trip their corresponding fault");
+
+    rotating_brake_regression();
+
+    /* v2.4.0: direct open-loop brake voltage alongside current sine, slope-normalized torque PI, and stall closed-loop */
+    init_stream(&f, 5);
+    stream_point(&f, MWB_STREAM_CURRENT, 0, 0, -1000, 0, 0, MWB_STREAM_BRAKE_DIRECT_MV | 5000u);
+    for (int i = 0; i < 40; ++i) step(&f, 0, 0);
+    assert(f.mv == 5000 && f.stream_length == 3 && f.stream_can[0] == 0x61);
+
+    init_stream(&f, 5);
+    f.board.v2.kp_x100 = 1500;
+    f.board.v2.ki_x100 = 4000;
+    f.board.v2.ff_count = 4;
+    f.board.v2.ff[0].torque_mnm = 0;    f.board.v2.ff[0].mv = 0;
+    f.board.v2.ff[1].torque_mnm = 317;  f.board.v2.ff[1].mv = 2000;
+    f.board.v2.ff[2].torque_mnm = 1983; f.board.v2.ff[2].mv = 4000;
+    f.board.v2.ff[3].torque_mnm = 2778; f.board.v2.ff[3].mv = 5000;
+    {
+        float plant_t = 0.0f;
+        for (int i = 0; i < 300; ++i) {
+            stream_point(&f, MWB_STREAM_SPEED, 0, 20000, 1000, 0, 0, 1500u);
+            /* Simulated brake with +0.25 Nm thermal drift relative to FF table */
+            float target_t = f.mv > 1600 ? ((f.mv - 1600.0f) / 1150.0f + 0.25f) : 0.0f;
+            plant_t += 0.25f * (target_t - plant_t);
+            step(&f, 20000, (int32_t)(plant_t * 1000.0f));
+        }
+        assert(f.input.torque_milli >= 1475 && f.input.torque_milli <= 1525);
+    }
+
+    /* v2.4.2: Test stall controller on BOTH direct-drive (0.6 Nm/A) AND 30:1 geared motor (20 Nm/A + 1.2 Nm static friction, 0->2->1 Nm)! */
+    {
+        float plant_t = 0.0f;
+        init_stream(&f, 5);
+        for (int i = 0; i < 600; ++i) {
+            stream_point(&f, MWB_STREAM_STALL_TORQUE, 0, 0, 4000, 1800, 0, MWB_STREAM_BRAKE_DIRECT_MV | 6000u);
+            int16_t cmd_10ma = (int16_t)(((uint16_t)f.stream_can[1] << 8) | f.stream_can[2]);
+            float target_t = (cmd_10ma * 0.01f) * 0.6f;
+            plant_t += 0.25f * (target_t - plant_t);
+            step(&f, 0, (int32_t)(plant_t * 1000.0f));
+        }
+        assert(f.mv == 6000 && f.input.torque_milli >= 1720 && f.input.torque_milli <= 1880);
+    }
+    {
+        /* Geared motor with heavy static Coulomb friction: 0 -> 2.0 Nm (0..3s), 2.0 -> 1.0 Nm (3..6s), hold 1.0 Nm (6..8s). */
+        float plant_t = 0.0f;
+        int32_t peak_t = 0;
+        init_stream(&f, 5);
+        for (int i = 0; i < 1600; ++i) {
+            float t_s = i * 0.005f;
+            float tgt_nm = t_s < 3.0f ? (2.0f * t_s / 3.0f) : (t_s < 6.0f ? (2.0f - (t_s - 3.0f) / 3.0f) : 1.0f);
+            stream_point(&f, MWB_STREAM_STALL_TORQUE, 0, 0, 1000, (int32_t)(tgt_nm * 1000.0f), 0, MWB_STREAM_BRAKE_DIRECT_MV | 6000u);
+            int16_t cmd_10ma = (int16_t)(((uint16_t)f.stream_can[1] << 8) | f.stream_can[2]);
+            float drive_t = (cmd_10ma * 0.01f) * 20.0f;
+            float net_t = drive_t - plant_t;
+            float spd_rpm = 0.0f;
+            if (net_t > 1.2f) {
+                float delta = 0.08f * (net_t - 1.2f);
+                plant_t += delta;
+                spd_rpm = -delta * 40.0f;
+            } else if (net_t < -1.2f) {
+                float delta = 0.08f * (net_t + 1.2f);
+                plant_t += delta;
+                spd_rpm = -delta * 40.0f;
+            }
+            step(&f, (int32_t)(spd_rpm * 1000.0f), (int32_t)(plant_t * 1000.0f));
+            if (f.input.torque_milli > peak_t) peak_t = f.input.torque_milli;
+        }
+        /* Must climb cleanly near 2.0 Nm (no 1.5 Nm flatline) AND unwind cleanly to 1.0 Nm! */
+        assert(f.mv == 6000 && peak_t >= 1800 && peak_t <= 2300);
+        assert(f.input.torque_milli >= 880 && f.input.torque_milli <= 1120);
+    }
+    puts("PASS: v2.4.2 direct brake mV + current, slope-normalized torque PI, and 200Hz velocity-damped dithered stall loop (direct-drive & 30:1 stiction gearbox)");
 }
 
 int main(int argc, char **argv)

@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Split-Path $PSScriptRoot -Parent
 & (Join-Path $PSScriptRoot 'check-versions.ps1')
 & (Join-Path $PSScriptRoot 'build.ps1')
-$release = 'MotorWorkbench-v2.0.0'
+$release = 'MotorWorkbench-v2.3.0'
 $zipName = "$release.zip"
 $files = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
 function Add-File([string]$name,[string]$file) {
@@ -32,11 +32,22 @@ foreach ($item in (Get-ChildItem -LiteralPath $PSScriptRoot -File -Force)) {
     if ($item.Name -match '^(SHA256SUMS|README_[123]_.*_v\d|last-trial\.)' -or $item.Extension -in '.exe','.zip','.sha256') { continue }
     Add-File ("Source/"+$item.Name) $item.FullName
 }
-foreach ($dir in 'board','licenses','vendor','TestRecipes','tests','validation/v2.0.0') {
+foreach ($dir in 'board','licenses','vendor','TestRecipes','tests','gui-tests','validation/gui-acceptance','web-ui/src') {
     Add-Tree "Source/$dir" "$PSScriptRoot/$dir"
+}
+Add-File 'Source/web-ui/dist/index.html' "$PSScriptRoot/ui.html"
+foreach ($wvFile in 'web-ui/package.json','web-ui/package-lock.json','web-ui/vite.config.ts','web-ui/tsconfig.json','web-ui/tailwind.config.js','web-ui/postcss.config.js','web-ui/index.html') {
+    Add-File "Source/$wvFile" "$PSScriptRoot/$wvFile"
 }
 $antd = & (Join-Path $PSScriptRoot 'restore-ui.ps1')
 Add-File ('Source/'+$antd.Substring($PSScriptRoot.Length+1)) $antd
+foreach ($wvRel in '.deps/Microsoft.Web.WebView2.1.0.2903.40/lib/net462/Microsoft.Web.WebView2.Core.dll',
+                   '.deps/Microsoft.Web.WebView2.1.0.2903.40/lib/net462/Microsoft.Web.WebView2.WinForms.dll',
+                   '.deps/Microsoft.Web.WebView2.1.0.2903.40/runtimes/win-x64/native/WebView2Loader.dll',
+                   '.deps/Microsoft.Web.WebView2.1.0.2903.40/LICENSE.txt',
+                   '.deps/Microsoft.Web.WebView2.1.0.2903.40/NOTICE.txt') {
+    Add-File ("Source/" + $wvRel) (Join-Path $PSScriptRoot $wvRel)
+}
 Add-Tree 'licenses' "$PSScriptRoot/licenses"
 foreach ($item in (Get-ChildItem "$PSScriptRoot/licenses" -File)) {
     Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $root ('licenses/'+$item.Name)) -Force
@@ -44,7 +55,7 @@ foreach ($item in (Get-ChildItem "$PSScriptRoot/licenses" -File)) {
 foreach ($name in $docs + @('README.md','CMakeLists.txt')) {
     Add-File "Firmware_H723/$name" (Join-Path $root "Firmware_H723/$name")
 }
-foreach ($dir in 'h723','include','src','tests','tools','validation/V1-v2.3.0','validation/V2-v2.3.0') {
+foreach ($dir in 'h723','include','src','tests','tools','validation/V1-v2.4.3','validation/V2-v2.4.3') {
     Add-Tree "Firmware_H723/$dir" "$root/Firmware_H723/$dir"
 }
 $utf8 = [Text.UTF8Encoding]::new($false)

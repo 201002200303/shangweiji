@@ -5,6 +5,7 @@ namespace MotorWorkbench
 {
     internal sealed partial class VirtualBoard
     {
+        internal const double BrakeMilliNmPerMilliV = 5.5;
         readonly int livePeriod;
         BoardV2Params liveParams, flashParams;
         public int? InjectedCurrentMilliA { get; set; }
@@ -17,7 +18,12 @@ namespace MotorWorkbench
         double previousTorque, filteredSlope, pidCorrection;
         ulong? pidSampleAt;
         uint brakeTarget;
-        ushort directMv;
+        ushort directMv, directTargetMv;
+        bool brakeDirect;
+        int stallTargetMnm, stallLimitMa;
+        double stallIntegral, stallKt, stallCmdMa;
+        bool stallKtReady;
+        ulong? stallSampleAt;
         ushort? lastStreamSeq;
         bool k2Stopped;
 
@@ -27,7 +33,8 @@ namespace MotorWorkbench
             lastStreamSeq = null; k2Stopped = false;
             plantTorque = plantSpeed = liveAngle = liveIntegral = 0;
             ResetLivePid();
-            brakeTarget = 0;
+            brakeTarget = 0; brakeDirect = false; directTargetMv = 0;
+            stallTargetMnm = stallLimitMa = 0; stallIntegral = stallKt = stallCmdMa = 0; stallKtReady = false; stallSampleAt = null;
         }
 
         public void PressK2()
@@ -48,14 +55,14 @@ namespace MotorWorkbench
                     if (p.Length != 1 || p[0] != 1) return false;
                     Send(new BoardCaps { BootId=BootId, RunId=RunId, Stage=Stage, Fault=Fault,
                         HasControlSequence=lastControl!=null, LastControlSequence=lastControl==null ? (ushort)0 : lastControl.Sequence,
-                        ModeMask=63,PeriodMs=(ushort)livePeriod }.Encode(f.Sequence));
+                        ModeMask=127,PeriodMs=(ushort)livePeriod }.Encode(f.Sequence));
                     break;
                 case BoardMessage.GetFeatures:
                     if (p.Length != 0 && !(p.Length == 1 && p[0] == 1)) return true;
                     Send(new BoardFrame(f.Sequence, BoardMessage.Features, BoardProtocol.Payload(w => {
                         w.Write(BootId); w.Write(4u | 16u | 32u); w.Write((byte)1); w.Write((byte)3);
-                        w.Write((byte)2); w.Write((byte)3); w.Write((byte)0);
-                        if (p.Length == 1) { w.Write((ushort)63); w.Write((ushort)livePeriod); }
+                        w.Write((byte)2); w.Write((byte)4); w.Write((byte)3);
+                        if (p.Length == 1) { w.Write((ushort)127); w.Write((ushort)livePeriod); }
                     })));
                     break;
                 case BoardMessage.GetParams:
@@ -145,8 +152,11 @@ namespace MotorWorkbench
             var mode = (H723Mode)p[8];
             int angle = BitConverter.ToInt32(p,9), speed = BitConverter.ToInt32(p,13), current = BitConverter.ToInt32(p,17);
             int torque = BitConverter.ToInt32(p,21);
-            uint kp = BitConverter.ToUInt32(p,25), kd = BitConverter.ToUInt32(p,29), brake = BitConverter.ToUInt32(p,33);
-            if ((byte)mode > 5) return BoardStatus.InvalidPayload;
+            uint kp = BitConverter.ToUInt32(p,25), kd = BitConverter.ToUInt32(p,29), brakeRaw = BitConverter.ToUInt32(p,33);
+            bool direct = (brakeRaw & H723Setpoint.BrakeDirectMvFlag) != 0;
+            uint brake = direct ? 0u : brakeRaw;
+            ushort dMv = direct ? (ushort)(brakeRaw & 0xFFFFu) : (ushort)0;
+            if ((byte)mode > 6) return BoardStatus.InvalidPayload;
             if ((mode == H723Mode.Speed || mode == H723Mode.Position) && (current < 0 || current > liveParams.MotorLimitMilliA ||
                 (speed != 0 && current < 100))) return BoardStatus.UnsafePlan;
             if (mode == H723Mode.Position && (speed < 100 || speed > 3276700 || current < 100 || current > 409500)) return BoardStatus.UnsafePlan;
@@ -155,19 +165,38 @@ namespace MotorWorkbench
                 Math.Abs((double)speed) > 18000 * 30 / Math.PI || Math.Abs((long)torque) > 30000 ||
                 kp > 500000 || kd > 5000)) return BoardStatus.UnsafePlan;
             if ((mode == H723Mode.Current || mode == H723Mode.Torque) &&
-                (brake != 0 || (mode == H723Mode.Current && Math.Abs((long)current) > liveParams.MotorLimitMilliA) ||
+                ((mode == H723Mode.Current && Math.Abs((long)current) > liveParams.MotorLimitMilliA) ||
                  Math.Round((mode == H723Mode.Current ? current : torque)/10.0, MidpointRounding.AwayFromZero) < short.MinValue ||
                  Math.Round((mode == H723Mode.Current ? current : torque)/10.0, MidpointRounding.AwayFromZero) > short.MaxValue))
                 return BoardStatus.UnsafePlan;
-            if (mode != liveMode || brake == 0) ZeroOutputs();
+            if (mode == H723Mode.StallTorque)
+            {
+                if (current <= 0 || current > liveParams.MotorLimitMilliA) return BoardStatus.UnsafePlan;
+                direct = true;
+                dMv = (brakeRaw & H723Setpoint.BrakeDirectMvFlag) != 0 ? (ushort)(brakeRaw & 0xFFFFu) : (brakeRaw > 0 && brakeRaw <= LimitMv ? (ushort)brakeRaw : LimitMv);
+                if (dMv > LimitMv) dMv = LimitMv;
+                brake = 0;
+            }
+            if (Stage != BoardStage.LiveTrack || mode != liveMode || (!direct && brake == 0 && brakeTarget != 0))
+            {
+                bool keepBrake = Stage == BoardStage.LiveTrack && mode != H723Mode.Rest && direct && dMv != 0;
+                ushort previousMv = directMv;
+                ZeroOutputs();
+                if (keepBrake) directMv = previousMv;
+            }
             RunId = run; lastStreamSeq = frame.Sequence; lastHeartbeat = now; liveMode = mode;
+            brakeDirect = mode != H723Mode.Rest && direct;
+            directTargetMv = mode == H723Mode.Rest ? (ushort)0 : Math.Min(LimitMv, dMv);
             brakeTarget = mode == H723Mode.Rest ? 0 : brake;
+            stallTargetMnm = mode == H723Mode.StallTorque ? torque : 0;
+            stallLimitMa = mode == H723Mode.StallTorque ? current : 0;
             positionTarget = angle;
             positionSpeed = speed;
             mixedVelocity = speed; effortMilliNm = torque;
             mixedKp = kp / 1000.0; mixedKd = kd / 1000.0;
             CurrentLimitMilliA = (uint)Math.Abs((long)current);
-            liveCurrent = mode == H723Mode.Current ? current : mode == H723Mode.Torque || mode == H723Mode.Mit ? torque : 0;
+            if (mode != H723Mode.StallTorque)
+                liveCurrent = mode == H723Mode.Current ? current : mode == H723Mode.Torque || mode == H723Mode.Mit ? torque : 0;
             SpeedCommandMilliRpm = mode == H723Mode.Speed ? speed : 0;
             if (mode == H723Mode.Rest) ZeroOutputs();
             if (Stage != BoardStage.LiveTrack) Enter(BoardStage.LiveTrack);
@@ -178,8 +207,26 @@ namespace MotorWorkbench
 
         void ResetLivePid()
         {
-            pidSampleAt=null;
-            liveIntegral=filteredSlope=pidCorrection=previousTorque=0;
+            pidSampleAt=null; stallSampleAt=null; stallKtReady=false;
+            liveIntegral=filteredSlope=pidCorrection=previousTorque=stallIntegral=stallKt=stallCmdMa=0;
+        }
+
+        double FeedforwardSlope(uint torque)
+        {
+            var pts = liveParams.Feedforward;
+            if (pts.Length < 2) return 0;
+            double best = 0;
+            for (int i = 0; i + 1 < pts.Length; i++)
+            {
+                double dt = (pts[i + 1].TorqueMilliNm - pts[i].TorqueMilliNm) * 0.001;
+                double dv = pts[i + 1].MilliV - pts[i].MilliV;
+                if (dt >= 0.05 && dv > 0)
+                {
+                    best = dv / dt;
+                    if (torque <= pts[i + 1].TorqueMilliNm) return Math.Max(50, Math.Min(4000, best));
+                }
+            }
+            return best > 0 ? Math.Max(50, Math.Min(4000, best)) : 0;
         }
 
         double Feedforward(uint torque)
@@ -201,26 +248,108 @@ namespace MotorWorkbench
             {
                 if (liveMode == H723Mode.Position)
                     SpeedCommandMilliRpm = (int)Math.Max(-positionSpeed, Math.Min(positionSpeed,(positionTarget-liveAngle)*12));
-                double ff=Feedforward(brakeTarget);
-                if (brakeTarget==0) ResetLivePid();
-                else if (torqueSeen && pidSampleAt!=torqueAt)
+                double target;
+                if (liveMode == H723Mode.StallTorque || brakeDirect)
                 {
-                    double measured=Math.Abs((double)measuredTorque)/1000;
-                    double interval=pidSampleAt.HasValue ? Math.Max(.005,Math.Min(.25,(torqueAt-pidSampleAt.Value)*.001)) : .025;
-                    double slope=pidSampleAt.HasValue ? (measured-previousTorque)/interval : 0;
-                    filteredSlope+=.3*(slope-filteredSlope);
-                    double error=brakeTarget*.001-measured;
-                    double proportional=(error*liveParams.KpX100-filteredSlope*liveParams.KdX100)*.01;
-                    double next=Math.Max(-LimitMv,Math.Min(LimitMv,liveIntegral+error*interval*liveParams.KiX100*.01));
-                    double raw=ff+proportional+next;
-                    if ((raw>=0 && raw<=LimitMv) || (raw>LimitMv && error<0) || (raw<0 && error>0)) liveIntegral=next;
-                    pidCorrection=proportional+liveIntegral; previousTorque=measured; pidSampleAt=torqueAt;
+                    pidSampleAt = null; liveIntegral = filteredSlope = pidCorrection = previousTorque = 0;
+                    target = Math.Min(LimitMv, directTargetMv);
                 }
-                double target=brakeTarget==0?0:Math.Max(0,Math.Min(LimitMv,ff+pidCorrection));
+                else
+                {
+                    double ff=Feedforward(brakeTarget);
+                    if (brakeTarget==0) ResetLivePid();
+                    else if (torqueSeen && pidSampleAt!=torqueAt)
+                    {
+                        double measured=Math.Abs((double)measuredTorque)/1000;
+                        double interval=pidSampleAt.HasValue ? Math.Max(.005,Math.Min(.25,(torqueAt-pidSampleAt.Value)*.001)) : .025;
+                        double slope=pidSampleAt.HasValue ? (measured-previousTorque)/interval : 0;
+                        filteredSlope+=.3*(slope-filteredSlope);
+                        double error=brakeTarget*.001-measured;
+                        double ffSlope=FeedforwardSlope(brakeTarget);
+                        double kp=liveParams.KpX100*.01, ki=liveParams.KiX100*.01, kd=liveParams.KdX100*.01;
+                        if (ffSlope>0) { if (liveParams.KpX100>0) kp=Math.Max(kp,0.45*ffSlope); if (liveParams.KiX100>0) ki=Math.Max(ki,3.20*ffSlope); }
+                        if (!motorSeen || Math.Abs((long)measuredSpeed) >= 1500)
+                        {
+                            double proportional=error*kp-filteredSlope*kd;
+                            double next=Math.Max(-LimitMv,Math.Min(LimitMv,liveIntegral+error*interval*ki));
+                            double raw=ff+proportional+next;
+                            if ((raw>=0 && raw<=LimitMv) || (raw>LimitMv && error<0) || (raw<0 && error>0)) liveIntegral=next;
+                            pidCorrection=proportional+liveIntegral;
+                        }
+                        previousTorque=measured; pidSampleAt=torqueAt;
+                    }
+                    target=brakeTarget==0?0:Math.Max(0,Math.Min(LimitMv,ff+pidCorrection));
+                }
                 double slew=liveParams.DacSlewMilliVPerS*dt;
                 directMv=(ushort)Math.Round(slew==0?target:Math.Max(directMv-slew,Math.Min(directMv+slew,target)));
+                if (liveMode == H723Mode.StallTorque)
+                {
+                    if (stallTargetMnm == 0 || stallLimitMa <= 0) { stallIntegral = 0; stallCmdMa = 0; stallSampleAt = null; liveCurrent = 0; }
+                    else if (torqueSeen)
+                    {
+                        double targetNm = stallTargetMnm * .001;
+                        double measNm = measuredTorque * .001;
+                        double dir = targetNm >= 0 ? 1 : -1;
+                        if (stallSampleAt != torqueAt)
+                        {
+                            double interval = stallSampleAt.HasValue ? Math.Max(.005, Math.Min(.25, (torqueAt - stallSampleAt.Value) * .001)) : .025;
+                            if (!stallKtReady)
+                            {
+                                double probeStep = Math.Max(120, stallLimitMa * 0.25) * interval;
+                                double thresh = Math.Max(0.08, Math.Min(0.18, Math.Abs(targetNm) * 0.4));
+                                double sameDir = measNm * dir;
+                                if (sameDir >= thresh && Math.Abs(stallCmdMa) >= 5)
+                                {
+                                    stallKt = Math.Max(0.08, Math.Min(80, sameDir / (Math.Abs(stallCmdMa) * 0.001)));
+                                    stallKtReady = true;
+                                    stallIntegral = measNm - targetNm;
+                                }
+                                else
+                                {
+                                    stallCmdMa = Math.Max(-stallLimitMa, Math.Min(stallLimitMa, stallCmdMa + dir * probeStep));
+                                    if (dir > 0 && stallCmdMa < 0) stallCmdMa = 0;
+                                    if (dir < 0 && stallCmdMa > 0) stallCmdMa = 0;
+                                    if (Math.Abs(stallCmdMa) >= stallLimitMa * 0.98)
+                                    {
+                                        stallKt = Math.Max(0.08, Math.Min(80, sameDir > 0.02 ? sameDir / (stallLimitMa * 0.001) : 1.0));
+                                        stallKtReady = true;
+                                        stallIntegral = measNm - targetNm;
+                                    }
+                                }
+                            }
+                            if (stallKtReady)
+                            {
+                                double err = targetNm - measNm;
+                                if (Math.Abs(stallCmdMa) >= 20 && Math.Abs(measNm) >= 0.15 && (measNm * stallCmdMa) > 0)
+                                    stallKt += 0.06 * (Math.Max(0.08, Math.Min(80, Math.Abs(measNm) / (Math.Abs(stallCmdMa) * 0.001))) - stallKt);
+                                double kt = stallKt > 0.08 ? stallKt : 1.0;
+                                double maxNm = stallLimitMa * 0.001 * kt;
+                                double loNm = targetNm > 0.01 ? 0 : -maxNm;
+                                double hiNm = targetNm < -0.01 ? 0 : maxNm;
+                                double nextI = Math.Max(-maxNm, Math.Min(maxNm, stallIntegral + 1.80 * err * interval));
+                                double raw = targetNm + 0.22 * err + nextI;
+                                if ((raw >= loNm && raw <= hiNm) || (raw > hiNm && err < 0) || (raw < loNm && err > 0))
+                                    stallIntegral = nextI;
+                                double virtNm = Math.Max(loNm, Math.Min(hiNm, targetNm + 0.22 * err + stallIntegral));
+                                double desMa = Math.Max(-stallLimitMa, Math.Min(stallLimitMa, (virtNm / kt) * 1000.0));
+                                double maxStep = Math.Max(25, stallLimitMa * 2.5 * interval);
+                                stallCmdMa = Math.Max(stallCmdMa - maxStep, Math.Min(stallCmdMa + maxStep, desMa));
+                            }
+                            stallSampleAt = torqueAt;
+                        }
+                        liveCurrent = (int)Math.Round(Math.Max(-stallLimitMa, Math.Min(stallLimitMa, stallCmdMa)));
+                    }
+                }
             }
-            if (Stage==BoardStage.LiveTrack && (liveMode==H723Mode.Mit || liveMode==H723Mode.Current || liveMode==H723Mode.Torque))
+            if (Stage==BoardStage.LiveTrack && liveMode==H723Mode.StallTorque)
+            {
+                plantSpeed = 0;
+                double motorT = liveCurrent * 2.5; // 2.5 Nm/A virtual geared motor held against locked brake
+                double cap = directMv * BrakeMilliNmPerMilliV;
+                double clamped = Math.Max(-cap, Math.Min(cap, motorT));
+                plantTorque += (clamped - plantTorque) * Math.Min(1, dt * 22);
+            }
+            else if (Stage==BoardStage.LiveTrack && (liveMode==H723Mode.Mit || liveMode==H723Mode.Current || liveMode==H723Mode.Torque))
             {
                 // Virtual motor constants: 1 Nm/A, inertia 0.03 kg m², viscous friction 0.025 Nm s/rad.
                 double omega=plantSpeed*Math.PI/30000;
@@ -229,12 +358,20 @@ namespace MotorWorkbench
                     torque+=mixedKp*(positionTarget-liveAngle)*Math.PI/180000+mixedKd*(mixedVelocity*Math.PI/30000-omega);
                 torque=Math.Max(-30,Math.Min(30,torque));
                 liveCurrent=(int)Math.Round(torque*1000);
-                double accel=(torque-plantTorque*.001-.025*omega)/.03;
-                plantSpeed+=(accel*dt)*30000/Math.PI;
+                double brakeCap = directMv * BrakeMilliNmPerMilliV * .001;
+                // The brake can absorb the torque needed to stop within this tick, up to its slip limit.
+                const double inertia = .03, friction = .025;
+                double freeOmega = omega + (torque - friction * omega) / inertia * dt;
+                double resist = Math.Max(-brakeCap, Math.Min(brakeCap, freeOmega * inertia / dt));
+                plantSpeed = (freeOmega - resist * dt / inertia) * 30000 / Math.PI;
+                plantTorque += (resist*1000 - plantTorque)*Math.Min(1,dt*18);
             }
-            else plantSpeed += (SpeedCommandMilliRpm - plantSpeed)*Math.Min(1,dt*32);
+            else
+            {
+                plantSpeed += (SpeedCommandMilliRpm - plantSpeed)*Math.Min(1,dt*32);
+                plantTorque += (Math.Sign(plantSpeed)*directMv*BrakeMilliNmPerMilliV - plantTorque)*Math.Min(1,dt*18);
+            }
             liveAngle += plantSpeed * 6 * dt;
-            plantTorque += (Math.Sign(plantSpeed)*directMv*5.5 - plantTorque)*Math.Min(1,dt*18);
             if (MotorFeedbackEnabled) { motorAt=now; motorSeen=true; measuredSpeed=InjectedSpeedMilliRpm ?? (int)Math.Round(plantSpeed); }
             if (TorqueFeedbackEnabled && (!torqueSeen || now-torqueAt >= liveParams.DynPollMs))
             {
