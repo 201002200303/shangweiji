@@ -38,10 +38,18 @@ export interface CalVerifyResult {
   samples: number;
 }
 
-export interface AppState {
+export interface StopOutcome {
+  stopResult: 'NotStarted' | 'Confirmed' | 'Unconfirmed';
+  stopConfirmed: boolean;
+  stopMessage: string;
+}
+
+export interface AppState extends StopOutcome {
   version: string;
   url: string;
   connected: boolean;
+  bootId: number | null;
+  connectionId: number | null;
   transport: string;
   port: string;
   ports: string[];
@@ -119,6 +127,26 @@ export interface BoardParams {
   busMaxV: number;
   busMaxA: number;
   feedforward: FeedforwardPt[];
+}
+
+export interface BoardIdentity {
+  bootId: number;
+  connectionId: number;
+}
+
+export type SafetyParamsPatch = Partial<Pick<
+  BoardParams, 'protectMask' | 'tripNm' | 'motorLimitMa' | 'dacLimitMv' | 'dacMismatchMv' | 'ntcTripC'
+>>;
+
+export interface TrialPlanPreview {
+  time: number[];
+  motor: (number | null)[];
+  brakeNm: (number | null)[];
+  brakeV: (number | null)[];
+  totalS: number;
+  activeStepCount: number;
+  hasInfinite: boolean;
+  hasAutoLoad: boolean;
 }
 
 export type TimeUnit = 'ms' | 's' | 'min' | 'h';
@@ -361,29 +389,6 @@ export const TRIAL_TEMPLATES: { name: string; desc: string; groups: () => TrialG
     ]
   }
 ];
-
-export function evalWave(
-  shape: WaveShape, t: number, dur: number,
-  start: number, end: number, amp: number, freqHz: number, duty = 0.5
-): number {
-  const u = dur > 0 ? Math.max(0, Math.min(1, t / dur)) : 1;
-  const f = Math.max(0.0001, freqHz);
-  const cyc = t * f - Math.floor(t * f);
-  switch (shape) {
-    case 'ramp': return start + (end - start) * u;
-    case 'quarter_sine': return start + (end - start) * Math.sin(0.5 * Math.PI * u);
-    case 'sine': return start + amp * Math.sin(2 * Math.PI * f * t);
-    case 'triangle': {
-      const tri = cyc < 0.25 ? 4 * cyc : cyc < 0.75 ? 2 - 4 * cyc : 4 * cyc - 4;
-      return start + amp * tri;
-    }
-    case 'pulse': {
-      const d = Math.max(0.05, Math.min(0.95, duty));
-      return cyc < d ? end : start;
-    }
-    default: return start;
-  }
-}
 
 export function serializeGroupsForRun(groups: TrialGroup[], onlyChecked: boolean) {
   return groups

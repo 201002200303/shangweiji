@@ -1,0 +1,43 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace MotorWorkbench
+{
+    internal static class ModernUiPreferences
+    {
+        static readonly object gate = new object();
+        static readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
+
+        static string FilePath()
+        {
+            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MotorWorkbench");
+            Directory.CreateDirectory(directory);
+            return Path.Combine(directory, "ui-prefs.json");
+        }
+
+        public static object Read()
+        {
+            lock (gate)
+            {
+                try
+                {
+                    string path = FilePath();
+                    if (File.Exists(path)) return json.DeserializeObject(File.ReadAllText(path, Encoding.UTF8));
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+                return new Dictionary<string, object>();
+            }
+        }
+
+        public static void Write(Dictionary<string, object> prefs)
+        {
+            lock (gate) File.WriteAllText(FilePath(), json.Serialize(prefs), Encoding.UTF8);
+        }
+    }
+}

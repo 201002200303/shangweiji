@@ -68,9 +68,49 @@ namespace MotorWorkbench
                 Console.WriteLine("PASS H723 virtual Flash reboot; 12000 commands / 60 s, measured {0:F3} -> {1:F3} Nm; K2/Idle/watchdog 600 ms zero, overshoot accepted, current=-2.250 A",
                     pos.TorqueMilliNm/1000.0,neg.TorqueMilliNm/1000.0);
             }
+            VirtualBrakeSlew();
             Trajectories();
             DeviceWindow();
         }
+
+        internal static void VirtualBrakeSlew()
+        {
+            using (var connection = H723Connection.OpenVirtual(5, true))
+            {
+                var settings = connection.ReadParams();
+                settings.DacSlewMilliVPerS = 50;
+                connection.ApplyParams(settings, false);
+                uint owner = connection.BeginRun();
+                var command = new H723Setpoint
+                {
+                    Mode = H723Mode.Speed, SpeedRpm = 20, CurrentA = 1,
+                    BrakeDirect = true, BrakeDirectMv = 5
+                };
+                // Four 0.25 mV control ticks must accumulate into the 1 mV reported output.
+                for (int i = 0; i < 12; i++) connection.Send(owner, command);
+                Assert(connection.Latest.Value.DacCommandMilliV == 3, "5 ms virtual ramp accumulates 0.25 mV ticks");
+
+                command.Mode = H723Mode.Current;
+                command.CurrentA = .5;
+                command.SpeedRpm = 0;
+                for (int i = 0; i < 4; i++) connection.Send(owner, command);
+                Assert(connection.Latest.Value.DacCommandMilliV == 4, "active mode handoff retains the slew origin");
+
+                connection.Send(owner, new H723Setpoint { Mode = H723Mode.Rest });
+                connection.Simulate(board => board.Advance(20));
+                Assert(connection.Latest.Value.DacCommandMilliV == 0 && connection.Latest.Value.MotorCurrentMilliA == 0,
+                    "Rest clears OUT1 without waiting for the slew time");
+
+                connection.SendDebug(owner, 20, 1, 5);
+                connection.Simulate(board => board.Advance(60));
+                Assert(connection.Latest.Value.Stage == BoardStage.DebugOpen && connection.Latest.Value.DacCommandMilliV == 3,
+                    "open-loop debug uses the same fractional slew");
+                connection.Stop();
+                connection.ConfirmIdle();
+            }
+            Console.WriteLine("PASS virtual H723 OUT1: 5 ms fractional slew, active mode handoff, Rest zero and debug ramp");
+        }
+
         static IEnumerable<Control> Controls(Control parent)
         {
             foreach (Control child in parent.Controls)

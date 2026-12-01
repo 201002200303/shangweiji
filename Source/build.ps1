@@ -2,13 +2,13 @@
 $ErrorActionPreference = 'Stop'
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-$outputExe = Join-Path (Resolve-Path -LiteralPath $OutputDirectory).Path 'MotorWorkbench-v2.3.0.exe'
+$outputExe = Join-Path (Resolve-Path -LiteralPath $OutputDirectory).Path 'MotorWorkbench-v2.3.1.exe'
 $resources = & (Join-Path $PSScriptRoot 'compiler-resources.ps1')
 $sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter *.cs | ForEach-Object FullName)
 & $compiler /nologo /optimize+ /target:winexe /main:MotorWorkbench.Bootstrap /codepage:65001 "/win32manifest:$PSScriptRoot/app.manifest" "/out:$outputExe" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.Linq.dll /reference:Microsoft.VisualBasic.dll /reference:System.Web.Extensions.dll @resources @sources
 if ($LASTEXITCODE -ne 0) { throw 'MotorWorkbench compilation failed.' }
 $version = (Get-Item -LiteralPath $outputExe).VersionInfo
-if ($version.ProductVersion -ne '2.3.0' -or $version.FileVersion -ne '2.3.0.0' -or
-    [Reflection.AssemblyName]::GetAssemblyName($outputExe).Version.ToString() -ne '2.3.0.0') { throw 'Version mismatch.' }
+if ($version.ProductVersion -ne '2.3.1' -or $version.FileVersion -ne '2.3.1.0' -or
+    [Reflection.AssemblyName]::GetAssemblyName($outputExe).Version.ToString() -ne '2.3.1.0') { throw 'Version mismatch.' }
 Copy-Item -LiteralPath $outputExe -Destination (Join-Path $OutputDirectory 'MotorWorkbench.exe') -Force
-"PASS build $outputExe assembly=2.3.0.0 product=2.3.0"
+"PASS build $outputExe assembly=2.3.1.0 product=2.3.1"

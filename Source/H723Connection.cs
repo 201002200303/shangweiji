@@ -188,6 +188,16 @@ namespace MotorWorkbench
             lock (sendGate)
                 if (owner == runId && active) Stop();
         }
+        internal void StopAndConfirm(uint? owner)
+        {
+            lock (sendGate)
+            {
+                if (disposed || (owner.HasValue && owner.Value != runId))
+                    throw new IOException("板卡连接或运行编号已变更，无法确认停机。");
+                Stop();
+                ConfirmIdle();
+            }
+        }
         // The synchronous identity request is ordered after Idle on the same USB stream.
         public void ConfirmIdle()
         {

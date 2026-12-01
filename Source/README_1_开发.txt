@@ -5,7 +5,7 @@ MotorWorkbench 开发交接
 
 MotorWorkbench 是 ENCOS 单轴关节模组的 Windows 台架上位机，用于编排和复现齿轮箱负载试验，记录电机给定、驱动反馈和运行事件。
 
-当前发布版本为 v2.3.0，发布日期为 2026-12-01。程序集和文件版本为 2.3.0.0，产品版本为 2.3.0。部署需要 Windows 与 .NET Framework 4.8（Win10/11 系统自带 WebView2 运行时），单文件 EXE 内嵌 WebView2 宿主与现代 React + uPlot 实时示波器前端（同时保留 `--classic` 启动传统 WinForms 界面与全部旧 USB-CAN/H723 通信协议核）。配套 Firmware_H723 v2.4.3。
+当前发布版本为 v2.3.1，发布日期为 2026-12-01。程序集和文件版本为 2.3.1.0，产品版本为 2.3.1。部署需要 Windows 与 .NET Framework 4.8（Win10/11 系统自带 WebView2 运行时），单文件 EXE 内嵌 WebView2 宿主与现代 React + uPlot 实时示波器前端（同时保留 `--classic` 启动传统 WinForms 界面与全部旧 USB-CAN/H723 通信协议核）。配套 Firmware_H723 v2.4.3。
 
 2 功能清单
 
@@ -31,6 +31,10 @@ MotorWorkbench 是 ENCOS 单轴关节模组的 Windows 台架上位机，用于�
 - 主窗口保留独立的 G474 正弦电流入口，使用板端 Test18 和文本串口。
 
 3 实现原理
+
+现代界面由 ModernBridge 接入 HTTP 和 SSE。ModernWorkbenchSession 管理连接、板卡身份和活动展示。BoardActivityCoordinator 负责试验、标定、点动与参数操作的独占租约，等待活动退出，并通过 H723Connection.ConfirmIdle 核实停机。连接故障时如实报告停机未确认。ModernDeviceSettings 要求保护写入带上当前回读的 bootId 与 connectionId，并将变更字段合并到板端新鲜读回值。
+
+TrialPlanCompiler 在启动前检测模式与波形数值，编译组合循环、限时裁剪和 Rest 归零。计划预览与 ModernTrialExecutor 共用给定生成。离线演练全程使用虚拟 H723。BrakeCalibrationRunner 负责扫点、闭环验证和自动寻压。ModernRunJournal 记录采样与运行来源，导出只在拷贝快照时持锁。虚拟 H723 将斜率小数状态与整数 DAC 指令分开，保留模式切换前的斜率状态。
 
 自动定压默认以 20 rpm、1.5 A（不超过板端电机限流）、5.0 s 超时寻压。桥接层使用 DYN-200 扭矩绝对值及速度判定。误差连续 500 ms 处于 max(0.03 N·m, 目标的 3%) 内且滑移速度始终至少 3 rpm，寻压已运行至少 800 ms 时，取稳态窗口内 DAC 指令均值。下一拍直接发送锁压电机波形，保持目标扭矩参考线。组合内相邻的自动定压段和连续轮次在目标相差不超过 0.005 N·m 时复用电压，其他模式、停止、故障或超时会结束复用。超时安全停机并记录峰值和原因，报告保留 AutoLoad 与 Executing 采样。
 
@@ -64,6 +68,8 @@ H723Connection、H723TrialRunner、H723VirtualBoard、H723DeviceForm、H723Calib
 - AGENTS.md、DEV_STANDARDS.md、三份 README_*.txt、README.md、DEVLOG.md、MIGRATION.md、TRIAL_EDITOR.md、LIMITS_REVIEW.md（历史存档）用于版本管理、交互规范与交接。
 
 5 开发日志
+
+- 2026-12-01，v2.3.1。统一板卡租约与停机确认，保护参数提交绑定当前板卡读回。将计划、执行、标定和运行记录从 ModernBridge 提取，预览读取编译计划采样，虚拟 H723 修复低斜率累积与切换保压。验收记录见 README_2_版本记录.txt。
 
 - 2026-12-01，v2.3.0。加入恒速寻压与锁压工作流、实时阶段与历史记录、数字输入编辑修复，配套 Firmware_H723 v2.4.3 低速积分保护和带电压斜率限制的无扰切换。验收记录见 README_2_版本记录.txt。
 

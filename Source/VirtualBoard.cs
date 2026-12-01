@@ -247,6 +247,7 @@ namespace MotorWorkbench
             SpeedCommandMilliRpm = 0;
             CurrentLimitMilliA = 0;
             liveCurrent = directMv = 0;
+            slewMv = 0;
             ResetLivePid();
         }
 

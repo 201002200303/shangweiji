@@ -19,6 +19,7 @@ namespace MotorWorkbench
         ulong? pidSampleAt;
         uint brakeTarget;
         ushort directMv, directTargetMv;
+        double slewMv;
         bool brakeDirect;
         int stallTargetMnm, stallLimitMa;
         double stallIntegral, stallKt, stallCmdMa;
@@ -113,7 +114,7 @@ namespace MotorWorkbench
                     RunId = BitConverter.ToUInt32(p, 4);
                     SpeedCommandMilliRpm = BitConverter.ToInt32(p, 9);
                     CurrentLimitMilliA = BitConverter.ToUInt32(p, 13);
-                    directMv = Math.Min(LimitMv, BitConverter.ToUInt16(p, 21));
+                    directTargetMv = Math.Min(LimitMv, BitConverter.ToUInt16(p, 21));
                     liveMode = H723Mode.Speed;
                     brakeTarget = BitConverter.ToUInt32(p, 17);
                     lastHeartbeat = now;
@@ -179,10 +180,11 @@ namespace MotorWorkbench
             }
             if (Stage != BoardStage.LiveTrack || mode != liveMode || (!direct && brake == 0 && brakeTarget != 0))
             {
-                bool keepBrake = Stage == BoardStage.LiveTrack && mode != H723Mode.Rest && direct && dMv != 0;
+                bool keepBrake = Stage == BoardStage.LiveTrack && liveMode != H723Mode.Rest && mode != H723Mode.Rest && direct && dMv != 0;
+                double previousSlew = slewMv;
                 ushort previousMv = directMv;
                 ZeroOutputs();
-                if (keepBrake) directMv = previousMv;
+                if (keepBrake) { slewMv = previousSlew; directMv = previousMv; }
             }
             RunId = run; lastStreamSeq = frame.Sequence; lastHeartbeat = now; liveMode = mode;
             brakeDirect = mode != H723Mode.Rest && direct;
@@ -239,12 +241,20 @@ namespace MotorWorkbench
             return a.MilliV + (torque-(double)a.TorqueMilliNm)*(b.MilliV-a.MilliV)/(b.TorqueMilliNm-a.TorqueMilliNm);
         }
 
+        void ApplyBrakeSlew(double target, double seconds)
+        {
+            double maxStep = liveParams.DacSlewMilliVPerS * seconds;
+            slewMv = maxStep == 0 ? target : Math.Max(slewMv - maxStep, Math.Min(slewMv + maxStep, target));
+            directMv = (ushort)Math.Round(Math.Max(0, Math.Min(LimitMv, slewMv)), MidpointRounding.AwayFromZero);
+        }
+
         void LiveCycle()
         {
             bool driving = Stage == BoardStage.LiveTrack || Stage == BoardStage.DebugOpen;
             double dt = livePeriod * .001;
             if (driving && now - lastHeartbeat >= 600) { Latch(BoardFault.HeartbeatLost); return; }
-            if (driving && Stage == BoardStage.LiveTrack)
+            if (Stage == BoardStage.DebugOpen) ApplyBrakeSlew(directTargetMv, dt);
+            if (Stage == BoardStage.LiveTrack)
             {
                 if (liveMode == H723Mode.Position)
                     SpeedCommandMilliRpm = (int)Math.Max(-positionSpeed, Math.Min(positionSpeed,(positionTarget-liveAngle)*12));
@@ -280,8 +290,7 @@ namespace MotorWorkbench
                     }
                     target=brakeTarget==0?0:Math.Max(0,Math.Min(LimitMv,ff+pidCorrection));
                 }
-                double slew=liveParams.DacSlewMilliVPerS*dt;
-                directMv=(ushort)Math.Round(slew==0?target:Math.Max(directMv-slew,Math.Min(directMv+slew,target)));
+                ApplyBrakeSlew(target, dt);
                 if (liveMode == H723Mode.StallTorque)
                 {
                     if (stallTargetMnm == 0 || stallLimitMa <= 0) { stallIntegral = 0; stallCmdMa = 0; stallSampleAt = null; liveCurrent = 0; }

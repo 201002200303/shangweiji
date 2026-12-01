@@ -1,4 +1,4 @@
-MotorWorkbench v2.3.0 · Windows / .NET Framework 4.8
+MotorWorkbench v2.3.1 · Windows / .NET Framework 4.8
 在仓库根目录以 PowerShell 执行：
   .\Source\build.ps1
   .\Source\verify.ps1

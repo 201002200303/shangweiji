@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import uPlot from 'uplot';
-import { evalWave, toSeconds, TrialGroup } from '../types';
+import { api } from '../api';
+import { TrialGroup, TrialPlanPreview } from '../types';
 
 interface Props {
   groups: TrialGroup[];
@@ -8,96 +9,49 @@ interface Props {
   onSwitchScope?: () => void;
 }
 
+function durationLabel(seconds: number): string {
+  if (seconds >= 60) return `${(seconds / 60).toFixed(1)} min`;
+  return `${seconds.toFixed(seconds > 0 && seconds < 1 ? 2 : 1)} s`;
+}
+
 export const DualPreviewChart: React.FC<Props> = React.memo(({ groups, dark, onSwitchScope }) => {
   const motorRef = useRef<HTMLDivElement>(null);
   const brakeRef = useRef<HTMLDivElement>(null);
 
-  const preview = useMemo(() => {
-    const ts: number[] = [];
-    const motorVals: number[] = [];
-    const brakeVals: (number | null)[] = [];
-    const brakeV: (number | null)[] = [];
-    let tBase = 0;
-    let activeStepCount = 0;
-    let hasInfinite = false;
-    let hasAutoLoad = false;
+  const [result, setResult] = useState<{
+    groups: TrialGroup[];
+    preview?: TrialPlanPreview;
+    error?: string;
+  } | null>(null);
 
-    for (const grp of groups) {
-      if (!grp.enabled) continue;
-      const enabledSteps = grp.steps.filter((s) => s.enabled);
-      if (enabledSteps.length === 0) continue;
-      activeStepCount += enabledSteps.length;
-      if (grp.repeatPolicy === 'infinite') hasInfinite = true;
-
-      const oneRoundS = enabledSteps.reduce((acc, s) => acc + toSeconds(s.durationVal, s.durationUnit), 0);
-      const maxPreviewRounds =
-        grp.repeatPolicy === 'once' || grp.repeatPolicy === 'infinite'
-          ? 1
-          : grp.repeatPolicy === 'count'
-            ? Math.min(grp.repeatCount, 5)
-            : Math.min(5, Math.max(1, Math.ceil(toSeconds(grp.repeatDurationVal, grp.repeatDurationUnit) / Math.max(0.1, oneRoundS))));
-      const groupCapS = grp.repeatPolicy === 'duration' ? toSeconds(grp.repeatDurationVal, grp.repeatDurationUnit) : Infinity;
-      let grpElapsed = 0;
-
-      for (let r = 0; r < maxPreviewRounds && grpElapsed < groupCapS; r++) {
-        for (const st of enabledSteps) {
-          if (grpElapsed >= groupCapS) break;
-          if (st.mode === 'dual' && st.brakeMode === 'lock_nm') hasAutoLoad = true;
-          const rawDur = toSeconds(st.durationVal, st.durationUnit);
-          const dur = Math.min(rawDur, groupCapS - grpElapsed);
-          const n = Math.max(16, Math.min(160, Math.round(Math.min(dur, 10) * 20)));
-          for (let i = 0; i <= n; i++) {
-            const dt = (dur * i) / n;
-            ts.push(Number((tBase + dt).toFixed(4)));
-            if (st.mode === 'stall') {
-              const nm = evalWave(st.stallShape, dt, dur, st.stallStartNm, st.stallEndNm, st.stallAmpNm, st.stallFreqHz, st.stallDuty);
-              motorVals.push(0);
-              brakeVals.push(nm);
-              brakeV.push(st.stallLockV);
-            } else {
-              motorVals.push(evalWave(st.motorShape, dt, dur, st.motorStart, st.motorEnd, st.motorAmp, st.motorFreqHz, st.motorDuty));
-              if (st.brakeMode === 'lock_nm') {
-                brakeVals.push(Math.max(0, st.brakeStart));
-                brakeV.push(null);
-              } else if (st.brakeMode === 'closed_nm') {
-                brakeVals.push(Math.max(0, evalWave(st.brakeShape, dt, dur, st.brakeStart, st.brakeEnd, st.brakeAmp, st.brakeFreqHz, st.brakeDuty)));
-                brakeV.push(null);
-              } else if (st.brakeMode === 'direct_v') {
-                brakeVals.push(null);
-                brakeV.push(Math.max(0, Math.min(10, evalWave(st.brakeShape, dt, dur, st.brakeStart, st.brakeEnd, st.brakeAmp, st.brakeFreqHz, st.brakeDuty))));
-              } else {
-                brakeVals.push(0);
-                brakeV.push(0);
-              }
-            }
-          }
-          tBase += dur;
-          grpElapsed += dur;
+  useEffect(() => {
+    const request = new AbortController();
+    const timer = window.setTimeout(() => {
+      api.previewTrialGroups(groups, request.signal).then((preview) => {
+        if (!request.signal.aborted) setResult({ groups, preview });
+      }).catch((error) => {
+        if (!request.signal.aborted) {
+          setResult({ groups, error: error instanceof Error ? error.message : '计划预览生成失败' });
         }
-      }
-    }
-
-    if (ts.length === 0) {
-      return {
-        totalS: 0, activeStepCount: 0, hasInfinite: false, hasAutoLoad: false,
-        motorData: [[0, 1], [0, 0]] as uPlot.AlignedData,
-        brakeData: [[0, 1], [0, 0], [null, null]] as uPlot.AlignedData
-      };
-    }
-    return {
-      totalS: tBase,
-      activeStepCount,
-      hasInfinite,
-      hasAutoLoad,
-      motorData: [ts, motorVals] as uPlot.AlignedData,
-      brakeData: [ts, brakeVals, brakeV] as uPlot.AlignedData
+      });
+    }, 100);
+    return () => {
+      window.clearTimeout(timer);
+      request.abort();
     };
   }, [groups]);
 
+  const currentResult = result?.groups === groups ? result : null;
+  const preview = currentResult?.preview;
+  const sampledS = preview?.time[preview.time.length - 1] ?? 0;
   useEffect(() => {
     const elM = motorRef.current;
     const elB = brakeRef.current;
     if (!elM || !elB) return;
+
+    const motorData: uPlot.AlignedData = preview?.time.length ? [preview.time, preview.motor] : [[0, 1], [null, null]];
+    const brakeData: uPlot.AlignedData = preview?.time.length
+      ? [preview.time, preview.brakeNm, preview.brakeV] : [[0, 1], [null, null], [null, null]];
 
     const axisStroke = dark ? '#707a8d' : '#64748b';
     const gridStroke = dark ? 'rgba(255,255,255,0.055)' : 'rgba(15,23,42,0.065)';
@@ -120,7 +74,7 @@ export const DualPreviewChart: React.FC<Props> = React.memo(({ groups, dark, onS
         { label: 't', value: (_u, v) => (v == null ? '--' : `${v.toFixed(2)}s`) },
         { label: '电机控制计划给定', stroke: '#34d399', width: 2.0, fill: 'rgba(52,211,153,0.07)', points: { show: false } }
       ]),
-      preview.motorData,
+      motorData,
       elM
     );
 
@@ -130,7 +84,7 @@ export const DualPreviewChart: React.FC<Props> = React.memo(({ groups, dark, onS
         { label: '目标扭矩曲线 (N·m)', stroke: '#38bdf8', width: 2.0, fill: 'rgba(56,189,248,0.08)', points: { show: false }, spanGaps: false },
         { label: '固定 / 抱死电压 (V)', stroke: '#f59e0b', width: 1.7, dash: [5, 4], points: { show: false }, spanGaps: false }
       ]),
-      preview.brakeData,
+      brakeData,
       elB
     );
 
@@ -168,18 +122,24 @@ export const DualPreviewChart: React.FC<Props> = React.memo(({ groups, dark, onS
               </button>
             </div>
           )}
-          <span className="tabular text-[11px]" style={{ color: 'var(--muted)' }}>
-            已勾选 <strong style={{ color: 'var(--ink)' }}>{preview.activeStepCount}</strong> 段 · 预览时长{' '}
-            <strong style={{ color: 'var(--ink)' }}>
-              {preview.totalS >= 60 ? `${(preview.totalS / 60).toFixed(1)} min` : `${preview.totalS.toFixed(1)} s`}
-            </strong>
-            {preview.hasInfinite && ' (含无限循环组合)'}
-          </span>
+          {preview ? (
+            <span className="tabular text-[11px]" style={{ color: 'var(--muted)' }}>
+              已勾选 <strong style={{ color: 'var(--ink)' }}>{preview.activeStepCount}</strong> 段 · 计划时长{' '}
+              <strong style={{ color: 'var(--ink)' }}>{preview.hasInfinite ? '无限' : durationLabel(preview.totalS)}</strong>
+              {(preview.hasInfinite || sampledS < preview.totalS - 0.001) && ` · 已绘制 ${durationLabel(sampledS)}`}
+            </span>
+          ) : !currentResult && <span className="text-[11px]" style={{ color: 'var(--muted)' }}>正在生成计划预览…</span>}
         </div>
-        {preview.hasAutoLoad && (
+        {preview?.hasAutoLoad && (
           <span className="text-[11px]" style={{ color: 'var(--muted)' }}>寻压时长与锁压电压在运行中确定</span>
         )}
       </div>
+
+      {currentResult?.error && (
+        <p role="alert" className="shrink-0 px-3.5 py-2 text-xs text-red-700 dark:text-red-300">
+          计划预览失败。{currentResult.error}
+        </p>
+      )}
 
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <div className="flex-1 min-h-[140px] flex flex-col hairline-b overflow-hidden">

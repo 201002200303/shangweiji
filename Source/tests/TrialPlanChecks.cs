@@ -1,0 +1,134 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Web.Script.Serialization;
+
+namespace MotorWorkbench
+{
+    internal static class TrialPlanChecks
+    {
+        static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+
+        public static void Run()
+        {
+            RejectsInvalidPlans();
+            RestReleasesBrakeAndOmitsSeek();
+            PreviewUsesClippedPlanCommands();
+            LegacyStepsAndCompleteDuration();
+            BoardLimitsAreCheckedBeforeExecution();
+            Console.WriteLine("PASS compiled trial plans: strict repeat and numeric input, Rest release, preview setpoint parity, repeat limits and board preflight");
+        }
+
+        static CompiledTrialPlan Compile(string json, bool allowEmpty = false)
+        {
+            return TrialPlanCompiler.Compile(Json.Deserialize<Dictionary<string, object>>(json), allowEmpty);
+        }
+
+        static void RejectsInvalidPlans()
+        {
+            Reject("{\"groups\":[{\"repeatPolicy\":\"foreveer\",\"steps\":[{}]}]}", "foreveer");
+            Reject("{\"groups\":[{\"repeatPolicy\":\"count\",\"repeatCount\":2.5,\"steps\":[{}]}]}", "repeatCount");
+            Reject("{\"steps\":[{\"durationS\":null}]}", "durationS");
+            Reject("{\"steps\":[{\"motorMode\":\"speeed\"}]}", "speeed");
+            Reject("{\"steps\":[{\"motorStart\":\"NaN\"}]}", "motorStart");
+            Reject("{\"steps\":[{\"motorMode\":\"current\",\"motorShape\":\"sine\",\"motorAmp\":400}]}", "Current");
+            Reject("{\"steps\":[{\"brakeMode\":\"lock_nm\",\"brakeStart\":1,\"lockTimeoutS\":0.1}]}", "lockTimeoutS");
+            Reject("{\"groups\":[],\"steps\":[{}]}", "请至少勾选");
+            Assert(Compile("{\"groups\":[]}", true).BuildPreview().time.Length == 0, "empty editor preview");
+        }
+
+        static void RestReleasesBrakeAndOmitsSeek()
+        {
+            var plan = Compile("{\"steps\":[{\"motorMode\":\"rest\",\"motorStart\":700,\"brakeMode\":\"lock_nm\",\"brakeStart\":18}]}");
+            var step = plan.Groups[0].Steps[0];
+            var point = step.Evaluate(.1, step.DurationS, 5000);
+            Assert(!plan.HasAutoLoad && step.AutoLoad == null && point.MotorValue == 0 &&
+                point.Command.Mode == H723Mode.Rest && !point.Command.BrakeDirect &&
+                point.Command.BrakeDirectMv == 0 && point.Command.BrakeNm == 0, "Rest ignores inactive draft output");
+            var preview = plan.BuildPreview();
+            Assert(preview.motor.All(value => value == 0) && preview.brakeNm.All(value => value == 0)
+                && preview.brakeV.All(value => value == 0), "Rest plotted as zero");
+        }
+
+        static void PreviewUsesClippedPlanCommands()
+        {
+            var plan = Compile("{\"groups\":[{\"repeatPolicy\":\"duration\",\"repeatDurationS\":2.5,\"steps\":[" +
+                "{\"durationS\":2,\"motorShape\":\"ramp\",\"motorStart\":0,\"motorEnd\":20,\"brakeMode\":\"direct_v\"," +
+                "\"brakeShape\":\"ramp\",\"brakeStart\":0,\"brakeEnd\":6}]}]}");
+            var group = plan.Groups[0];
+            var step = group.Steps[0];
+            var preview = plan.BuildPreview();
+            double clipped = group.StepDuration(step, 2);
+            var point = step.Evaluate(.25, clipped, 0);
+            int sample = Array.IndexOf(preview.time, 2.25);
+            Assert(group.HasRound(2, 2) && !group.HasRound(3, 2.5)
+                && clipped == .5 && group.StepDuration(step, 2.5) == 0 && preview.time.Last() == 2.5,
+                "duration cap shared by chart and executor");
+            Assert(sample >= 0 && point.Command.SpeedRpm == 10 && point.Command.BrakeDirectMv == 3000
+                && preview.motor[sample] == point.Command.SpeedRpm
+                && preview.brakeV[sample] == point.Command.BrakeDirectMv / 1000.0 && !preview.brakeNm[sample].HasValue,
+                "same evaluator and elapsed time drive both chart columns and wire command");
+
+            var both = Compile("{\"steps\":[{\"mode\":\"stall\",\"stallStartNm\":1,\"stallLockV\":5}," +
+                "{\"brakeMode\":\"lock_nm\",\"brakeStart\":1.5}]}");
+            var traces = both.BuildPreview();
+            Assert(traces.hasAutoLoad && traces.motor[0] == 0 && traces.brakeNm[0] == 1 && traces.brakeV[0] == 5
+                && traces.brakeNm.Last() == 1.5 && !traces.brakeV.Last().HasValue, "stall and auto-load plotted in their own channels");
+            var locked = both.Groups[0].Steps[1].Evaluate(0, 2, 273);
+            Assert(locked.TargetTorqueNm == 1.5 && locked.Command.BrakeDirect && locked.Command.BrakeDirectMv == 273,
+                "persistent locked voltage preserved by compiled step");
+            var serialized = Json.Deserialize<Dictionary<string, object>>(Json.Serialize(traces));
+            Assert(serialized.ContainsKey("time") && serialized.ContainsKey("brakeNm") && serialized.ContainsKey("hasAutoLoad"),
+                "preview HTTP wire fields");
+        }
+
+        static void LegacyStepsAndCompleteDuration()
+        {
+            var plan = Compile("{\"previewOnly\":true,\"rounds\":6,\"steps\":[" +
+                "{\"durationS\":2,\"motorShape\":\"step\",\"motorStart\":5,\"motorEnd\":10,\"motorFreqHz\":1}]}");
+            var group = plan.Groups[0];
+            var preview = plan.BuildPreview();
+            Assert(plan.PreviewOnly && plan.TotalS == 12 && preview.totalS == 12 && group.RepeatCount == 6
+                && preview.time.Last() == 10 && preview.activeStepCount == 1, "legacy steps and display-only round cap");
+            Assert(double.IsPositiveInfinity(group.RemainingDurationS(2)), "count repeat does not shorten the lock timeout");
+            Assert(group.Steps[0].Evaluate(.75, 2, 0).Command.SpeedRpm == 5, "legacy step wave alias");
+            var infinite = Compile("{\"groups\":[{\"repeatPolicy\":\"infinite\",\"steps\":[{\"durationS\":3}]}]}").BuildPreview();
+            Assert(infinite.hasInfinite && infinite.totalS == -1 && infinite.time.Last() == 3, "one displayed round for infinite plan");
+
+            var selected = Compile("{\"groups\":[{\"enabled\":false,\"steps\":[{}]},{\"steps\":[{\"enabled\":false},{}]}]}");
+            Assert(selected.Groups.Length == 1 && selected.BuildPreview().activeStepCount == 1, "compiled selection");
+        }
+
+        static void BoardLimitsAreCheckedBeforeExecution()
+        {
+            using (var board = H723Connection.OpenVirtual(5, true))
+            {
+                var settings = board.ReadParams();
+                var plan = Compile("{\"steps\":[{\"motorMode\":\"current\",\"motorShape\":\"sine\",\"motorStart\":0,\"motorAmp\":20}]}");
+                try { plan.ValidateBoard(board, settings); }
+                catch (InvalidOperationException ex)
+                {
+                    Assert(ex.Message.Contains("电流"), "peak of waveform checked against board, not just start");
+                    return;
+                }
+                throw new Exception("Trial plan · peak exceeding board current limit accepted");
+            }
+        }
+
+        static void Reject(string json, string field)
+        {
+            try { Compile(json); }
+            catch (ArgumentException ex)
+            {
+                Assert(ex.Message.Contains(field), "error names rejected plan value · " + field);
+                return;
+            }
+            throw new Exception("Trial plan · accepted invalid " + field + " · " + json);
+        }
+
+        static void Assert(bool condition, string context)
+        {
+            if (!condition) throw new Exception("Trial plan · " + context);
+        }
+    }
+}

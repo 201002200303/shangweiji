@@ -1,9 +1,16 @@
-当前版本 v2.3.0
+当前版本 v2.3.1
 发布日期 2026-12-01
 
 MotorWorkbench 版本记录
 
 版本历史
+
+v2.3.1  2026-12-01  架构调整与修复
+板卡活动使用独占租约，停止、急停和断链后的状态由板卡 Idle 确认及活动退出结果决定。保护参数回读后才可提交，写入只合并变更字段，并核对 bootId 和连接编号。运行记录导出在锁内复制快照，在锁外格式化。
+计划预览和执行共享 TrialPlanCompiler，拒绝未知重复策略，休止段电机与制动给定归零。ModernTrialExecutor 与 BrakeCalibrationRunner 分别负责执行和标定，ModernBridge 保留 HTTP 与 SSE。虚拟板保留 DAC 斜率的小数累积和模式切换前的状态。
+涉及文件为 Source/ModernBridge.cs、ModernWorkbenchSession.cs、BoardActivityCoordinator.cs、ModernDeviceSettings.cs、TrialPlanCompiler.cs、ModernTrialExecutor.cs、BrakeCalibrationRunner.cs、ModernRunJournal.cs、ModernUiPreferences.cs、H723VirtualBoard.cs、VirtualBoard.cs、web-ui、测试和发布脚本。
+前端构建、TypeScript 检查、版本检查与完整离线回归通过，legacy-scan 为 0 findings，桌面 GUI 11/11。离线覆盖 K2、断链、停机后重启和 50 mV/s 的虚拟板斜率。桌面覆盖回读失败、旧连接和旧 BOOT_ID 拦截、保护字段差量写入、标定参数写回、预览与执行一致性和停机确认。虚拟板自动扫点另测 4 点写回及标定取消。报告与截图见 Source/validation/gui-acceptance/。实机停机、保护写入和带载需在现场核对。
+交付 MotorWorkbench-v2.3.1.exe、MotorWorkbench.exe 和 MotorWorkbench-v2.3.1.zip。更换 EXE 后重启上位机，配套 Firmware_H723 v2.4.3。
 
 v2.3.0  2026-12-01  功能与修复
 转动带载增加「目标扭矩自动定压」及 1.5 N·m 正弦电流模板。恒速寻压收敛后，保持 OUT1 电压进入用户电机波形。组合内相邻同目标段和连续轮次可复用锁定电压。界面与历史记录保留运行阶段，寻压超时会安全停机。动态闭环搭配停转或换向电机波形时显示警告。编排、标定和设备参数的数值输入支持清空、负数、小数编辑与失焦归一化。

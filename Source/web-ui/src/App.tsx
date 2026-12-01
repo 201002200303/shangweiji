@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, subscribeStream } from './api';
-import { AppState, BenchPreset, BoardParams, Sample, TRIAL_TEMPLATES, TrialGroup } from './types';
+import { AppState, BenchPreset, BoardIdentity, BoardParams, SafetyParamsPatch, Sample, TRIAL_TEMPLATES, TrialGroup } from './types';
 import { TrialWorkspace } from './components/TrialWorkspace';
 import { defaultScopePrefs, ScopePrefs } from './components/UPlotOscilloscope';
 import { CalibrationWizard } from './components/CalibrationWizard';
@@ -10,9 +10,11 @@ import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw } from 'l
 type TabKey = 'trial' | 'calibration' | 'device';
 
 const INITIAL_STATE: AppState = {
-  version: '2.3.0',
+  version: '2.3.1',
   url: '',
   connected: false,
+  bootId: null,
+  connectionId: null,
   transport: 'none',
   port: '',
   ports: [],
@@ -30,6 +32,9 @@ const INITIAL_STATE: AppState = {
   debugDacMv: 0,
   status: '就绪',
   lastError: '',
+  stopResult: 'NotStarted',
+  stopConfirmed: false,
+  stopMessage: '',
   latest: null,
   runElapsedS: 0,
   runTotalS: 0,
@@ -48,6 +53,13 @@ const INITIAL_STATE: AppState = {
   calPoints: [],
   calVerify: null
 };
+
+interface ParamsLookup {
+  board: BoardIdentity;
+  params: BoardParams | null;
+  loading: boolean;
+  error: string;
+}
 
 function withTransition(fn: () => void) {
   const doc = document as Document & { startViewTransition?: (cb: () => void) => void };
@@ -79,12 +91,23 @@ export default function App() {
   const [state, setState] = useState<AppState>(INITIAL_STATE);
   const [samples, setSamples] = useState<Sample[]>([]);
   const [presets, setPresets] = useState<BenchPreset[]>([]);
-  const [params, setParams] = useState<BoardParams | null>(null);
+  const [paramsLookup, setParamsLookup] = useState<ParamsLookup | null>(null);
+  const [savingSafetyFor, setSavingSafetyFor] = useState<BoardIdentity | null>(null);
   const [selectedTarget, setSelectedTarget] = useState<string>('h723-virtual');
   const [groups, setGroupsState] = useState<TrialGroup[]>(() => TRIAL_TEMPLATES[0].groups());
   const [undoStack, setUndoStack] = useState<TrialGroup[][]>([]);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [connecting, setConnecting] = useState<boolean>(false);
+
+  const board = useMemo<BoardIdentity | null>(() => (
+    state.connected && state.bootId != null && state.connectionId != null
+      ? { bootId: state.bootId, connectionId: state.connectionId }
+      : null
+  ), [state.connected, state.bootId, state.connectionId]);
+  const boardRef = useRef<BoardIdentity | null>(null);
+  const readRequest = useRef<AbortController | null>(null);
+  const currentLookup = paramsLookup?.board === board ? paramsLookup : null;
+  const params = currentLookup?.params ?? null;
 
   const persistPrefs = useCallback((nextScope: ScopePrefs, nextDark: boolean) => {
     try { window.localStorage.setItem('mwb_scope_prefs_v1', JSON.stringify(nextScope)); } catch { }
@@ -141,8 +164,53 @@ export default function App() {
   }, []);
 
   const refreshParams = useCallback(async () => {
-    try { setParams((await api.getParams()).params); } catch { setParams(null); }
+    const currentBoard = boardRef.current;
+    if (!currentBoard) return;
+    readRequest.current?.abort();
+    const request = new AbortController();
+    readRequest.current = request;
+    setParamsLookup({ board: currentBoard, params: null, loading: true, error: '' });
+    try {
+      const snapshot = await api.getParams(request.signal);
+      if (request.signal.aborted || currentBoard !== boardRef.current) return;
+      if (snapshot.bootId !== currentBoard.bootId || snapshot.connectionId !== currentBoard.connectionId) {
+        throw new Error('板卡连接已变化，请刷新参数');
+      }
+      setParamsLookup({ board: currentBoard, params: snapshot.params, loading: false, error: '' });
+    } catch (error) {
+      if (request.signal.aborted || currentBoard !== boardRef.current) return;
+      setParamsLookup({
+        board: currentBoard, params: null, loading: false,
+        error: error instanceof Error ? error.message : '板卡参数读取失败'
+      });
+    }
   }, []);
+
+  useLayoutEffect(() => {
+    boardRef.current = board;
+    return () => {
+      boardRef.current = null;
+      readRequest.current?.abort();
+    };
+  }, [board]);
+
+  useEffect(() => { void refreshParams(); }, [board, refreshParams]);
+
+  const saveSafety = async (patch: SafetyParamsPatch) => {
+    if (!board || !params || board !== boardRef.current || savingSafetyFor === board) return;
+    setSavingSafetyFor(board);
+    try {
+      await api.writeParams(board, patch);
+      if (board === boardRef.current) {
+        await refreshParams();
+        if (board === boardRef.current) showToast('安全参数已写入 Flash 并校验通过');
+      }
+    } catch (error) {
+      if (board === boardRef.current) showToast(error instanceof Error ? error.message : '安全参数写入失败', true);
+    } finally {
+      setSavingSafetyFor((current) => current === board ? null : current);
+    }
+  };
 
   useEffect(() => {
     api.getState().then((s) => {
@@ -177,15 +245,14 @@ export default function App() {
     );
   }, [refreshPresets]);
 
-  useEffect(() => {
-    if (state.connected) refreshParams();
-    else setParams(null);
-  }, [state.connected, refreshParams]);
-
   const handleConnectToggle = async () => {
     if (state.connected) {
-      try { await api.disconnect(); showToast('已断开板卡连接'); }
-      catch (e: any) { showToast(e.message, true); }
+      try {
+        const result = await api.disconnect();
+        setState(result);
+        const unconfirmed = result.stopResult === 'Unconfirmed';
+        showToast(unconfirmed ? result.stopMessage : '已断开板卡连接', unconfirmed);
+      } catch (e: any) { showToast(e.message, true); }
       return;
     }
     setConnecting(true);
@@ -207,8 +274,10 @@ export default function App() {
   };
 
   const handleEstop = async () => {
-    try { await api.estop(); showToast('急停已执行：电机与制动器均已归零', true); }
-    catch (e: any) { showToast(e.message, true); }
+    try {
+      const result = await api.estop();
+      showToast(result.stopMessage || '急停请求已处理', result.stopResult === 'Unconfirmed');
+    } catch (e: any) { showToast(e.message, true); }
   };
 
   const handleStartRun = async (onlyChecked: boolean, previewOnly: boolean) => {
@@ -219,7 +288,10 @@ export default function App() {
   };
 
   const handleStopRun = async () => {
-    try { await api.stopRun(); } catch (e: any) { showToast(e.message, true); }
+    try {
+      const result = await api.stopRun();
+      if (result.stopMessage) showToast(result.stopMessage, result.stopResult === 'Unconfirmed');
+    } catch (e: any) { showToast(e.message, true); }
   };
 
   const switchTab = (next: TabKey) => {
@@ -372,7 +444,11 @@ export default function App() {
           <DeviceSafetyPanel
             state={state}
             params={params}
+            paramsLoading={board !== null && (currentLookup?.loading ?? true)}
+            paramsError={currentLookup?.error ?? ''}
+            savingSafety={board !== null && savingSafetyFor === board}
             onRefreshParams={refreshParams}
+            onSaveSafety={saveSafety}
             onToast={showToast}
           />
         )}

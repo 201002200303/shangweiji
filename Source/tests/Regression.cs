@@ -44,7 +44,7 @@ try {
     VirtualBoardChecks.Run();
     BoardIntegrationChecks.Run(dir);
     ThreeInOneChecks.Run();
-    H723Checks.Run(); H723TrialChecks.Run(dir);
+    H723Checks.Run(); BoardActivityChecks.Run(); H723TrialChecks.Run(dir); TrialPlanChecks.Run();
 }
 catch (Exception error) { Console.Error.WriteLine(error.GetType().Name + ": " + error.Message); Console.Error.WriteLine(error.StackTrace); Environment.Exit(1); }
 Console.WriteLine("PASS: infinite-tail execution, cancellation, XML, unreachable segment, unit conversion, UI render");

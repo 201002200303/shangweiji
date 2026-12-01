@@ -93,10 +93,14 @@ export const CalibrationWizard: React.FC<Props> = ({
   }, [activeCurve, dark]);
 
   const handleApplyDecimals = async (dec: number) => {
-    setDynDecimals(dec);
-    if (!state.connected) return;
+    if (!state.connected) {
+      setDynDecimals(dec);
+      return;
+    }
+    if (!params || state.bootId == null || state.connectionId == null) return;
     try {
-      await api.setParams({ dynDecimals: dec, persist: true });
+      await api.writeParams({ bootId: state.bootId, connectionId: state.connectionId }, { dynDecimals: dec });
+      setDynDecimals(dec);
       onRefreshParams();
       onToast(`DYN-200 小数位已设为 ${dec} 位并写入 Flash`);
     } catch (e: any) { onToast(e.message, true); }
@@ -115,6 +119,13 @@ export const CalibrationWizard: React.FC<Props> = ({
     try {
       await api.startCalibration({ maxTorqueNm, currentA, speedRpm, maxMv, stepMv, bidirectional });
       onToast('已启动自动扫描，正在绘制特征曲线…');
+    } catch (e: any) { onToast(e.message, true); }
+  };
+
+  const handleStopScan = async () => {
+    try {
+      const result = await api.stopCalibration();
+      if (result.stopMessage) onToast(result.stopMessage, result.stopResult === 'Unconfirmed');
     } catch (e: any) { onToast(e.message, true); }
   };
 
@@ -272,6 +283,7 @@ export const CalibrationWizard: React.FC<Props> = ({
                     <button
                       key={item.d}
                       onClick={() => handleApplyDecimals(item.d)}
+                      disabled={state.running || state.calibrating || state.debugging || (state.connected && !params)}
                       className="h-[32px] rounded-md text-xs hairline transition-colors duration-75"
                       style={{
                         background: dynDecimals === item.d ? 'var(--elevated)' : 'var(--surface)',
@@ -286,7 +298,7 @@ export const CalibrationWizard: React.FC<Props> = ({
               </div>
 
               <div className="flex gap-2 pt-2">
-                <button onClick={handleZero} disabled={!state.connected || state.running || state.calibrating} className="flex-1 h-[34px] studio-btn-primary text-xs">
+                <button onClick={handleZero} disabled={!state.connected || state.running || state.calibrating || state.debugging} className="flex-1 h-[34px] studio-btn-primary text-xs">
                   执行 DYN-200 调零
                 </button>
                 <button onClick={() => setStep(2)} className="px-4 h-[34px] studio-btn text-xs">
@@ -370,12 +382,12 @@ export const CalibrationWizard: React.FC<Props> = ({
 
               <div className="flex gap-2">
                 {!state.calibrating ? (
-                  <button onClick={handleStartScan} disabled={!state.connected || state.running}
+                  <button onClick={handleStartScan} disabled={!state.connected || state.running || state.debugging}
                     className="flex-1 h-[34px] rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-35">
                     <Play className="w-3.5 h-3.5" /> 开始自动扫描
                   </button>
                 ) : (
-                  <button onClick={() => api.stopCalibration()}
+                  <button onClick={handleStopScan}
                     className="flex-1 h-[34px] rounded-md bg-red-600 hover:bg-red-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5">
                     <Square className="w-3.5 h-3.5" /> 停止扫描
                   </button>
@@ -401,7 +413,7 @@ export const CalibrationWizard: React.FC<Props> = ({
                     onChange={setVerifyTargetNm}
                     className="w-20 h-[28px] px-2 studio-input tabular text-right" />
                 </div>
-                <button onClick={handleVerify} disabled={!state.connected || verifying || state.running || state.calibrating}
+                <button onClick={handleVerify} disabled={!state.connected || verifying || state.running || state.calibrating || state.debugging}
                   className="w-full h-[32px] studio-btn text-xs font-medium">
                   {verifying ? '正在执行 2.5 秒闭环自检…' : '运行 2 秒闭环精度自检'}
                 </button>

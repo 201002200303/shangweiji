@@ -817,7 +817,7 @@ export const TrialWorkspace: React.FC<Props> = ({
               <div className="grid grid-cols-4 gap-1">
                 <button
                   onClick={() => { setViewMode('scope'); onStart(true, true); }}
-                  disabled={state.running || state.calibrating}
+                  disabled={state.running || state.calibrating || state.debugging}
                   className="h-[30px] studio-btn text-[11.5px] font-medium flex items-center justify-center gap-1"
                   title="离线演练勾选的组合与段"
                 >
@@ -825,7 +825,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                 </button>
                 <button
                   onClick={() => { setViewMode('scope'); onStart(true, false); }}
-                  disabled={!state.connected || state.running || state.calibrating}
+                  disabled={!state.connected || state.running || state.calibrating || state.debugging}
                   className="h-[30px] rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11.5px] font-semibold flex items-center justify-center gap-1 disabled:opacity-35"
                   title="实机运行已勾选的组合与段"
                 >
@@ -833,7 +833,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                 </button>
                 <button
                   onClick={() => { setViewMode('scope'); onStart(false, false); }}
-                  disabled={!state.connected || state.running || state.calibrating}
+                  disabled={!state.connected || state.running || state.calibrating || state.debugging}
                   className="h-[30px] studio-btn text-[11.5px] font-medium"
                   title="实机运行全部组合"
                 >

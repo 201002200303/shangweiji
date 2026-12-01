@@ -21,7 +21,7 @@ internal static class GuiRunner
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     static readonly List<string> Results = new List<string>();
     static readonly List<string> Shots = new List<string>();
-    const string Version = "2.3.0";
+    const string Version = "2.3.1";
     const string FirmwareVersion = "2.4.3";
     const int Port = 18921;
     static string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
@@ -155,6 +155,9 @@ internal static class GuiRunner
 
             VerifyAutoLoad(page, outDir);
             VerifyNumericInput(page, outDir);
+            VerifySafetyReadback(page, outDir);
+            VerifyCompiledPlan(page);
+            VerifyConfirmedStops();
 
             PostJson("/api/disconnect", "{}");
             WriteReport(Path.Combine(outDir, "report.html"), true, null);
@@ -320,6 +323,122 @@ internal static class GuiRunner
         page.Key("Enter", 13);
         Assert(page.InputValue(duration) == "0.1", "Enter clamps to the minimum");
         Pass("T8 WebView2 数字输入（Backspace 清空无回弹、重输 5、失焦归零与正下限、负数小数和 Enter 落定）");
+    }
+
+    static void VerifySafetyReadback(BrowserPage page, string outDir)
+    {
+        var previous = GetJson("/api/params");
+        page.ClickButton("设备与安全", false);
+        page.Evaluate("window.mwbTestFetch = window.fetch; window.fetch = (url, init) => {" +
+            " if (url === '/api/params' && init.method === 'POST') window.mwbSafetyPatch = JSON.parse(init.body);" +
+            " if (url === '/api/params' && init.method !== 'POST' && window.mwbFailParamRead)" +
+            " return Promise.resolve(new Response(JSON.stringify({ok:false,error:'验收模拟读回失败'}),{status:503}));" +
+            " return window.mwbTestFetch(url, init); }; window.mwbFailParamRead = true;");
+        try
+        {
+            PostJson("/api/disconnect", "{}");
+            var connected = PostJson("/api/connect", "{\"transport\":\"h723-virtual\"}");
+            string flashDisabled = "Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === '写入 Flash' && b.disabled)";
+            page.WaitFor("document.body.innerText.includes('验收模拟读回失败') && " + flashDisabled, "Flash disabled without board readback");
+            page.Capture(outDir, "06_safety_readback_gate.png", "设备保护 · 读回失败时禁止写入");
+            RejectPost("/api/params", SafetyWrite(connected, new { ntcTripC = 70 }), "请读取当前板卡");
+
+            page.Evaluate("window.mwbFailParamRead = false");
+            page.ClickButton("刷新", false);
+            page.WaitFor("!document.body.innerText.includes('验收模拟读回失败') && " +
+                "Array.from(document.querySelectorAll('label')).some(el => el.textContent.includes('NTC 过温') && el.querySelector('input:not(:disabled)'))",
+                "current board safety values loaded");
+            var baseline = GetJson("/api/params");
+            var parameters = (Dictionary<string, object>)baseline["params"];
+            double oldThreshold = SampleNumber(parameters, "ntcTripC");
+            double updated = oldThreshold == 80 ? 75 : 80;
+            RejectPost("/api/params", SafetyWrite(previous, new { ntcTripC = updated }), "板卡连接已变化");
+            var wrongBoot = new Dictionary<string, object>(baseline);
+            wrongBoot["bootId"] = Convert.ToInt64(baseline["bootId"]) + 1;
+            RejectPost("/api/params", SafetyWrite(wrongBoot, new { ntcTripC = updated }), "板卡连接已变化");
+            Assert(object.Equals(page.Evaluate(flashDisabled), true), "clean readback should have no changes to submit");
+            page.SetNumber("NTC 过温 (°C)", updated.ToString(CultureInfo.InvariantCulture));
+            page.ClickButton("写入 Flash", false);
+            page.WaitFor("document.body.innerText.includes('安全参数已写入 Flash 并校验通过')", "safety patch written and verified");
+            string[] fields = (page.Evaluate("Object.keys(window.mwbSafetyPatch).sort().join(',')") as string).Split(',');
+            Assert(fields.SequenceEqual(new[] { "bootId", "connectionId", "ntcTripC", "persist" }), "only edited NTC value and identities posted");
+            var saved = (Dictionary<string, object>)GetJson("/api/params")["params"];
+            Assert(SampleNumber(saved, "ntcTripC") == updated &&
+                   SampleNumber(saved, "protectMask") == SampleNumber(parameters, "protectMask") &&
+                   SampleNumber(saved, "motorLimitMa") == SampleNumber(parameters, "motorLimitMa"), "other protection fields retained");
+            PostJson("/api/params", SafetyWrite(baseline, new { ntcTripC = oldThreshold }));
+            page.ClickButton("标定向导", false);
+            page.ClickButton("2 位 (0.01)", false);
+            page.WaitFor("document.body.innerText.includes('DYN-200 小数位已设为 2 位并写入 Flash')", "calibration parameter uses the same board identity guard");
+            var calibrationParams = (Dictionary<string, object>)GetJson("/api/params")["params"];
+            Assert(SampleNumber(calibrationParams, "dynDecimals") == 2, "calibration wizard retained parameter write");
+            page.ClickButton("3 位 (0.001)", false);
+            page.WaitFor("document.body.innerText.includes('DYN-200 小数位已设为 3 位并写入 Flash')", "virtual torque decimals restored");
+            Pass("T9 保护参数读回门控、只提交改动字段、旧连接和旧 BOOT_ID 拦截、标定参数写回");
+        }
+        finally { page.Evaluate("window.fetch = window.mwbTestFetch"); }
+    }
+
+    static string SafetyWrite(Dictionary<string, object> identity, object patch)
+    {
+        var payload = Json.Deserialize<Dictionary<string, object>>(Json.Serialize(patch));
+        payload["bootId"] = identity["bootId"];
+        payload["connectionId"] = identity["connectionId"];
+        payload["persist"] = true;
+        return Json.Serialize(payload);
+    }
+
+    static void VerifyCompiledPlan(BrowserPage page)
+    {
+        const string invalid = "{\"groups\":[{\"repeatPolicy\":\"unknown\",\"steps\":[{\"durationS\":0.3}]}]}";
+        RejectPost("/api/run/start", invalid, "未知的重复策略");
+        RejectPost("/api/plan/preview", invalid, "未知的重复策略");
+        Assert(!(bool)GetJson("/api/state")["running"], "invalid plan rejected before starting");
+        const string rest = "{\"steps\":[{\"durationS\":0.3,\"motorMode\":\"rest\",\"motorStart\":200,\"brakeMode\":\"direct_v\",\"brakeStart\":8}]}";
+        var preview = PostJson("/api/plan/preview", rest);
+        Assert(SampleNumber(preview, "totalS") == .3 &&
+            ToList(preview["motor"]).All(v => v != null && Convert.ToDouble(v) == 0) &&
+            ToList(preview["brakeV"]).All(v => v != null && Convert.ToDouble(v) == 0), "Rest preview contains zero points");
+        PostJson("/api/run/start", rest);
+        WaitRunFinished(5000);
+        var samples = RunSamples();
+        Assert(samples.Length > 0 && samples.All(s => SampleNumber(s, "motorCmd") == 0 && SampleNumber(s, "outCmdV") == 0),
+            "Rest execution uses the same compiled zeros");
+        page.ClickButton("试验示波台", false);
+        page.ClickButton("计划预览", false);
+        page.WaitFor("document.body.innerText.includes('计划时长')", "frontend displaying compiled plan");
+        Pass("T10 预览与执行共用编排结果，未知重复策略拒绝启动，Rest 电机与 OUT1 归零");
+    }
+
+    static void VerifyConfirmedStops()
+    {
+        const string run = "{\"steps\":[{\"durationS\":8,\"motorMode\":\"speed\",\"motorStart\":20,\"brakeMode\":\"direct_v\",\"brakeStart\":0.5}]}";
+        PostJson("/api/run/start", run);
+        for (int i = 0; i < 80 && !RunSamples().Any(s => SampleNumber(s, "outCmdV") > 0); i++) Thread.Sleep(30);
+        Assert(RunSamples().Any(s => SampleNumber(s, "outCmdV") > 0), "a nonzero output was produced before stopping");
+        RejectPost("/api/debug", "{\"active\":true}", "板卡活动进行中");
+        Assert(GetText("/api/export/csv").Contains("out_cmd_v") && (bool)GetJson("/api/state")["running"],
+            "live export can read a snapshot while the run keeps its lease");
+        var stopped = PostJson("/api/run/stop", "{}");
+        Assert((bool)stopped["stopConfirmed"] && (string)stopped["stopResult"] == "Confirmed" && !(bool)GetJson("/api/state")["running"],
+            "stop waits for confirmed Idle and releases its lease");
+        PostJson("/api/run/start", run);
+        for (int i = 0; i < 80 && !RunSamples().Any(s => SampleNumber(s, "outCmdV") > 0); i++) Thread.Sleep(30);
+        Assert(RunSamples().Any(s => SampleNumber(s, "outCmdV") > 0), "restart entered the new run");
+        var emergency = PostJson("/api/estop", "{}");
+        Assert((bool)emergency["stopConfirmed"] && !(bool)emergency["running"], "estop returns actual board confirmation");
+        Pass("T11 停止等待板卡确认，停止后立即重启，急停返回真实确认");
+    }
+
+    static void RejectPost(string path, string body, string message)
+    {
+        try { PostJson(path, body); }
+        catch (Exception ex)
+        {
+            Assert(ex.Message.Contains(message), "expected rejection " + message + ", got " + ex.Message);
+            return;
+        }
+        throw new Exception("Expected rejection: " + path);
     }
 
     static IntPtr WaitForWindow(Process proc, int timeoutMs)

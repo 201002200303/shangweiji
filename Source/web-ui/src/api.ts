@@ -1,4 +1,7 @@
-import { AppState, BenchPreset, BoardParams, Sample, serializeGroupsForRun, TrialGroup } from './types';
+import {
+  AppState, BenchPreset, BoardIdentity, BoardParams, SafetyParamsPatch, Sample, serializeGroupsForRun, StopOutcome,
+  TrialGroup, TrialPlanPreview
+} from './types';
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -26,9 +29,12 @@ export const api = {
   clearFault: () => req<AppState>('/api/clear-fault', { method: 'POST', body: '{}' }),
   zeroTorque: () => req<{ ok: boolean; dynZeroMilliNm: number; dynDecimals: number; state: AppState }>('/api/zero-torque', { method: 'POST', body: '{}' }),
   phaseRange: () => req<{ ok: boolean; minA: number; maxA: number; ageMs: number }>('/api/phase-range', { method: 'POST', body: '{}' }),
-  getParams: () => req<{ ok: boolean; params: BoardParams }>('/api/params'),
-  setParams: (payload: Record<string, unknown>) =>
-    req<{ ok: boolean; params: BoardParams }>('/api/params', { method: 'POST', body: JSON.stringify(payload) }),
+  getParams: (signal?: AbortSignal) =>
+    req<BoardIdentity & { ok: boolean; params: BoardParams }>('/api/params', { signal }),
+  writeParams: (board: BoardIdentity, patch: SafetyParamsPatch | { dynDecimals: number }) =>
+    req<{ ok: boolean; params: BoardParams }>('/api/params', {
+      method: 'POST', body: JSON.stringify({ ...patch, ...board, persist: true })
+    }),
   setDebug: (active: boolean, speedRpm = 0, currentA = 1.0, dacV = 0) =>
     req<AppState>('/api/debug', { method: 'POST', body: JSON.stringify({ active, speedRpm, currentA, dacV }) }),
   getPresets: () => req<{ presets: BenchPreset[]; activePreset: string }>('/api/presets'),
@@ -40,15 +46,19 @@ export const api = {
     req<{ ok: boolean; presets: BenchPreset[]; activePreset: string }>(`/api/presets?name=${encodeURIComponent(name)}`, { method: 'DELETE' }),
   startCalibration: (cfg: Record<string, unknown>) =>
     req<{ ok: boolean }>('/api/calibrate/start', { method: 'POST', body: JSON.stringify(cfg) }),
-  stopCalibration: () => req<{ ok: boolean }>('/api/calibrate/stop', { method: 'POST', body: '{}' }),
+  stopCalibration: () => req<StopOutcome & { ok: boolean }>('/api/calibrate/stop', { method: 'POST', body: '{}' }),
   verifyCalibration: (targetNm: number, currentA: number, speedRpm: number) =>
     req<{ ok: boolean; verify: any }>('/api/calibrate/verify', { method: 'POST', body: JSON.stringify({ targetNm, currentA, speedRpm }) }),
+  previewTrialGroups: (groups: TrialGroup[], signal: AbortSignal) =>
+    req<TrialPlanPreview>('/api/plan/preview', {
+      method: 'POST', body: JSON.stringify({ groups: serializeGroupsForRun(groups, true) }), signal
+    }),
   startRunGroups: (groups: TrialGroup[], onlyChecked: boolean, previewOnly: boolean) =>
     req<{ ok: boolean; totalS: number }>('/api/run/start', {
       method: 'POST',
       body: JSON.stringify({ groups: serializeGroupsForRun(groups, onlyChecked), previewOnly })
     }),
-  stopRun: () => req<{ ok: boolean }>('/api/run/stop', { method: 'POST', body: '{}' })
+  stopRun: () => req<StopOutcome & { ok: boolean }>('/api/run/stop', { method: 'POST', body: '{}' })
 };
 
 export function subscribeStream(

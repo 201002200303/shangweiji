@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Split-Path $PSScriptRoot -Parent
 & (Join-Path $PSScriptRoot 'check-versions.ps1')
 & (Join-Path $PSScriptRoot 'build.ps1')
-$release = 'MotorWorkbench-v2.3.0'
+$release = 'MotorWorkbench-v2.3.1'
 $zipName = "$release.zip"
 $files = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
 function Add-File([string]$name,[string]$file) {
