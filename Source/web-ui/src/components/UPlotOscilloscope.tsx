@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import uPlot from 'uplot';
 import { CHANNELS, ChannelMeta, Sample } from '../types';
+import { attachPlotInteractions } from '../utils/plotInteractions';
 import { Pause, Play, Maximize2, Minimize2, RotateCcw } from 'lucide-react';
 
 export type LayoutMode = 'triple' | 'dual' | 'single';
@@ -14,7 +15,7 @@ export interface ScopePrefs {
 export function defaultScopePrefs(): ScopePrefs {
   const enabled: Record<string, boolean> = {};
   CHANNELS.forEach((c) => (enabled[c.key] = c.defaultOn));
-  return { layout: 'triple', windowS: 10, enabled };
+  return { layout: 'triple', windowS: 0, enabled };
 }
 
 interface Props {
@@ -37,6 +38,8 @@ const WINDOWS = [
 
 interface PaneProps {
   title: string;
+  yLabel: string;
+  yBounds: [number, number] | null;
   channels: ChannelMeta[];
   data: uPlot.AlignedData;
   dark: boolean;
@@ -44,30 +47,62 @@ interface PaneProps {
   resetSignal: number;
   isLast: boolean;
   autoLoadRanges: [number, number][];
+  showLiveLine: boolean;
 }
 
-const ScopePane: React.FC<PaneProps> = React.memo(({ title, channels, data, dark, sync, resetSignal, isLast, autoLoadRanges }) => {
+function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+const LIVE_LINE_PRIORITY = ['torque', 'current', 'speed', 'brakeV', 'targetTorque'];
+
+const ScopePane: React.FC<PaneProps> = React.memo(({ title, yLabel, yBounds, channels, data, dark, sync, resetSignal, isLast, autoLoadRanges, showLiveLine }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<uPlot | null>(null);
+  const zoomedRef = useRef<boolean>(false);
+  const yBoundsRef = useRef<[number, number] | null>(yBounds);
+  const showLiveLineRef = useRef<boolean>(showLiveLine);
+  const channelsRef = useRef<ChannelMeta[]>(channels);
   const sizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const autoLoadRangesRef = useRef(autoLoadRanges);
   const seriesKey = useMemo(() => channels.map((c) => c.key).join(','), [channels]);
 
   useEffect(() => { autoLoadRangesRef.current = autoLoadRanges; }, [autoLoadRanges]);
+  useEffect(() => { channelsRef.current = channels; }, [channels]);
+  useEffect(() => {
+    showLiveLineRef.current = showLiveLine;
+    plotRef.current?.redraw();
+  }, [showLiveLine]);
+  useEffect(() => {
+    yBoundsRef.current = yBounds;
+    if (plotRef.current && !zoomedRef.current && yBounds) {
+      plotRef.current.setScale('y', { min: yBounds[0], max: yBounds[1] });
+    }
+  }, [yBounds]);
 
   useEffect(() => {
     const el = hostRef.current;
     if (!el) return;
 
-    const axisStroke = dark ? '#707a8d' : '#64748b';
-    const gridStroke = dark ? 'rgba(255,255,255,0.055)' : 'rgba(15,23,42,0.065)';
+    const axisStroke = dark ? '#94a3b8' : '#475569';
+    const gridStroke = dark ? 'rgba(255,255,255,0.065)' : 'rgba(15,23,42,0.075)';
 
     const series: uPlot.Series[] = [
       { label: 't', value: (_u, v) => (v == null ? '--' : `${v.toFixed(3)}s`) },
       ...channels.map((c) => ({
         label: c.unit ? `${c.label} (${c.unit})` : c.label,
         stroke: c.color,
-        width: c.dashed ? 1.5 : 2.0,
+        width: c.dashed ? 1.6 : 2.1,
         dash: c.dashed ? [5, 4] : undefined,
         points: { show: false },
         spanGaps: true,
@@ -87,21 +122,46 @@ const ScopePane: React.FC<PaneProps> = React.memo(({ title, channels, data, dark
         sync: { key: sync.key, setSeries: true },
         drag: { x: true, y: false, uni: 30 }
       },
-      scales: { x: { time: false }, y: { auto: true } },
+      scales: {
+        x: { time: false },
+        y: {
+          auto: true,
+          range: (_u, dMin, dMax) => {
+            const b = yBoundsRef.current;
+            if (b) return b;
+            if (dMin == null || dMax == null || !Number.isFinite(dMin) || !Number.isFinite(dMax)) return [0, 1];
+            const span = dMax - dMin;
+            const minSpan = 0.25;
+            if (span < minSpan) {
+              const mid = 0.5 * (dMin + dMax);
+              return [mid - minSpan * 0.5, mid + minSpan * 0.5];
+            }
+            const pad = span * 0.08;
+            return [dMin - pad, dMax + pad];
+          }
+        }
+      },
       axes: [
         {
           stroke: axisStroke,
           grid: { stroke: gridStroke, width: 1, dash: [2, 3] },
           ticks: { stroke: gridStroke, width: 1 },
-          font: '10.5px "JetBrains Mono", Consolas, monospace',
-          size: 24
+          font: '11.5px "JetBrains Mono", Consolas, monospace',
+          label: isLast ? '时间 (s)' : undefined,
+          labelFont: '600 11.5px "Microsoft YaHei UI", sans-serif',
+          labelSize: isLast ? 18 : 0,
+          size: 26
         },
         {
           stroke: axisStroke,
           grid: { stroke: gridStroke, width: 1, dash: [2, 3] },
           ticks: { stroke: gridStroke, width: 1 },
-          font: '10.5px "JetBrains Mono", Consolas, monospace',
-          size: 52
+          font: '11.5px "JetBrains Mono", Consolas, monospace',
+          label: yLabel,
+          labelFont: '600 11.5px "Microsoft YaHei UI", sans-serif',
+          labelSize: 20,
+          gap: 6,
+          size: 62
         }
       ],
       series,
@@ -117,12 +177,143 @@ const ScopePane: React.FC<PaneProps> = React.memo(({ title, channels, data, dark
             if (x1 > x0) ctx.fillRect(x0, top, x1 - x0, height);
           }
           ctx.restore();
+        }],
+        draw: [(plot) => {
+          if (!showLiveLineRef.current) return;
+          const chs = channelsRef.current;
+          if (!chs.length || !plot.data || plot.data.length < 2) return;
+          const xs = plot.data[0];
+          if (!xs || xs.length === 0) return;
+
+          // Pick up to 2 primary measured channels to avoid cluttering multi-channel panes
+          const ranked = chs
+            .map((ch, idx) => ({ ch, idx, prio: LIVE_LINE_PRIORITY.indexOf(ch.key) }))
+            .sort((a, b) => {
+              const pa = a.prio === -1 ? 99 : a.prio;
+              const pb = b.prio === -1 ? 99 : b.prio;
+              if (pa !== pb) return pa - pb;
+              if (!!a.ch.dashed !== !!b.ch.dashed) return a.ch.dashed ? 1 : -1;
+              return a.idx - b.idx;
+            });
+          const targets = ranked.slice(0, chs.length > 2 ? 2 : 1);
+
+          const { left, top, width, height } = plot.bbox;
+          const ctx = plot.ctx;
+          const dpr = window.devicePixelRatio || 1;
+          const drawnPillYs: number[] = [];
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(left, top, width, height);
+          ctx.clip();
+
+          for (const { ch, idx } of targets) {
+            const arr = plot.data[idx + 1];
+            if (!arr || arr.length === 0) continue;
+            let lastIdx = -1;
+            let lastVal: number | null = null;
+            for (let i = arr.length - 1; i >= 0; i--) {
+              const v = arr[i];
+              if (typeof v === 'number' && Number.isFinite(v)) {
+                lastIdx = i;
+                lastVal = v;
+                break;
+              }
+            }
+            if (lastVal === null || lastIdx < 0) continue;
+
+            const yPos = plot.valToPos(lastVal, 'y', true);
+            if (!Number.isFinite(yPos) || yPos < top - 2 || yPos > top + height + 2) continue;
+
+            // Horizontal dashed reference line across to the Y-axis
+            ctx.save();
+            ctx.strokeStyle = ch.color;
+            ctx.globalAlpha = 0.72;
+            ctx.lineWidth = 1.2 * dpr;
+            ctx.setLineDash([5 * dpr, 4 * dpr]);
+            ctx.beginPath();
+            ctx.moveTo(left, yPos);
+            ctx.lineTo(left + width, yPos);
+            ctx.stroke();
+
+            // Highlight dot at latest sample point
+            const xLast = plot.valToPos(xs[lastIdx], 'x', true);
+            if (Number.isFinite(xLast) && xLast >= left && xLast <= left + width) {
+              ctx.setLineDash([]);
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = ch.color;
+              ctx.beginPath();
+              ctx.arc(xLast, yPos, 3.2 * dpr, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = dark ? '#0b101b' : '#ffffff';
+              ctx.lineWidth = 1.3 * dpr;
+              ctx.stroke();
+            }
+            ctx.restore();
+
+            // Crisp value pill anchored right next to Y-axis
+            const decimals = Math.abs(lastVal) >= 100 ? 1 : 2;
+            const text = `${lastVal.toFixed(decimals)}${ch.unit ? ' ' + ch.unit : ''}`;
+            ctx.font = `600 ${Math.round(11 * dpr)}px "JetBrains Mono", Consolas, monospace`;
+            const textW = ctx.measureText(text).width;
+            const padX = 6 * dpr;
+            const pillH = 18 * dpr;
+            const pillW = textW + padX * 2 + 6 * dpr;
+            const pillX = left + 5 * dpr;
+            let pillY = Math.max(top + 2 * dpr, Math.min(top + height - pillH - 2 * dpr, yPos - pillH / 2));
+
+            // Avoid overlapping with another pill
+            for (const prevY of drawnPillYs) {
+              if (Math.abs(pillY - prevY) < pillH + 3 * dpr) {
+                pillY = pillY >= prevY ? prevY + pillH + 3 * dpr : prevY - pillH - 3 * dpr;
+                pillY = Math.max(top + 2 * dpr, Math.min(top + height - pillH - 2 * dpr, pillY));
+              }
+            }
+            drawnPillYs.push(pillY);
+
+            ctx.save();
+            ctx.setLineDash([]);
+            drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 4 * dpr);
+            ctx.fillStyle = dark ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.94)';
+            ctx.fill();
+            ctx.strokeStyle = ch.color;
+            ctx.lineWidth = 1.1 * dpr;
+            ctx.stroke();
+
+            // Color dot inside pill
+            ctx.fillStyle = ch.color;
+            ctx.beginPath();
+            ctx.arc(pillX + 6 * dpr, pillY + pillH / 2, 2.5 * dpr, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = dark ? '#f1f5f9' : '#0f172a';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, pillX + 11.5 * dpr, pillY + pillH / 2 + 0.5 * dpr);
+            ctx.restore();
+          }
+
+          ctx.restore();
+        }],
+        setScale: [(plot, key) => {
+          if (key === 'x' || key === 'y') {
+            const xs = plot.data[0];
+            if (xs && xs.length >= 2 && plot.scales.x.min != null && plot.scales.x.max != null) {
+              const fullSpan = xs[xs.length - 1] - xs[0];
+              const curSpan = plot.scales.x.max - plot.scales.x.min;
+              if (fullSpan > 0 && curSpan < fullSpan * 0.995) zoomedRef.current = true;
+            }
+          }
         }]
       }
     };
 
     const u = new uPlot(opts, data, el);
     plotRef.current = u;
+    zoomedRef.current = false;
+    const detach = attachPlotInteractions(u, {
+      onZoomStateChange: (z) => { zoomedRef.current = z; }
+    });
 
     // Guard ResizeObserver with >2px threshold so fixed-height legend updates NEVER cause layout jitter
     const ro = new ResizeObserver(() => {
@@ -137,16 +328,23 @@ const ScopePane: React.FC<PaneProps> = React.memo(({ title, channels, data, dark
     ro.observe(el);
 
     return () => {
+      detach();
       ro.disconnect();
       u.destroy();
       plotRef.current = null;
     };
-  }, [seriesKey, dark, sync]);
+  }, [seriesKey, yLabel, isLast, dark, sync]);
 
-  // Only update uPlot when memoized data reference or resetSignal truly changes!
+  // Reset zoom explicitly when user clicks the toolbar reset button
   useEffect(() => {
+    zoomedRef.current = false;
     if (plotRef.current) plotRef.current.setData(data, true);
-  }, [data, resetSignal]);
+  }, [resetSignal]);
+
+  // Preserve manual zoom/pan when new streaming samples arrive
+  useEffect(() => {
+    if (plotRef.current) plotRef.current.setData(data, !zoomedRef.current);
+  }, [data]);
 
   return (
     <div
@@ -172,6 +370,8 @@ export const UPlotOscilloscope: React.FC<Props> = React.memo(({
     onChangePrefs({ ...prefs, enabled: next });
   };
   const [paused, setPaused] = useState<boolean>(false);
+  const [globalY, setGlobalY] = useState<boolean>(true);
+  const [showLiveLine, setShowLiveLine] = useState<boolean>(true);
   const [frozenSamples, setFrozenSamples] = useState<Sample[]>([]);
   const [resetSignal, setResetSignal] = useState<number>(0);
 
@@ -227,27 +427,31 @@ export const UPlotOscilloscope: React.FC<Props> = React.memo(({
   const panes = useMemo(() => {
     const active = CHANNELS.filter((c) => enabled[c.key]);
     const torqueTitle = 'CH1 · 扭矩参考与 DYN-200 实测';
+    const unitLabel = (chs: ChannelMeta[], fallback: string) => {
+      const units = Array.from(new Set(chs.map((c) => c.unit).filter(Boolean)));
+      return units.length ? units.join(' / ') : fallback;
+    };
     if (layout === 'single') {
       const list = active.length > 0 ? active : CHANNELS.slice(0, 2);
-      return [{ title: '多通道自由叠加', channels: list }];
+      return [{ title: '多通道自由叠加', yLabel: unitLabel(list, '数值'), channels: list }];
     }
     if (layout === 'dual') {
       const p0 = active.filter((c) => c.pane === 0);
       const p1 = active.filter((c) => c.pane !== 0);
       const out = [];
-      if (p0.length) out.push({ title: torqueTitle, channels: p0 });
-      if (p1.length) out.push({ title: 'CH2 · 电机与驱动状态', channels: p1 });
-      if (out.length === 0) out.push({ title: torqueTitle, channels: CHANNELS.slice(0, 2) });
+      if (p0.length) out.push({ title: torqueTitle, yLabel: '扭矩 (N·m)', channels: p0 });
+      if (p1.length) out.push({ title: 'CH2 · 电机与驱动状态', yLabel: unitLabel(p1, '状态'), channels: p1 });
+      if (out.length === 0) out.push({ title: torqueTitle, yLabel: '扭矩 (N·m)', channels: CHANNELS.slice(0, 2) });
       return out;
     }
     const p0 = active.filter((c) => c.pane === 0);
     const p1 = active.filter((c) => c.pane === 1);
     const p2 = active.filter((c) => c.pane === 2);
     const out = [];
-    if (p0.length) out.push({ title: torqueTitle, channels: p0 });
-    if (p1.length) out.push({ title: 'CH2 · 运动与电流（转速 / 相电流 / 累计角度）', channels: p1 });
-    if (p2.length) out.push({ title: 'CH3 · 制动器驱动与状态（OUT1 / 母线 / 温度）', channels: p2 });
-    if (out.length === 0) out.push({ title: torqueTitle, channels: CHANNELS.slice(0, 2) });
+    if (p0.length) out.push({ title: torqueTitle, yLabel: '扭矩 (N·m)', channels: p0 });
+    if (p1.length) out.push({ title: 'CH2 · 运动与电流（转速 / 相电流 / 累计角度）', yLabel: unitLabel(p1, 'rpm / A'), channels: p1 });
+    if (p2.length) out.push({ title: 'CH3 · 制动器驱动与状态（OUT1 / 母线 / 温度）', yLabel: unitLabel(p2, 'V / °C'), channels: p2 });
+    if (out.length === 0) out.push({ title: torqueTitle, yLabel: '扭矩 (N·m)', channels: CHANNELS.slice(0, 2) });
     return out;
   }, [layout, enabled]);
 
@@ -270,6 +474,32 @@ export const UPlotOscilloscope: React.FC<Props> = React.memo(({
       return [ts, ...cols] as uPlot.AlignedData;
     });
   }, [sliced, panes]);
+
+  // Global Y bounds across the full run so transitioning from a long ramp to a steady hold never blows up 0.01 Nm ripples
+  const paneGlobalYBounds = useMemo<([number, number] | null)[]>(() => {
+    if (!globalY || activeSamples.length === 0) return panes.map(() => null);
+    return panes.map((pane) => {
+      let lo = Infinity, hi = -Infinity;
+      for (const s of activeSamples) {
+        for (const ch of pane.channels) {
+          const v = s[ch.key];
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+        }
+      }
+      if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+      const span = hi - lo;
+      const minSpan = pane.channels.some((c) => c.key === 'torque' || c.key === 'targetTorque') ? 0.5 : 0.3;
+      if (span < minSpan) {
+        const mid = 0.5 * (lo + hi);
+        return [mid - minSpan * 0.5, mid + minSpan * 0.5];
+      }
+      const pad = span * 0.08;
+      return [lo - pad, hi + pad];
+    });
+  }, [globalY, activeSamples, panes]);
 
   const togglePause = () => {
     if (!paused) { setFrozenSamples(samples); setPaused(true); }
@@ -328,9 +558,48 @@ export const UPlotOscilloscope: React.FC<Props> = React.memo(({
               </button>
             ))}
           </div>
+
+          <div className="inline-flex rounded-md p-0.5 hairline" style={{ background: 'var(--surface-2)' }}>
+            <button
+              onClick={() => setGlobalY(true)}
+              className="px-2 py-0.5 rounded text-[11px]"
+              style={{
+                background: globalY ? 'var(--elevated)' : 'transparent',
+                color: globalY ? 'var(--ink)' : 'var(--muted)',
+                fontWeight: globalY ? 600 : 400
+              }}
+              title="按整轮试验全局范围锁定 Y 轴比例，稳态保持不再放大微小噪声"
+            >
+              全局 Y
+            </button>
+            <button
+              onClick={() => setGlobalY(false)}
+              className="px-2 py-0.5 rounded text-[11px]"
+              style={{
+                background: !globalY ? 'var(--elevated)' : 'transparent',
+                color: !globalY ? 'var(--ink)' : 'var(--muted)',
+                fontWeight: !globalY ? 600 : 400
+              }}
+              title="随当前时间窗口局部自动缩放 Y 轴"
+            >
+              局部 Y
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5">
+          <span className="hidden 2xl:inline text-[10.5px] mr-1" style={{ color: 'var(--muted)' }}>
+            滚轮缩放 · 左键框选 · 右键平移 · 双击复位
+          </span>
+          <button
+            onClick={() => setShowLiveLine((v) => !v)}
+            className="h-[24px] px-2 studio-btn text-[11px] flex items-center gap-1"
+            style={showLiveLine ? { borderColor: 'var(--accent)', color: 'var(--ink)' } : { color: 'var(--muted)' }}
+            title="在当前最新采样值处绘制水平虚线横跨至 Y 轴，方便快速读数"
+          >
+            <span className="w-1.5 h-1.5 rounded-full" style={{ background: showLiveLine ? '#f97316' : 'var(--muted)' }} />
+            实时标线
+          </button>
           <button
             onClick={togglePause}
             className="h-[24px] px-2 studio-btn text-[11px] flex items-center gap-1"
@@ -399,6 +668,8 @@ export const UPlotOscilloscope: React.FC<Props> = React.memo(({
           <ScopePane
             key={pane.title}
             title={pane.title}
+            yLabel={pane.yLabel}
+            yBounds={paneGlobalYBounds[idx]}
             channels={pane.channels}
             data={paneDatas[idx]}
             dark={dark}
@@ -406,6 +677,7 @@ export const UPlotOscilloscope: React.FC<Props> = React.memo(({
             resetSignal={resetSignal}
             isLast={idx === panes.length - 1}
             autoLoadRanges={autoLoadRanges}
+            showLiveLine={showLiveLine}
           />
         ))}
       </div>

@@ -11,7 +11,8 @@ namespace MotorWorkbench
         public int? InjectedCurrentMilliA { get; set; }
         public int? InjectedSpeedMilliRpm { get; set; }
         H723Mode liveMode;
-        double liveAngle, liveIntegral;
+        double liveAngle, liveIntegral, positionLockOrigin;
+        bool positionLocked;
         int positionTarget, positionSpeed, liveCurrent;
         int mixedVelocity, effortMilliNm;
         double mixedKp, mixedKd;
@@ -34,7 +35,7 @@ namespace MotorWorkbench
             lastStreamSeq = null; k2Stopped = false;
             plantTorque = plantSpeed = liveAngle = liveIntegral = 0;
             ResetLivePid();
-            brakeTarget = 0; brakeDirect = false; directTargetMv = 0;
+            brakeTarget = 0; brakeDirect = false; directTargetMv = 0; positionLocked = false; positionLockOrigin = 0;
             stallTargetMnm = stallLimitMa = 0; stallIntegral = stallKt = stallCmdMa = 0; stallKtReady = false; stallSampleAt = null;
         }
 
@@ -375,8 +376,21 @@ namespace MotorWorkbench
                 plantSpeed = (freeOmega - resist * dt / inertia) * 30000 / Math.PI;
                 plantTorque += (resist*1000 - plantTorque)*Math.Min(1,dt*18);
             }
+            else if (Stage==BoardStage.LiveTrack && liveMode==H723Mode.Position && brakeDirect && directMv > 0)
+            {
+                // Locked-brake torsional spring model (10 N*m/deg around lock anchor)
+                if (!positionLocked) { positionLocked = true; positionLockOrigin = liveAngle; }
+                plantSpeed += (SpeedCommandMilliRpm - plantSpeed) * Math.Min(1, dt * 40);
+                double nextAngle = liveAngle + plantSpeed * 6 * dt;
+                double cap = Math.Max(directMv * BrakeMilliNmPerMilliV, directMv * 20.0);
+                double springMnm = (nextAngle - positionLockOrigin) * 10.0; // 10 mNm / mdeg = 10 Nm/deg
+                double clamped = Math.Max(-cap, Math.Min(cap, springMnm));
+                plantTorque += (clamped - plantTorque) * Math.Min(1, dt * 35);
+                liveCurrent = (int)Math.Round(clamped * 0.04);
+            }
             else
             {
+                positionLocked = false;
                 plantSpeed += (SpeedCommandMilliRpm - plantSpeed)*Math.Min(1,dt*32);
                 plantTorque += (Math.Sign(plantSpeed)*directMv*BrakeMilliNmPerMilliV - plantTorque)*Math.Min(1,dt*18);
             }

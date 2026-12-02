@@ -138,15 +138,40 @@ export type SafetyParamsPatch = Partial<Pick<
   BoardParams, 'protectMask' | 'tripNm' | 'motorLimitMa' | 'dacLimitMv' | 'dacMismatchMv' | 'ntcTripC'
 >>;
 
+export interface PreviewGroupSummary {
+  id: string;
+  name: string;
+  oneCycleS: number;
+  previewCycleS: number;
+  plannedS: number;
+  repeatPolicy: RepeatPolicy;
+  repeatCount: number;
+  truncated: boolean;
+}
+
 export interface TrialPlanPreview {
   time: number[];
   motor: (number | null)[];
   brakeNm: (number | null)[];
   brakeV: (number | null)[];
   totalS: number;
+  cycleTotalS: number;
   activeStepCount: number;
   hasInfinite: boolean;
   hasAutoLoad: boolean;
+  focusGroupName?: string;
+  groupSummaries?: PreviewGroupSummary[];
+}
+
+export interface GlobalPlanConfig {
+  repeatPolicy: RepeatPolicy;
+  repeatCount: number;
+  repeatDurationVal: number;
+  repeatDurationUnit: TimeUnit;
+}
+
+export function defaultGlobalPlan(): GlobalPlanConfig {
+  return { repeatPolicy: 'once', repeatCount: 2, repeatDurationVal: 5, repeatDurationUnit: 'min' };
 }
 
 export type TimeUnit = 'ms' | 's' | 'min' | 'h';
@@ -189,7 +214,7 @@ export interface TrialStep {
   id: string;
   name: string;
   enabled: boolean;
-  mode: 'dual' | 'stall'; // dual = 转动带载, stall = 堵转
+  mode: 'dual' | 'stall' | 'sine_stall'; // dual = 转动带载, stall = 堵转, sine_stall = 正弦堵转
   durationVal: number;
   durationUnit: TimeUnit;
   // 电机控制
@@ -224,6 +249,10 @@ export interface TrialStep {
   stallAmpNm: number;
   stallFreqHz: number;
   stallDuty: number;
+  // 正弦堵转（抱闸稳压 -> 慢斜坡寻峰电流 -> 锁流纯正弦电流）
+  sineStallPeakNm?: number;
+  sineStallPeriodS?: number;
+  sineStallRampAps?: number;
 }
 
 export interface TrialGroup {
@@ -301,6 +330,9 @@ export function makeStep(partial?: Partial<TrialStep>): TrialStep {
     stallAmpNm: 0.5,
     stallFreqHz: 0.5,
     stallDuty: 0.5,
+    sineStallPeakNm: 50.0,
+    sineStallPeriodS: 10.0,
+    sineStallRampAps: 1.0,
     ...partial
   };
 }
@@ -321,6 +353,29 @@ export function makeGroup(partial?: Partial<TrialGroup>): TrialGroup {
 }
 
 export const TRIAL_TEMPLATES: { name: string; desc: string; groups: () => TrialGroup[] }[] = [
+  {
+    name: '正弦堵转 50 N·m × 10 循环 (周期 10s)',
+    desc: '抱死制动器 10 V → 慢斜坡寻峰至 50 N·m 锁定峰值电流 → 20 kHz 纯正弦电流跑 10 个循环',
+    groups: () => [
+      makeGroup({
+        name: '正弦堵转试验',
+        repeatPolicy: 'once',
+        steps: [
+          makeStep({
+            name: '正弦堵转 50 N·m',
+            mode: 'sine_stall',
+            durationVal: 100,
+            durationUnit: 's',
+            stallLockV: 10.0,
+            stallMaxCurrentA: 15.0,
+            sineStallPeakNm: 50.0,
+            sineStallPeriodS: 10.0,
+            sineStallRampAps: 1.0
+          })
+        ]
+      })
+    ]
+  },
   {
     name: '堵转斜坡验证 (0→2→1 N·m)',
     desc: '抱死制动器 6 V，自适应 Kt 闭环平滑升矩、降矩与恒矩保持',
@@ -394,6 +449,7 @@ export function serializeGroupsForRun(groups: TrialGroup[], onlyChecked: boolean
   return groups
     .filter((g) => !onlyChecked || g.enabled)
     .map((g) => ({
+      id: g.id,
       name: g.name,
       enabled: true,
       repeatPolicy: g.repeatPolicy,
@@ -408,4 +464,19 @@ export function serializeGroupsForRun(groups: TrialGroup[], onlyChecked: boolean
         }))
     }))
     .filter((g) => g.steps.length > 0);
+}
+
+export function serializePlanPayload(
+  groups: TrialGroup[],
+  globalPlan: GlobalPlanConfig,
+  onlyChecked: boolean,
+  focusGroupId?: string
+) {
+  return {
+    groups: serializeGroupsForRun(groups, onlyChecked),
+    globalRepeatPolicy: globalPlan.repeatPolicy,
+    globalRepeatCount: globalPlan.repeatCount,
+    globalRepeatDurationS: toSeconds(globalPlan.repeatDurationVal, globalPlan.repeatDurationUnit),
+    ...(focusGroupId ? { focusGroupId } : {})
+  };
 }

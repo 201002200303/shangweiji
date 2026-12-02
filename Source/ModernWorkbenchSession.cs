@@ -33,8 +33,11 @@ namespace MotorWorkbench
         ModernTrialExecutor trial;
         BrakeCalibrationRunner calibration = new BrakeCalibrationRunner();
 
-        double debugSpeedRpm, debugCurrentA = 1;
+        double debugSpeedRpm, debugCurrentA = 1, debugTargetAngleDeg;
         ushort debugDacMv;
+        string debugMode = "speed";
+        bool debugHoldMode;
+        long debugLastBeatTicks;
 
         public readonly ModernRunJournal Journal = new ModernRunJournal();
 
@@ -61,7 +64,7 @@ namespace MotorWorkbench
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, version = "2.3.1", url, connected = board != null, transport, port = portName, ports,
+                    ok = true, version = "1.1.0", url, connected = board != null, transport, port = portName, ports,
                     connectionId = board == null ? (long?)null : connectionId,
                     bootId = board == null ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,
@@ -313,17 +316,49 @@ namespace MotorWorkbench
                 Stop(Activity.Debug, "手动调试已停止");
                 return Snapshot();
             }
+            string mode = Request.Str(req, "mode", "speed").Trim().ToLowerInvariant();
+            if (mode != "speed" && mode != "current" && mode != "position") mode = "speed";
+            bool holdMode = Request.Bool(req, "holdMode", false);
+            bool isHeartbeat = Request.Bool(req, "heartbeat", false);
+            double deltaDeg = Request.Dbl(req, "positionDeltaDeg", 0);
+            double? posTarget = null;
+            if (mode == "position" && !isHeartbeat)
+            {
+                H723Connection currentBoard;
+                lock (gate) currentBoard = board;
+                if (currentBoard == null) throw new InvalidOperationException("请先连接 H723 串口或虚拟板卡。");
+                var latest = currentBoard.Latest;
+                double baseDeg = (latest.HasValue && latest.Value.AngleAgeMs <= 250)
+                    ? latest.Value.AngleMilliDegrees / 1000.0
+                    : currentBoard.ReadAngleMilliDegrees() / 1000.0;
+                posTarget = baseDeg + Math.Max(-3600, Math.Min(3600, deltaDeg));
+            }
             lock (gate)
             {
                 var lease = activity == Activity.Debug ? active : null;
                 bool start = lease == null;
                 if (start) lease = Start(Activity.Debug, "正在启动手动调试");
                 lease.Token.ThrowIfCancellationRequested();
-                debugSpeedRpm = Request.Dbl(req, "speedRpm", 0);
-                debugCurrentA = Math.Max(.1, Math.Min(30, Request.Dbl(req, "currentA", 1)));
+                debugMode = mode;
+                debugHoldMode = holdMode;
+                debugLastBeatTicks = Stopwatch.GetTimestamp();
+                debugSpeedRpm = Math.Max(-500, Math.Min(500, Request.Dbl(req, "speedRpm", 0)));
+                double rawCur = Request.Dbl(req, "currentA", 1);
+                debugCurrentA = mode == "current"
+                    ? Math.Max(-100, Math.Min(100, rawCur))
+                    : Math.Max(.1, Math.Min(100, Math.Abs(rawCur)));
                 debugDacMv = (ushort)Math.Max(0, Math.Min(10000, Math.Round(Request.Dbl(req, "dacV", 0) * 1000)));
-                status = string.Format("手动调试中 · {0:0.#} rpm · {1:0.##} A · OUT1 {2:0.##} V",
-                    debugSpeedRpm, debugCurrentA, debugDacMv / 1000.0);
+                if (posTarget.HasValue)
+                    debugTargetAngleDeg = posTarget.Value;
+                if (mode == "position")
+                    status = string.Format("位置微调中 · Δ{0:+0.##;-0.##;0}° ({1:0.#} rpm · {2:0.##} A · OUT1 {3:0.##} V)",
+                        deltaDeg, Math.Abs(debugSpeedRpm), debugCurrentA, debugDacMv / 1000.0);
+                else if (mode == "current")
+                    status = string.Format("{0} · 恒流 {1:+0.##;-0.##;0} A · OUT1 {2:0.##} V",
+                        holdMode ? "长按恒流点动中" : "手动恒流调试中", debugCurrentA, debugDacMv / 1000.0);
+                else
+                    status = string.Format("{0} · {1:+0.#;-0.#;0} rpm · {2:0.##} A · OUT1 {3:0.##} V",
+                        holdMode ? "长按点动中" : "手动调试中", debugSpeedRpm, debugCurrentA, debugDacMv / 1000.0);
                 if (start) Task.Run(() => RunWorker(lease, () => DebugLoop(lease), "手动调试已停止", "手动调试异常停止"));
             }
             return Snapshot();
@@ -332,12 +367,54 @@ namespace MotorWorkbench
         string DebugLoop(BoardActivityCoordinator.Lease lease)
         {
             uint owner = lease.BeginRun();
+            long holdTimeoutTicks = (long)(Stopwatch.Frequency * 0.45);
             while (!lease.Token.IsCancellationRequested)
             {
-                double speed, current; ushort mv;
-                lock (gate) { speed = debugSpeedRpm; current = debugCurrentA; mv = debugDacMv; }
-                lease.Board.SendDebug(owner, speed, current, mv);
-                lease.Token.WaitHandle.WaitOne(40);
+                double speed, current, targetAngle;
+                ushort mv;
+                string mode;
+                bool hold;
+                long lastBeat;
+                lock (gate)
+                {
+                    speed = debugSpeedRpm;
+                    current = debugCurrentA;
+                    targetAngle = debugTargetAngleDeg;
+                    mv = debugDacMv;
+                    mode = debugMode;
+                    hold = debugHoldMode;
+                    lastBeat = debugLastBeatTicks;
+                }
+                if (hold && (Stopwatch.GetTimestamp() - lastBeat) > holdTimeoutTicks)
+                    return "点动松开已自动停止";
+
+                if (mode == "current")
+                {
+                    lease.Board.Send(owner, new H723Setpoint
+                    {
+                        Mode = H723Mode.Current,
+                        CurrentA = current,
+                        BrakeDirect = true,
+                        BrakeDirectMv = mv
+                    });
+                }
+                else if (mode == "position")
+                {
+                    lease.Board.Send(owner, new H723Setpoint
+                    {
+                        Mode = H723Mode.Position,
+                        AngleDegrees = targetAngle,
+                        SpeedLimitRpm = Math.Max(1.0, Math.Abs(speed)),
+                        CurrentA = Math.Max(0.2, Math.Abs(current)),
+                        BrakeDirect = true,
+                        BrakeDirectMv = mv
+                    });
+                }
+                else
+                {
+                    lease.Board.SendDebug(owner, speed, Math.Max(0.1, Math.Abs(current)), mv);
+                }
+                lease.Token.WaitHandle.WaitOne(25);
             }
             return "手动调试已停止";
         }

@@ -21,6 +21,7 @@ export const CalibrationWizard: React.FC<Props> = ({
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [zeroDone, setZeroDone] = useState<boolean>(false);
   const [dynDecimals, setDynDecimals] = useState<number>(3);
+  const [dynSign, setDynSign] = useState<number>(1);
   const [maxTorqueNm, setMaxTorqueNm] = useState<number>(2.8);
   const [currentA, setCurrentA] = useState<number>(1.0);
   const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
@@ -36,7 +37,10 @@ export const CalibrationWizard: React.FC<Props> = ({
   const chartRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (params) setDynDecimals(params.dynDecimals);
+    if (params) {
+      setDynDecimals(params.dynDecimals);
+      setDynSign(params.dynSign < 0 ? -1 : 1);
+    }
   }, [params]);
 
   const activeCurve = useMemo(() => {
@@ -95,14 +99,30 @@ export const CalibrationWizard: React.FC<Props> = ({
   const handleApplyDecimals = async (dec: number) => {
     if (!state.connected) {
       setDynDecimals(dec);
+      setZeroDone(false);
       return;
     }
     if (!params || state.bootId == null || state.connectionId == null) return;
     try {
       await api.writeParams({ bootId: state.bootId, connectionId: state.connectionId }, { dynDecimals: dec });
       setDynDecimals(dec);
+      setZeroDone(false);
       onRefreshParams();
-      onToast(`DYN-200 小数位已设为 ${dec} 位并写入 Flash`);
+      onToast(`DYN-200 小数位已设为 ${dec} 位并写入 Flash（请核对表头示数并重新调零）`);
+    } catch (e: any) { onToast(e.message, true); }
+  };
+
+  const handleApplySign = async (sign: 1 | -1) => {
+    if (!state.connected) {
+      setDynSign(sign);
+      return;
+    }
+    if (!params || state.bootId == null || state.connectionId == null) return;
+    try {
+      await api.writeParams({ bootId: state.bootId, connectionId: state.connectionId }, { dynSign: sign });
+      setDynSign(sign);
+      onRefreshParams();
+      onToast(`DYN-200 扭矩方向已设为 ${sign > 0 ? '正向 (+1)' : '反向 (-1)'} 并写入 Flash`);
     } catch (e: any) { onToast(e.message, true); }
   };
 
@@ -277,7 +297,7 @@ export const CalibrationWizard: React.FC<Props> = ({
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>传感器小数位数</div>
+                <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>DYN-200 表头小数位（Modbus 协议倍率，须与传感器红字表头一致）</div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {[{ d: 1, label: '1 位 (0.1)' }, { d: 2, label: '2 位 (0.01)' }, { d: 3, label: '3 位 (0.001)' }].map((item) => (
                     <button
@@ -289,6 +309,30 @@ export const CalibrationWizard: React.FC<Props> = ({
                         background: dynDecimals === item.d ? 'var(--elevated)' : 'var(--surface)',
                         color: dynDecimals === item.d ? 'var(--ink)' : 'var(--muted)',
                         fontWeight: dynDecimals === item.d ? 600 : 400
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
+                  DYN-200 串口只发原始整数，此项决定小数点位置而非显示格式；若与表头不一致会导致示数放大或缩小 10 倍，修改后请重新调零。
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11.5px]" style={{ color: 'var(--muted)' }}>DYN-200 扭矩方向（堵转前须与电机正电流同号）</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([{ s: 1, label: '正向 (+1)' }, { s: -1, label: '反向 (-1)' }] as const).map((item) => (
+                    <button
+                      key={item.s}
+                      onClick={() => handleApplySign(item.s)}
+                      disabled={state.running || state.calibrating || state.debugging || (state.connected && !params)}
+                      className="h-[32px] rounded-md text-xs hairline transition-colors duration-75"
+                      style={{
+                        background: dynSign === item.s ? 'var(--elevated)' : 'var(--surface)',
+                        color: dynSign === item.s ? 'var(--ink)' : 'var(--muted)',
+                        fontWeight: dynSign === item.s ? 600 : 400
                       }}
                     >
                       {item.label}

@@ -150,47 +150,289 @@ namespace MotorWorkbench
             var view = Capture();
             var samples = view.Samples;
             int count = samples.Length;
-            double maxT = 0, maxErr = 0, sumErr = 0, duration = 0;
-            int errCnt = 0;
-            if (count > 0) duration = samples[count - 1].t;
+            double maxT = 0, minSignedT = double.MaxValue, maxSignedT = double.MinValue;
+            double maxErr = 0, maxErrAt = 0, sumErr = 0, duration = count > 0 ? samples[count - 1].t : 0;
+            double maxSpd = 0, maxCur = 0, maxPower = 0, maxNtc = double.MinValue, maxMotorC = double.MinValue;
+            int errCnt = 0, autoLoadCnt = 0;
+
+            var segments = new List<SegmentStat>();
+            SegmentStat curSeg = null;
+
             foreach (var s in samples)
             {
+                if (s.stage == "AutoLoad") autoLoadCnt++;
                 if (s.torque.HasValue)
                 {
-                    double absT = Math.Abs(s.torque.Value);
+                    double tv = s.torque.Value;
+                    double absT = Math.Abs(tv);
                     if (absT > maxT) maxT = absT;
+                    if (tv < minSignedT) minSignedT = tv;
+                    if (tv > maxSignedT) maxSignedT = tv;
                     var error = TrackingError(s);
                     if (s.targetTorque > 0 && error.HasValue)
                     {
                         double e = Math.Abs(error.Value);
                         sumErr += e; errCnt++;
-                        if (e > maxErr) maxErr = e;
+                        if (e > maxErr) { maxErr = e; maxErrAt = s.t; }
                     }
                 }
+                if (s.speed.HasValue && Math.Abs(s.speed.Value) > maxSpd) maxSpd = Math.Abs(s.speed.Value);
+                if (s.phaseA.HasValue && Math.Abs(s.phaseA.Value) > maxCur) maxCur = Math.Abs(s.phaseA.Value);
+                if (s.busW.HasValue && Math.Abs(s.busW.Value) > maxPower) maxPower = Math.Abs(s.busW.Value);
+                if (s.ntcC.HasValue && s.ntcC.Value > maxNtc) maxNtc = s.ntcC.Value;
+                if (s.motorC.HasValue && s.motorC.Value > maxMotorC) maxMotorC = s.motorC.Value;
+
+                if (curSeg == null || curSeg.Round != s.round || curSeg.StepIndex != s.stepIndex)
+                {
+                    curSeg = new SegmentStat { Round = s.round, StepIndex = s.stepIndex, StartT = s.t, EndT = s.t };
+                    segments.Add(curSeg);
+                }
+                curSeg.EndT = s.t;
+                curSeg.Count++;
+                if (s.torque.HasValue)
+                {
+                    curSeg.TorqueSum += s.torque.Value;
+                    curSeg.TorqueCount++;
+                    if (Math.Abs(s.torque.Value) > curSeg.MaxAbsTorque) curSeg.MaxAbsTorque = Math.Abs(s.torque.Value);
+                    var err = TrackingError(s);
+                    if (s.targetTorque > 0 && err.HasValue)
+                    {
+                        curSeg.ErrSum += Math.Abs(err.Value);
+                        curSeg.ErrCount++;
+                    }
+                }
+                if (s.targetTorque > curSeg.MaxTarget) curSeg.MaxTarget = s.targetTorque;
             }
             double avgErr = errCnt > 0 ? sumErr / errCnt : 0;
-            string html = string.Format(inv,
-                "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MotorWorkbench v2.3.1 试验报告</title>" +
-                "<style>body{{font-family:'Microsoft YaHei UI',sans-serif;background:#0f172a;color:#e2e8f0;padding:32px;max-width:960px;margin:0 auto}}" +
-                ".grid{{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:24px 0}}.card{{background:#1e293b;padding:18px;border-radius:12px;border:1px solid #334155}}" +
-                ".val{{font-size:24px;font-weight:700;color:#38bdf8;margin-top:6px}}</style></head><body>" +
-                "<h1>MotorWorkbench v2.3.1 · 台架试验报告</h1><p>生成时间：{0} · 预设：{1} · 连接：{2}</p>" +
-                "<div class='grid'><div class='card'><div>采样点数</div><div class='val'>{3}</div></div>" +
-                "<div class='card'><div>总时长</div><div class='val'>{4:0.2} s</div></div>" +
-                "<div class='card'><div>峰值实测扭矩</div><div class='val'>{5:0.3} N·m</div></div>" +
-                "<div class='card'><div>平均闭环误差</div><div class='val'>±{6:0.3} N·m</div></div></div>" +
-                "<p>最大闭环误差：±{7:0.3} N·m。完整逐帧数据请点击 CSV 导出。</p></body></html>",
-                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", inv), WebUtility.HtmlEncode(view.Preset), WebUtility.HtmlEncode(view.Port), count, duration, maxT, avgErr, maxErr);
-            return Encoding.UTF8.GetBytes(html);
+            string torqueRangeSub = minSignedT <= maxSignedT
+                ? string.Format(inv, "实测范围 [{0:0.3}, {1:0.3}] N·m", minSignedT, maxSignedT)
+                : "DYN-200 绝对峰值";
+            string errLabel = errCnt > 0 ? string.Format(inv, "±{0:0.3} N·m", avgErr) : (autoLoadCnt > 0 ? "锁压正反转" : "开环运行");
+            string errSub = errCnt > 0
+                ? string.Format(inv, "最大 ±{0:0.3} N·m @ {1:0.2}s", maxErr, maxErrAt)
+                : (autoLoadCnt > 0 ? "自动寻压后锁压执行" : "无闭环扭矩参考");
+
+            var sb = new StringBuilder(32768);
+            sb.AppendLine("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>");
+            sb.AppendLine("<title>MotorWorkbench v1.1.0 台架试验报告</title>");
+            sb.AppendLine("<style>");
+            sb.AppendLine(":root{--bg:#f8fafc;--card:#ffffff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#0284c7}");
+            sb.AppendLine("*{box-sizing:border-box}body{font-family:'Microsoft YaHei UI','PingFang SC',sans-serif;background:var(--bg);color:var(--ink);margin:0;padding:28px 24px;line-height:1.5}");
+            sb.AppendLine(".wrap{max-width:1120px;margin:0 auto}.head{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 24px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}");
+            sb.AppendLine("h1{margin:0;font-size:20px;font-weight:700;letter-spacing:-.01em}.meta{font-size:12.5px;color:var(--muted);margin-top:6px}");
+            sb.AppendLine(".badge{font-size:12px;font-weight:600;color:#0369a1;background:#e0f2fe;padding:4px 10px;border-radius:999px}");
+            sb.AppendLine(".kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}");
+            sb.AppendLine(".kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}");
+            sb.AppendLine(".kpi-label{font-size:12px;color:var(--muted)}.kpi-val{font-size:22px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}");
+            sb.AppendLine(".kpi-sub{font-size:11.5px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}");
+            sb.AppendLine(".panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:16px 0}");
+            sb.AppendLine(".panel-title{font-size:14px;font-weight:600;margin:0 0 12px 0;display:flex;justify-content:space-between;align-items:center}");
+            sb.AppendLine(".legend{display:flex;gap:14px;font-size:12px;color:var(--muted);font-weight:400}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:middle}");
+            sb.AppendLine("svg.chart{width:100%;height:auto;display:block}table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}");
+            sb.AppendLine("th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--muted);font-weight:600;background:#f1f5f9}");
+            sb.AppendLine("@media print{body{background:#fff;padding:0}.panel,.head,.kpi{break-inside:avoid;box-shadow:none}}");
+            sb.AppendLine("</style></head><body><div class='wrap'>");
+
+            sb.AppendFormat(inv,
+                "<div class='head'><div><h1>MotorWorkbench v1.1.0 · 台架试验分析报告</h1>" +
+                "<div class='meta'>生成时间：{0} &nbsp;|&nbsp; 台架预设：{1} &nbsp;|&nbsp; 连接通道：{2}</div></div>" +
+                "<div class='badge'>采样 {3} 帧 · {4:0.2} s</div></div>",
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", inv),
+                WebUtility.HtmlEncode(view.Preset),
+                WebUtility.HtmlEncode(string.IsNullOrEmpty(view.Port) ? "离线演练" : view.Port),
+                count, duration);
+
+            sb.Append("<div class='kpis'>");
+            AppendKpi(sb, inv, "峰值实测扭矩", string.Format(inv, "{0:0.3} N·m", maxT), torqueRangeSub);
+            AppendKpi(sb, inv, "闭环跟踪误差", errLabel, errSub);
+            AppendKpi(sb, inv, "峰值转速 / 电流", string.Format(inv, "{0:0.1} rpm", maxSpd), string.Format(inv, "相电流峰值 {0:0.2} A", maxCur));
+            AppendKpi(sb, inv, "峰值功率 / 温度", string.Format(inv, "{0:0.1} W", maxPower),
+                string.Format(inv, "NTC {0} · 电机 {1}", maxNtc > -100 ? maxNtc.ToString("0.1", inv) + "°C" : "—", maxMotorC > -100 ? maxMotorC.ToString("0.1", inv) + "°C" : "—"));
+            sb.Append("</div>");
+
+            if (count >= 2)
+            {
+                sb.Append("<div class='panel'><div class='panel-title'><span>CH1 · 扭矩闭环跟踪曲线</span>" +
+                    "<span class='legend'><span><i class='dot' style='background:#0284c7'></i>目标扭矩 (N·m)</span>" +
+                    "<span><i class='dot' style='background:#ea580c'></i>DYN-200 实测 (N·m)</span></span></div>");
+                sb.Append(BuildSvgChart(samples, duration, "扭矩 (N·m)",
+                    new[] {
+                        new SvgSeries { Color = "#0284c7", Dashed = true, Selector = s => s.targetTorque },
+                        new SvgSeries { Color = "#ea580c", Dashed = false, Selector = s => s.torque }
+                    }));
+                sb.Append("</div>");
+
+                sb.Append("<div class='panel'><div class='panel-title'><span>CH2 · 电机相电流与转速</span>" +
+                    "<span class='legend'><span><i class='dot' style='background:#9333ea'></i>相电流 (A)</span>" +
+                    "<span><i class='dot' style='background:#059669'></i>转速 (rpm)</span></span></div>");
+                sb.Append(BuildSvgChart(samples, duration, "电流 (A) / 转速",
+                    new[] {
+                        new SvgSeries { Color = "#9333ea", Dashed = false, Selector = s => s.phaseA },
+                        new SvgSeries { Color = "#059669", Dashed = false, Selector = s => s.speed }
+                    }, dualAxis: true));
+                sb.Append("</div>");
+
+                sb.Append("<div class='panel'><div class='panel-title'><span>CH3 · OUT1 制动励磁电压与母线功率</span>" +
+                    "<span class='legend'><span><i class='dot' style='background:#2563eb'></i>OUT1 指令 (V)</span>" +
+                    "<span><i class='dot' style='background:#e11d48'></i>OUT1 回采 (V)</span>" +
+                    "<span><i class='dot' style='background:#d97706'></i>母线功率 (W)</span></span></div>");
+                sb.Append(BuildSvgChart(samples, duration, "电压 (V) / 功率",
+                    new[] {
+                        new SvgSeries { Color = "#2563eb", Dashed = true, Selector = s => s.outCmdV },
+                        new SvgSeries { Color = "#e11d48", Dashed = false, Selector = s => s.outMeasV },
+                        new SvgSeries { Color = "#d97706", Dashed = false, Selector = s => s.busW }
+                    }, dualAxis: true));
+                sb.Append("</div>");
+            }
+
+            if (segments.Count > 0)
+            {
+                sb.Append("<div class='panel'><div class='panel-title'><span>分段执行统计明细</span><span class='legend'>共 " + segments.Count + " 段记录</span></div>");
+                sb.Append("<table><thead><tr><th>轮次</th><th>段序号</th><th>时间区间 (s)</th><th>持续 (s)</th><th>帧数</th><th>目标峰值 (N·m)</th><th>实测峰值 (N·m)</th><th>实测均值 (N·m)</th><th>平均误差 (N·m)</th></tr></thead><tbody>");
+                foreach (var seg in segments)
+                {
+                    double meanT = seg.TorqueCount > 0 ? seg.TorqueSum / seg.TorqueCount : 0;
+                    string errText = seg.ErrCount > 0 ? string.Format(inv, "±{0:0.3}", seg.ErrSum / seg.ErrCount) : "—";
+                    sb.AppendFormat(inv,
+                        "<tr><td>第 {0} 轮</td><td>段 {1}</td><td>{2:0.2} ~ {3:0.2}</td><td>{4:0.2}</td><td>{5}</td><td>{6:0.3}</td><td>{7:0.3}</td><td>{8:0.3}</td><td>{9}</td></tr>",
+                        seg.Round, seg.StepIndex + 1, seg.StartT, seg.EndT, Math.Max(0, seg.EndT - seg.StartT), seg.Count,
+                        seg.MaxTarget, seg.MaxAbsTorque, meanT, errText);
+                }
+                sb.Append("</tbody></table></div>");
+            }
+
+            sb.Append("</div></body></html>");
+            return Encoding.UTF8.GetBytes(sb.ToString());
+        }
+
+        sealed class SegmentStat
+        {
+            public int Round, StepIndex, Count, TorqueCount, ErrCount;
+            public double StartT, EndT, MaxTarget, MaxAbsTorque, TorqueSum, ErrSum;
+        }
+
+        sealed class SvgSeries
+        {
+            public string Color;
+            public bool Dashed;
+            public Func<ModernSampleDto, double?> Selector;
+        }
+
+        static void AppendKpi(StringBuilder sb, CultureInfo inv, string label, string val, string sub)
+        {
+            sb.AppendFormat(inv, "<div class='kpi'><div class='kpi-label'>{0}</div><div class='kpi-val'>{1}</div><div class='kpi-sub'>{2}</div></div>",
+                WebUtility.HtmlEncode(label), WebUtility.HtmlEncode(val), WebUtility.HtmlEncode(sub));
+        }
+
+        static string BuildSvgChart(ModernSampleDto[] samples, double totalS, string leftLabel, SvgSeries[] seriesList, bool dualAxis = false)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            const double W = 1040, H = 220, L = 68, R = 56, T = 14, B = 32;
+            double pw = W - L - R, ph = H - T - B;
+            double tMax = Math.Max(0.1, totalS);
+
+            // Compute axis ranges (left Y for first group / all if !dualAxis; right Y for last series if dualAxis)
+            double lMin = double.MaxValue, lMax = double.MinValue;
+            double rMin = double.MaxValue, rMax = double.MinValue;
+            for (int si = 0; si < seriesList.Length; si++)
+            {
+                bool right = dualAxis && si == seriesList.Length - 1;
+                foreach (var s in samples)
+                {
+                    var v = seriesList[si].Selector(s);
+                    if (!v.HasValue || double.IsNaN(v.Value) || double.IsInfinity(v.Value)) continue;
+                    if (right) { if (v.Value < rMin) rMin = v.Value; if (v.Value > rMax) rMax = v.Value; }
+                    else { if (v.Value < lMin) lMin = v.Value; if (v.Value > lMax) lMax = v.Value; }
+                }
+            }
+            PadRange(ref lMin, ref lMax);
+            if (dualAxis) PadRange(ref rMin, ref rMax);
+
+            var sb = new StringBuilder(8192);
+            sb.AppendFormat(inv, "<svg class='chart' viewBox='0 0 {0} {1}' xmlns='http://www.w3.org/2000/svg'>", W, H);
+            sb.AppendFormat(inv, "<rect x='{0}' y='{1}' width='{2}' height='{3}' fill='#ffffff' stroke='#cbd5e1' stroke-width='1'/>", L, T, pw, ph);
+
+            // Grid lines & tick labels
+            for (int g = 0; g <= 4; g++)
+            {
+                double frac = g / 4.0;
+                double y = T + ph * (1 - frac);
+                double lv = lMin + (lMax - lMin) * frac;
+                sb.AppendFormat(inv, "<line x1='{0}' y1='{1:0.#}' x2='{2}' y2='{1:0.#}' stroke='#e2e8f0' stroke-dasharray='3,3'/>", L, y, L + pw);
+                sb.AppendFormat(inv, "<text x='{0}' y='{1:0.#}' text-anchor='end' font-size='11' fill='#475569' font-family='Consolas,monospace'>{2:0.##}</text>", L - 7, y + 4, lv);
+                if (dualAxis)
+                {
+                    double rv = rMin + (rMax - rMin) * frac;
+                    sb.AppendFormat(inv, "<text x='{0}' y='{1:0.#}' text-anchor='start' font-size='11' fill='#64748b' font-family='Consolas,monospace'>{2:0.#}</text>", L + pw + 7, y + 4, rv);
+                }
+            }
+            for (int gx = 0; gx <= 5; gx++)
+            {
+                double frac = gx / 5.0;
+                double x = L + pw * frac;
+                double tv = tMax * frac;
+                sb.AppendFormat(inv, "<line x1='{0:0.#}' y1='{1}' x2='{0:0.#}' y2='{2}' stroke='#e2e8f0' stroke-dasharray='3,3'/>", x, T, T + ph);
+                sb.AppendFormat(inv, "<text x='{0:0.#}' y='{1}' text-anchor='middle' font-size='11' fill='#475569' font-family='Consolas,monospace'>{2:0.##}s</text>", x, H - 10, tv);
+            }
+            sb.AppendFormat(inv, "<text x='16' y='{0:0.#}' transform='rotate(-90 16,{0:0.#})' text-anchor='middle' font-size='11.5' font-weight='600' fill='#334155'>{1}</text>",
+                T + ph / 2, WebUtility.HtmlEncode(leftLabel));
+
+            // Min-max envelope downsampling into ~480 buckets preserves every peak and trough cleanly
+            int buckets = Math.Min(480, Math.Max(60, samples.Length));
+            for (int si = 0; si < seriesList.Length; si++)
+            {
+                var sr = seriesList[si];
+                bool right = dualAxis && si == seriesList.Length - 1;
+                double yMin = right ? rMin : lMin, yMax = right ? rMax : lMax;
+                var pts = new StringBuilder();
+                for (int b = 0; b < buckets; b++)
+                {
+                    int i0 = (int)((long)b * samples.Length / buckets);
+                    int i1 = Math.Max(i0 + 1, (int)((long)(b + 1) * samples.Length / buckets));
+                    double? vMin = null, vMax = null;
+                    double tMin = 0, tMaxB = 0;
+                    for (int i = i0; i < i1 && i < samples.Length; i++)
+                    {
+                        var v = sr.Selector(samples[i]);
+                        if (!v.HasValue || double.IsNaN(v.Value)) continue;
+                        if (!vMin.HasValue || v.Value < vMin.Value) { vMin = v.Value; tMin = samples[i].t; }
+                        if (!vMax.HasValue || v.Value > vMax.Value) { vMax = v.Value; tMaxB = samples[i].t; }
+                    }
+                    if (!vMin.HasValue) continue;
+                    AppendSvgPt(pts, inv, L, T, pw, ph, tMax, yMin, yMax, Math.Min(tMin, tMaxB), tMin <= tMaxB ? vMin.Value : vMax.Value);
+                    if (Math.Abs(vMax.Value - vMin.Value) > (yMax - yMin) * 0.003)
+                        AppendSvgPt(pts, inv, L, T, pw, ph, tMax, yMin, yMax, Math.Max(tMin, tMaxB), tMin <= tMaxB ? vMax.Value : vMin.Value);
+                }
+                if (pts.Length > 0)
+                    sb.AppendFormat(inv, "<polyline fill='none' stroke='{0}' stroke-width='1.8'{1} points='{2}'/>",
+                        sr.Color, sr.Dashed ? " stroke-dasharray='5,4'" : "", pts);
+            }
+            sb.Append("</svg>");
+            return sb.ToString();
+        }
+
+        static void PadRange(ref double min, ref double max)
+        {
+            if (min > max) { min = 0; max = 1; return; }
+            double span = max - min;
+            double pad = span > 1e-6 ? span * 0.1 : Math.Max(0.2, Math.Abs(max) * 0.2);
+            min -= pad; max += pad;
+        }
+
+        static void AppendSvgPt(StringBuilder pts, CultureInfo inv, double L, double T, double pw, double ph,
+            double tMax, double yMin, double yMax, double t, double v)
+        {
+            double x = L + (t / tMax) * pw;
+            double y = T + (1 - (v - yMin) / Math.Max(1e-9, yMax - yMin)) * ph;
+            pts.AppendFormat(inv, "{0:0.#},{1:0.#} ", x, y);
         }
 
         static string Fmt(double? v) { return v.HasValue ? v.Value.ToString("0.####", CultureInfo.InvariantCulture) : ""; }
 
         static double? TrackingError(ModernSampleDto s)
         {
-            if (!s.torque.HasValue || s.lockedBrakeV.HasValue) return null;
-            double torque = s.stage == "AutoLoad" ? Math.Abs(s.torque.Value) : s.torque.Value;
-            return torque - s.targetTorque;
+            if (!s.torque.HasValue || s.lockedBrakeV.HasValue || s.stage == "AutoLoad") return null;
+            return s.torque.Value - s.targetTorque;
         }
 
     }

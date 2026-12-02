@@ -21,7 +21,7 @@ internal static class GuiRunner
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     static readonly List<string> Results = new List<string>();
     static readonly List<string> Shots = new List<string>();
-    const string Version = "2.3.1";
+    const string Version = "1.1.0";
     const string FirmwareVersion = "2.4.3";
     const int Port = 18921;
     static string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
@@ -406,8 +406,23 @@ internal static class GuiRunner
             "Rest execution uses the same compiled zeros");
         page.ClickButton("试验示波台", false);
         page.ClickButton("计划预览", false);
-        page.WaitFor("document.body.innerText.includes('计划时长')", "frontend displaying compiled plan");
-        Pass("T10 预览与执行共用编排结果，未知重复策略拒绝启动，Rest 电机与 OUT1 归零");
+        page.WaitFor("document.body.innerText.includes('预计总时长')", "frontend displaying compiled plan");
+        // Verify single-cycle preview & global multi-round execution (v2.4.0)
+        const string multiPlan = "{\"globalRepeatPolicy\":\"count\",\"globalRepeatCount\":2,\"groups\":[" +
+            "{\"id\":\"g1\",\"name\":\"准备\",\"repeatPolicy\":\"once\",\"steps\":[{\"durationS\":0.4,\"motorMode\":\"speed\",\"motorStart\":10,\"brakeMode\":\"off\"}]}," +
+            "{\"id\":\"g2\",\"name\":\"耐久\",\"repeatPolicy\":\"count\",\"repeatCount\":3,\"steps\":[{\"durationS\":0.3,\"motorMode\":\"speed\",\"motorStart\":20,\"brakeMode\":\"direct_v\",\"brakeStart\":2.0}]}" +
+            "]}";
+        var allPrev = PostJson("/api/plan/preview", multiPlan);
+        Assert(Math.Abs(SampleNumber(allPrev, "totalS") - 2.6) < 0.05 && Math.Abs(SampleNumber(allPrev, "cycleTotalS") - 1.3) < 0.05,
+            "global count=2 doubles cycleTotalS (1.3s -> 2.6s)");
+        var allTimes = ToList(allPrev["time"]);
+        Assert(Math.Abs(Convert.ToDouble(allTimes[allTimes.Count - 1]) - 0.7) < 0.05,
+            "all-groups preview draws 1 cycle per group (0.4 + 0.3 = 0.7s)");
+        var g2Prev = PostJson("/api/plan/preview", multiPlan.TrimEnd('}') + ",\"focusGroupId\":\"g2\"}");
+        var g2Times = ToList(g2Prev["time"]);
+        Assert(Math.Abs(Convert.ToDouble(g2Times[g2Times.Count - 1]) - 0.3) < 0.05 && (string)g2Prev["focusGroupName"] == "耐久",
+            "focused-group preview draws 1 cycle of selected group (0.3s)");
+        Pass("T10 预览与执行共用编排结果，未知重复策略拒绝启动，Rest 归零，单周期双视角与全局循环校验通过");
     }
 
     static void VerifyConfirmedStops()

@@ -23,6 +23,22 @@ namespace MotorWorkbench
         }
     }
 
+    internal sealed class TrialSineStallPlan
+    {
+        public readonly double PeakNm, PeriodS, MaxCurrentA, RampAps, TimeoutS;
+        public readonly ushort LockMv;
+
+        public TrialSineStallPlan(double peakNm, double periodS, ushort lockMv, double maxCurrentA, double rampAps, double timeoutS)
+        {
+            PeakNm = peakNm;
+            PeriodS = periodS;
+            LockMv = lockMv;
+            MaxCurrentA = maxCurrentA;
+            RampAps = rampAps;
+            TimeoutS = timeoutS;
+        }
+    }
+
     internal struct TrialWaveform
     {
         readonly TrialWaveShape shape;
@@ -82,6 +98,16 @@ namespace MotorWorkbench
             double cycles = timeS * frequencyHz;
             return cycles - Math.Floor(cycles);
         }
+
+        public double PeriodicFrequencyHz
+        {
+            get
+            {
+                return (shape == TrialWaveShape.Sine || shape == TrialWaveShape.Triangle || shape == TrialWaveShape.Pulse)
+                    ? Math.Max(0, frequencyHz)
+                    : 0;
+            }
+        }
     }
 
     internal struct TrialSetpoint
@@ -104,6 +130,7 @@ namespace MotorWorkbench
         public readonly H723Mode MotorMode;
         public readonly TrialBrakeMode BrakeMode;
         public readonly TrialAutoLoadPlan AutoLoad;
+        public readonly TrialSineStallPlan SineStall;
         readonly TrialWaveform motor, brake;
         readonly double currentA, speedLimitRpm, kp, kd;
         readonly ushort stallMv;
@@ -111,13 +138,14 @@ namespace MotorWorkbench
         public TrialStepPlan(string name, double durationS, H723Mode mode, TrialWaveform motor, double currentA = 0,
             double speedLimitRpm = 0, double kp = 0, double kd = 0, ushort stallMv = 0,
             TrialBrakeMode brakeMode = TrialBrakeMode.Off, TrialWaveform brake = default(TrialWaveform),
-            TrialAutoLoadPlan autoLoad = null)
+            TrialAutoLoadPlan autoLoad = null, TrialSineStallPlan sineStall = null)
         {
             Name = name;
             DurationS = durationS;
             MotorMode = mode;
             BrakeMode = brakeMode;
             AutoLoad = autoLoad;
+            SineStall = sineStall;
             this.motor = motor;
             this.brake = brake;
             this.currentA = currentA;
@@ -127,8 +155,22 @@ namespace MotorWorkbench
             this.stallMv = stallMv;
         }
 
-        public TrialSetpoint Evaluate(double stepElapsedS, double actualDurationS, ushort lockedMv)
+        public TrialSetpoint Evaluate(double stepElapsedS, double actualDurationS, ushort lockedMv, double lockedPeakCurrentA = 0)
         {
+            if (SineStall != null)
+            {
+                double phase = Math.Sin(2.0 * Math.PI * stepElapsedS / SineStall.PeriodS);
+                double targetNm = SineStall.PeakNm * phase;
+                double cmdA = lockedPeakCurrentA * phase;
+                var cmd = new H723Setpoint
+                {
+                    Mode = H723Mode.Current,
+                    CurrentA = cmdA,
+                    BrakeDirect = true,
+                    BrakeDirectMv = SineStall.LockMv
+                };
+                return new TrialSetpoint(cmd, cmdA, targetNm);
+            }
             if (MotorMode == H723Mode.Rest)
                 return new TrialSetpoint(new H723Setpoint { Mode = H723Mode.Rest }, 0, 0);
 
@@ -181,15 +223,28 @@ namespace MotorWorkbench
             return new TrialSetpoint(command, motorValue, 0);
         }
 
+        internal int PreviewDivisions(double duration)
+        {
+            int baseDiv = Math.Max(16, Math.Min(160, (int)Math.Round(Math.Min(duration, 10) * 20)));
+            double freq = Math.Max(motor.PeriodicFrequencyHz, brake.PeriodicFrequencyHz);
+            if (SineStall != null && SineStall.PeriodS > 0)
+                freq = Math.Max(freq, 1.0 / SineStall.PeriodS);
+            if (freq <= 0) return baseDiv;
+            int periodicDiv = (int)Math.Ceiling(duration * freq * 24.0);
+            return Math.Max(baseDiv, Math.Min(6000, periodicDiv));
+        }
+
         internal void ValidateBoard(H723Connection board, BoardV2Params settings)
         {
             if (!board.Supports(MotorMode))
                 throw new InvalidOperationException("当前板卡不支持试验段的电机模式 · " + Name + " · " + MotorMode);
             if (AutoLoad != null && (!board.Supports(H723Mode.Speed) || settings.MotorLimitMilliA < 100))
                 throw new InvalidOperationException("自动定载需要板卡支持速度模式及至少 0.1 A 的寻压限流 · " + Name);
-            double peakCurrent = MotorMode == H723Mode.Current
-                ? Math.Max(Math.Abs(motor.Min), Math.Abs(motor.Max))
-                : currentA;
+            double peakCurrent = SineStall != null
+                ? SineStall.MaxCurrentA
+                : (MotorMode == H723Mode.Current
+                    ? Math.Max(Math.Abs(motor.Min), Math.Abs(motor.Max))
+                    : currentA);
             if (H723Setpoint.Milli(peakCurrent) > settings.MotorLimitMilliA)
                 throw new InvalidOperationException("试验段的电流给定或限流超过当前板卡上限 · " + Name);
         }
@@ -198,19 +253,29 @@ namespace MotorWorkbench
     internal sealed class TrialGroupPlan
     {
         internal const double MinimumRemainingS = .005;
-        public readonly string Name;
+        public readonly string Id, Name;
         public readonly TrialRepeatPolicy RepeatPolicy;
         public readonly int RepeatCount;
         public readonly double RepeatDurationS;
         public readonly TrialStepPlan[] Steps;
 
-        public TrialGroupPlan(string name, TrialRepeatPolicy repeatPolicy, int repeatCount, double repeatDurationS, TrialStepPlan[] steps)
+        public TrialGroupPlan(string name, TrialRepeatPolicy repeatPolicy, int repeatCount, double repeatDurationS, TrialStepPlan[] steps, string id = "")
         {
+            Id = id ?? "";
             Name = name;
             RepeatPolicy = repeatPolicy;
             RepeatCount = repeatCount;
             RepeatDurationS = repeatDurationS;
             Steps = steps;
+        }
+
+        public double OneCycleS { get { return Steps.Sum(step => step.DurationS); } }
+        public double PreviewCycleS
+        {
+            get
+            {
+                return RepeatPolicy == TrialRepeatPolicy.Duration ? Math.Min(OneCycleS, RepeatDurationS) : OneCycleS;
+            }
         }
 
         public bool HasRound(int round, double elapsedS)
@@ -252,27 +317,68 @@ namespace MotorWorkbench
     {
         public double[] time;
         public double?[] motor, brakeNm, brakeV;
-        public double totalS;
+        public double totalS, cycleTotalS;
         public int activeStepCount;
         public bool hasInfinite, hasAutoLoad;
+        public string focusGroupName;
+        public object[] groupSummaries;
     }
 
     internal sealed class CompiledTrialPlan
     {
         public readonly TrialGroupPlan[] Groups;
-        public readonly double TotalS;
+        public readonly TrialRepeatPolicy GlobalRepeatPolicy;
+        public readonly int GlobalRepeatCount;
+        public readonly double GlobalRepeatDurationS;
+        public readonly double CycleTotalS, TotalS;
         public readonly bool PreviewOnly, HasAutoLoad;
 
-        public CompiledTrialPlan(TrialGroupPlan[] groups, bool previewOnly)
+        public CompiledTrialPlan(TrialGroupPlan[] groups, bool previewOnly,
+            TrialRepeatPolicy globalPolicy = TrialRepeatPolicy.Once, int globalCount = 1, double globalDurationS = 0)
         {
             Groups = groups;
             PreviewOnly = previewOnly;
+            GlobalRepeatPolicy = globalPolicy;
+            GlobalRepeatCount = globalCount;
+            GlobalRepeatDurationS = globalDurationS;
             HasAutoLoad = groups.Any(group => group.Steps.Any(step => step.AutoLoad != null));
-            TotalS = groups.Any(group => group.RepeatPolicy == TrialRepeatPolicy.Infinite)
+            CycleTotalS = groups.Any(group => group.RepeatPolicy == TrialRepeatPolicy.Infinite)
                 ? -1
                 : groups.Sum(group => group.PlannedDurationS);
+            switch (globalPolicy)
+            {
+                case TrialRepeatPolicy.Once:
+                    TotalS = CycleTotalS;
+                    break;
+                case TrialRepeatPolicy.Count:
+                    TotalS = CycleTotalS < 0 ? -1 : CycleTotalS * globalCount;
+                    break;
+                case TrialRepeatPolicy.Duration:
+                    TotalS = globalDurationS;
+                    break;
+                default:
+                    TotalS = -1;
+                    break;
+            }
             if (double.IsInfinity(TotalS))
                 throw new ArgumentException("试验计划总时长超出范围。");
+        }
+
+        public bool HasGlobalRound(int globalRound, double totalElapsedS)
+        {
+            switch (GlobalRepeatPolicy)
+            {
+                case TrialRepeatPolicy.Once: return globalRound == 1;
+                case TrialRepeatPolicy.Count: return globalRound <= GlobalRepeatCount;
+                case TrialRepeatPolicy.Duration: return RemainingGlobalS(totalElapsedS) > TrialGroupPlan.MinimumRemainingS;
+                case TrialRepeatPolicy.Infinite: return true;
+                default: throw new InvalidOperationException("无效的全局重复策略。");
+            }
+        }
+
+        public double RemainingGlobalS(double totalElapsedS)
+        {
+            return GlobalRepeatPolicy == TrialRepeatPolicy.Duration ? GlobalRepeatDurationS - totalElapsedS : double.PositiveInfinity;
         }
 
         public void ValidateBoard(H723Connection board, BoardV2Params settings)
@@ -282,7 +388,7 @@ namespace MotorWorkbench
                     step.ValidateBoard(board, settings);
         }
 
-        public TrialPlanPreview BuildPreview()
+        public TrialPlanPreview BuildPreview(string focusGroupId = null)
         {
             var time = new List<double>();
             var motor = new List<double?>();
@@ -290,43 +396,61 @@ namespace MotorWorkbench
             var voltage = new List<double?>();
             double displayElapsed = 0;
 
-            foreach (var group in Groups)
+            TrialGroupPlan focused = string.IsNullOrEmpty(focusGroupId)
+                ? null
+                : Groups.FirstOrDefault(g => string.Equals(g.Id, focusGroupId, StringComparison.Ordinal));
+            var targetGroups = focused != null ? new[] { focused } : Groups;
+
+            foreach (var group in targetGroups)
             {
                 double groupElapsed = 0;
-                int maxRounds = group.RepeatPolicy == TrialRepeatPolicy.Infinite ? 1 : 5;
-                for (int round = 1; round <= maxRounds && group.HasRound(round, groupElapsed); round++)
+                // Always render one clean, full cycle per group (truncated if group RepeatPolicy is Duration < OneCycleS).
+                foreach (var step in group.Steps)
                 {
-                    foreach (var step in group.Steps)
-                    {
-                        double duration = group.StepDuration(step, groupElapsed);
-                        if (duration == 0) break;
+                    double duration = group.StepDuration(step, groupElapsed);
+                    if (duration <= TrialGroupPlan.MinimumRemainingS) break;
 
-                        int divisions = Math.Max(16, Math.Min(160, (int)Math.Round(Math.Min(duration, 10) * 20)));
-                        for (int i = 0; i <= divisions; i++)
-                        {
-                            double offset = duration * (i / (double)divisions);
-                            var point = step.Evaluate(offset, duration, 0);
-                            bool stall = point.Command.Mode == H723Mode.StallTorque;
-                            time.Add(displayElapsed + offset);
-                            motor.Add(stall ? 0 : point.MotorValue);
-                            torque.Add(point.Command.BrakeDirect && !stall && step.AutoLoad == null
-                                ? (double?)null
-                                : point.TargetTorqueNm);
-                            voltage.Add(step.AutoLoad != null || step.BrakeMode == TrialBrakeMode.ClosedTorque
-                                ? (double?)null
-                                : point.Command.BrakeDirectMv / 1000.0);
-                        }
-                        displayElapsed += duration;
-                        groupElapsed += duration;
+                    int divisions = step.PreviewDivisions(duration);
+                    for (int i = 0; i <= divisions; i++)
+                    {
+                        double offset = duration * (i / (double)divisions);
+                        var point = step.Evaluate(offset, duration, 0);
+                        bool stall = point.Command.Mode == H723Mode.StallTorque || step.SineStall != null;
+                        time.Add(displayElapsed + offset);
+                        motor.Add(stall ? 0 : point.MotorValue);
+                        torque.Add(point.Command.BrakeDirect && !stall && step.AutoLoad == null
+                            ? (double?)null
+                            : point.TargetTorqueNm);
+                        voltage.Add(step.AutoLoad != null || step.BrakeMode == TrialBrakeMode.ClosedTorque
+                            ? (double?)null
+                            : point.Command.BrakeDirectMv / 1000.0);
                     }
+                    displayElapsed += duration;
+                    groupElapsed += duration;
                 }
             }
+
+            var summaries = Groups.Select(g => (object)new
+            {
+                id = g.Id,
+                name = g.Name,
+                oneCycleS = Math.Round(g.OneCycleS, 3),
+                previewCycleS = Math.Round(g.PreviewCycleS, 3),
+                plannedS = g.PlannedDurationS < 0 ? -1 : Math.Round(g.PlannedDurationS, 3),
+                repeatPolicy = g.RepeatPolicy.ToString().ToLowerInvariant(),
+                repeatCount = g.RepeatCount,
+                truncated = g.RepeatPolicy == TrialRepeatPolicy.Duration && g.OneCycleS > g.RepeatDurationS + TrialGroupPlan.MinimumRemainingS
+            }).ToArray();
 
             return new TrialPlanPreview
             {
                 time = time.ToArray(), motor = motor.ToArray(), brakeNm = torque.ToArray(), brakeV = voltage.ToArray(),
-                totalS = TotalS, activeStepCount = Groups.Sum(group => group.Steps.Length),
-                hasInfinite = TotalS < 0, hasAutoLoad = HasAutoLoad
+                totalS = TotalS < 0 ? -1 : Math.Round(TotalS, 3),
+                cycleTotalS = CycleTotalS < 0 ? -1 : Math.Round(CycleTotalS, 3),
+                activeStepCount = targetGroups.Sum(group => group.Steps.Length),
+                hasInfinite = TotalS < 0, hasAutoLoad = HasAutoLoad,
+                focusGroupName = focused != null ? focused.Name : "",
+                groupSummaries = summaries
             };
         }
     }
@@ -351,7 +475,7 @@ namespace MotorWorkbench
                     var policy = ReadRepeatPolicy(ReadString(item, "repeatPolicy", "once"));
                     var count = policy == TrialRepeatPolicy.Count ? ReadCount(item, "repeatCount") : 1;
                     var duration = policy == TrialRepeatPolicy.Duration ? Math.Max(.1, Positive(item, "repeatDurationS", 10)) : 0;
-                    groups.Add(new TrialGroupPlan(ReadString(item, "name", "组合"), policy, count, duration, steps));
+                    groups.Add(new TrialGroupPlan(ReadString(item, "name", "组合"), policy, count, duration, steps, ReadString(item, "id", "")));
                 }
             }
             else
@@ -365,7 +489,10 @@ namespace MotorWorkbench
             }
             if (!allowEmpty && groups.Count == 0)
                 throw new ArgumentException("请至少勾选一个包含有效段的组合。");
-            return new CompiledTrialPlan(groups.ToArray(), ReadBool(request, "previewOnly", false));
+            var globalPolicy = ReadRepeatPolicy(ReadString(request, "globalRepeatPolicy", "once"));
+            var globalCount = globalPolicy == TrialRepeatPolicy.Count ? ReadCount(request, "globalRepeatCount") : 1;
+            var globalDuration = globalPolicy == TrialRepeatPolicy.Duration ? Math.Max(.1, Positive(request, "globalRepeatDurationS", 60)) : 0;
+            return new CompiledTrialPlan(groups.ToArray(), ReadBool(request, "previewOnly", false), globalPolicy, globalCount, globalDuration);
         }
 
         static TrialStepPlan[] ReadSteps(Dictionary<string, object> group)
@@ -395,6 +522,19 @@ namespace MotorWorkbench
                 double current = InRange(ReadDouble(step, "stallMaxCurrentA", 1), .1, 6553.5, "stallMaxCurrentA");
                 return new TrialStepPlan(name, duration, H723Mode.StallTorque, stall, currentA: current,
                     stallMv: DacMilliV(ReadDouble(step, "stallLockV", 6)));
+            }
+            if (mode == "sine_stall")
+            {
+                double peakNm = InRange(ReadDouble(step, "sineStallPeakNm", 50), 0.1, 2000, "sineStallPeakNm");
+                double periodS = InRange(ReadDouble(step, "sineStallPeriodS", 10), 0.2, 3600, "sineStallPeriodS");
+                ushort lockMv = DacMilliV(ReadDouble(step, "stallLockV", 10));
+                double maxA = InRange(ReadDouble(step, "stallMaxCurrentA", 15), 0.2, 409.5, "stallMaxCurrentA");
+                double rampAps = InRange(ReadDouble(step, "sineStallRampAps", Math.Max(0.2, Math.Min(3.0, maxA / 10.0))), 0.05, 50, "sineStallRampAps");
+                double timeoutS = InRange(ReadDouble(step, "sineStallTimeoutS", Math.Max(15.0, maxA / rampAps + 6.0)), 2.0, 300.0, "sineStallTimeoutS");
+                var sinePlan = new TrialSineStallPlan(peakNm, periodS, lockMv, maxA, rampAps, timeoutS);
+                var wave = new TrialWaveform(TrialWaveShape.Sine, 0, 0, peakNm, 1.0 / periodS, 50);
+                return new TrialStepPlan(name, duration, H723Mode.Position, wave, currentA: maxA, speedLimitRpm: 15, stallMv: lockMv,
+                    brakeMode: TrialBrakeMode.DirectVoltage, sineStall: sinePlan);
             }
             if (mode != "dual") throw new ArgumentException("未知的试验段模式 · " + mode);
 

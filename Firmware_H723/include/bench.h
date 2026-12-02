@@ -114,7 +114,9 @@ typedef struct {
     int8_t stall_spd_sign;
     int32_t stall_target_mnm, stall_limit_ma;
     uint32_t stall_pid_at;
+    double stall_pos_deg, stall_anchor_deg;
     float stall_base_ma, stall_ctrl_ma, stall_gain_ma_nm, stall_last_meas, stall_last_target, stall_dtau_filt, stall_stuck_s;
+    float stall_ref_rate_filt;
 } bench;
 
 void bench_init(bench *b, uint32_t boot, const bench_limits *limits, const bench_io *io);

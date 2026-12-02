@@ -59,11 +59,11 @@ namespace MotorWorkbench
             var step = group.Steps[0];
             var preview = plan.BuildPreview();
             double clipped = group.StepDuration(step, 2);
-            var point = step.Evaluate(.25, clipped, 0);
-            int sample = Array.IndexOf(preview.time, 2.25);
+            var point = step.Evaluate(1.0, step.DurationS, 0);
+            int sample = Array.IndexOf(preview.time, 1.0);
             Assert(group.HasRound(2, 2) && !group.HasRound(3, 2.5)
-                && clipped == .5 && group.StepDuration(step, 2.5) == 0 && preview.time.Last() == 2.5,
-                "duration cap shared by chart and executor");
+                && clipped == .5 && group.StepDuration(step, 2.5) == 0 && preview.time.Last() == 2.0 && preview.totalS == 2.5,
+                "single-cycle preview and duration cap shared by chart and executor");
             Assert(sample >= 0 && point.Command.SpeedRpm == 10 && point.Command.BrakeDirectMv == 3000
                 && preview.motor[sample] == point.Command.SpeedRpm
                 && preview.brakeV[sample] == point.Command.BrakeDirectMv / 1000.0 && !preview.brakeNm[sample].HasValue,
@@ -80,6 +80,17 @@ namespace MotorWorkbench
             var serialized = Json.Deserialize<Dictionary<string, object>>(Json.Serialize(traces));
             Assert(serialized.ContainsKey("time") && serialized.ContainsKey("brakeNm") && serialized.ContainsKey("hasAutoLoad"),
                 "preview HTTP wire fields");
+
+            var highFreq = Compile("{\"steps\":[{\"durationS\":100,\"motorMode\":\"position\",\"motorShape\":\"sine\",\"motorStart\":0,\"motorAmp\":360,\"motorFreqHz\":1}]}");
+            var hfPreview = highFreq.BuildPreview();
+            int posPeaks = 0, negPeaks = 0;
+            for (int i = 1; i < hfPreview.motor.Length - 1; i++)
+            {
+                if (hfPreview.motor[i] >= 355 && hfPreview.motor[i] >= hfPreview.motor[i - 1] && hfPreview.motor[i] > hfPreview.motor[i + 1]) posPeaks++;
+                if (hfPreview.motor[i] <= -355 && hfPreview.motor[i] <= hfPreview.motor[i - 1] && hfPreview.motor[i] < hfPreview.motor[i + 1]) negPeaks++;
+            }
+            Assert(hfPreview.time.Length >= 2400 && posPeaks == 100 && negPeaks == 100,
+                "high-cycle sine preview samples >=24 pts/cycle without aliasing");
         }
 
         static void LegacyStepsAndCompleteDuration()
@@ -89,7 +100,7 @@ namespace MotorWorkbench
             var group = plan.Groups[0];
             var preview = plan.BuildPreview();
             Assert(plan.PreviewOnly && plan.TotalS == 12 && preview.totalS == 12 && group.RepeatCount == 6
-                && preview.time.Last() == 10 && preview.activeStepCount == 1, "legacy steps and display-only round cap");
+                && preview.time.Last() == 2 && preview.activeStepCount == 1, "legacy steps and single-cycle preview");
             Assert(double.IsPositiveInfinity(group.RemainingDurationS(2)), "count repeat does not shorten the lock timeout");
             Assert(group.Steps[0].Evaluate(.75, 2, 0).Command.SpeedRpm == 5, "legacy step wave alias");
             var infinite = Compile("{\"groups\":[{\"repeatPolicy\":\"infinite\",\"steps\":[{\"durationS\":3}]}]}").BuildPreview();

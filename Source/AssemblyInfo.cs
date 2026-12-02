@@ -2,6 +2,6 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("ENCOS Motor Workbench")]
 [assembly: AssemblyProduct("ENCOS Motor Workbench")]
-[assembly: AssemblyVersion("2.3.1.0")]
-[assembly: AssemblyFileVersion("2.3.1.0")]
-[assembly: AssemblyInformationalVersion("2.3.1")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyInformationalVersion("1.1.0")]

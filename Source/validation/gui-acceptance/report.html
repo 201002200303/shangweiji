@@ -1,20 +1,20 @@
-﻿<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MotorWorkbench v2.3.1 GUI 验收报告</title>
+﻿<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MotorWorkbench v1.1.0 GUI 验收报告</title>
 <style>body{font-family:'Microsoft YaHei UI',sans-serif;background:#0f172a;color:#e2e8f0;padding:28px;max-width:1100px;margin:0 auto}
 .badge{display:inline-block;padding:4px 12px;border-radius:99px;font-weight:700}.pass{background:#10b981;color:#fff}.fail{background:#ef4444;color:#fff}
 li{margin:6px 0}img{max-width:100%;border-radius:10px;border:1px solid #334155;margin:10px 0 24px}</style></head><body>
-<h1>MotorWorkbench v2.3.1 · 桌面 GUI 自动化验收报告</h1>
-<p><span class='badge pass'>ALL PASS</span> · 2026-12-01 11:32:46</p>
+<h1>MotorWorkbench v1.1.0 · 桌面 GUI 自动化验收报告</h1>
+<p><span class='badge pass'>ALL PASS</span> · 2026-12-02 23:25:41</p>
 <ul>
-<li>PASS: T1 桌面窗口启动、WebView2 渲染、版本 v2.3.1 一致性、布局和示波器配置持久化</li>
+<li>PASS: T1 桌面窗口启动、WebView2 渲染、版本 v1.1.0 一致性、布局和示波器配置持久化</li>
 <li>PASS: T2 虚拟 H723 v2.4.3 连接握手（200 Hz 阻尼抖振堵转闭环）</li>
-<li>PASS: T3 DYN-200 调零 + 2 秒闭环自检（目标 1.5 N&#183;m，实测均值 1.504 N&#183;m，误差 &#177;0.004 N&#183;m）</li>
-<li>PASS: T4 组合按时长循环（1.0→2.5 N&#183;m）+ 实时示波器 + CSV/HTML 导出（159 帧）</li>
+<li>PASS: T3 DYN-200 调零 + 2 秒闭环自检（目标 1.5 N&#183;m，实测均值 1.505 N&#183;m，误差 &#177;0.005 N&#183;m）</li>
+<li>PASS: T4 组合按时长循环（1.0→2.5 N&#183;m）+ 实时示波器 + CSV/HTML 导出（140 帧）</li>
 <li>PASS: T5 转动带载固定电压 (OUT1=5.00 V) + 正弦电流正反转 (-0.80A ~ +0.80A)</li>
-<li>PASS: T6 自适应 Kt 堵转闭环（抱死 6.0 V，终点 1.959 N&#183;m，最低电流 0.000 A 无反转）</li>
-<li>PASS: T7 自动定载与正弦电流（1.010 s 锁压 0.277 V，DYN-200 峰值 -1.522 至 +1.523 N&#183;m，离线演练复用、重新寻压与超时保护）</li>
+<li>PASS: T6 自适应 Kt 堵转闭环（抱死 6.0 V，终点 1.952 N&#183;m，最低电流 0.000 A 无反转）</li>
+<li>PASS: T7 自动定载与正弦电流（1.098 s 锁压 0.277 V，DYN-200 峰值 -1.522 至 +1.523 N&#183;m，离线演练复用、重新寻压与超时保护）</li>
 <li>PASS: T8 WebView2 数字输入（Backspace 清空无回弹、重输 5、失焦归零与正下限、负数小数和 Enter 落定）</li>
 <li>PASS: T9 保护参数读回门控、只提交改动字段、旧连接和旧 BOOT_ID 拦截、标定参数写回</li>
-<li>PASS: T10 预览与执行共用编排结果，未知重复策略拒绝启动，Rest 电机与 OUT1 归零</li>
+<li>PASS: T10 预览与执行共用编排结果，未知重复策略拒绝启动，Rest 归零，单周期双视角与全局循环校验通过</li>
 <li>PASS: T11 停止等待板卡确认，停止后立即重启，急停返回真实确认</li>
 </ul>
 <h3>主工作区 · 组合与段编排和计划预览</h3><img src='01_workbench_preview.png'/>

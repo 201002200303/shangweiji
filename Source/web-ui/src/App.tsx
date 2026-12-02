@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, subscribeStream } from './api';
-import { AppState, BenchPreset, BoardIdentity, BoardParams, SafetyParamsPatch, Sample, TRIAL_TEMPLATES, TrialGroup } from './types';
+import {
+  AppState, BenchPreset, BoardIdentity, BoardParams, defaultGlobalPlan, GlobalPlanConfig, SafetyParamsPatch, Sample,
+  TRIAL_TEMPLATES, TrialGroup
+} from './types';
 import { TrialWorkspace } from './components/TrialWorkspace';
 import { defaultScopePrefs, ScopePrefs } from './components/UPlotOscilloscope';
 import { CalibrationWizard } from './components/CalibrationWizard';
@@ -10,7 +13,7 @@ import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw } from 'l
 type TabKey = 'trial' | 'calibration' | 'device';
 
 const INITIAL_STATE: AppState = {
-  version: '2.3.1',
+  version: '1.1.0',
   url: '',
   connected: false,
   bootId: null,
@@ -75,7 +78,7 @@ export default function App() {
   const [dark, setDark] = useState<boolean>(true);
   const [scopePrefs, setScopePrefsState] = useState<ScopePrefs>(() => {
     try {
-      const raw = window.localStorage.getItem('mwb_scope_prefs_v1');
+      const raw = window.localStorage.getItem('mwb_scope_prefs_v2');
       if (raw) {
         const parsed = JSON.parse(raw);
         const def = defaultScopePrefs();
@@ -95,6 +98,7 @@ export default function App() {
   const [savingSafetyFor, setSavingSafetyFor] = useState<BoardIdentity | null>(null);
   const [selectedTarget, setSelectedTarget] = useState<string>('h723-virtual');
   const [groups, setGroupsState] = useState<TrialGroup[]>(() => TRIAL_TEMPLATES[0].groups());
+  const [globalPlan, setGlobalPlan] = useState<GlobalPlanConfig>(() => defaultGlobalPlan());
   const [undoStack, setUndoStack] = useState<TrialGroup[][]>([]);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [connecting, setConnecting] = useState<boolean>(false);
@@ -110,7 +114,7 @@ export default function App() {
   const params = currentLookup?.params ?? null;
 
   const persistPrefs = useCallback((nextScope: ScopePrefs, nextDark: boolean) => {
-    try { window.localStorage.setItem('mwb_scope_prefs_v1', JSON.stringify(nextScope)); } catch { }
+    try { window.localStorage.setItem('mwb_scope_prefs_v2', JSON.stringify(nextScope)); } catch { }
     api.setPrefs({ scope: nextScope, dark: nextDark }).catch(() => { });
   }, []);
 
@@ -232,7 +236,7 @@ export default function App() {
           enabled: sc.enabled && typeof sc.enabled === 'object' ? { ...def.enabled, ...sc.enabled } : def.enabled
         };
         setScopePrefsState(merged);
-        try { window.localStorage.setItem('mwb_scope_prefs_v1', JSON.stringify(merged)); } catch { }
+        try { window.localStorage.setItem('mwb_scope_prefs_v2', JSON.stringify(merged)); } catch { }
       }
     }).catch(() => { });
     refreshPresets();
@@ -280,10 +284,19 @@ export default function App() {
     } catch (e: any) { showToast(e.message, true); }
   };
 
+  const handleApplyPreset = async (name: string) => {
+    try {
+      const r = await api.applyPreset(name);
+      await refreshPresets();
+      if (boardRef.current) await refreshParams();
+      showToast(state.connected ? `已切换 Flash 策略「${r.activePreset}」并写入板卡` : `已选中台架策略「${r.activePreset}」`);
+    } catch (e: any) { showToast(e.message, true); }
+  };
+
   const handleStartRun = async (onlyChecked: boolean, previewOnly: boolean) => {
     try {
       setSamples([]);
-      await api.startRunGroups(groups, onlyChecked, previewOnly);
+      await api.startRunGroups(groups, globalPlan, onlyChecked, previewOnly);
     } catch (e: any) { showToast(e.message, true); }
   };
 
@@ -420,6 +433,8 @@ export default function App() {
             samples={samples}
             groups={groups}
             setGroups={setGroups}
+            globalPlan={globalPlan}
+            setGlobalPlan={setGlobalPlan}
             canUndo={undoStack.length > 0}
             onUndo={handleUndo}
             dark={dark}
@@ -427,6 +442,11 @@ export default function App() {
             onChangeScopePrefs={setScopePrefs}
             onStart={handleStartRun}
             onStop={handleStopRun}
+            presets={presets}
+            params={params}
+            onApplyPreset={handleApplyPreset}
+            onRefreshParams={refreshParams}
+            onOpenCalibration={() => switchTab('calibration')}
           />
         )}
         {tab === 'calibration' && (

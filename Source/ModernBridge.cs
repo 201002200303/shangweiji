@@ -79,12 +79,14 @@ namespace MotorWorkbench
                 }
                 if (path == "/api/export/csv")
                 {
-                    WriteAttachment(ctx, workbench.Journal.Csv(), "text/csv", "MotorWorkbench_run.csv");
+                    WriteAttachment(ctx, workbench.Journal.Csv(), "text/csv",
+                        "MotorWorkbench-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".csv");
                     return;
                 }
                 if (path == "/api/export/html")
                 {
-                    WriteAttachment(ctx, workbench.Journal.Html(), "text/html", "MotorWorkbench_report.html");
+                    WriteAttachment(ctx, workbench.Journal.Html(), "text/html",
+                        "MotorWorkbench-Report-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".html");
                     return;
                 }
 
@@ -136,7 +138,10 @@ namespace MotorWorkbench
                 else if (path == "/api/calibrate/verify" && ctx.Request.HttpMethod == "POST")
                     result = workbench.HandleCalibrateVerify(ReadBody(ctx));
                 else if (path == "/api/plan/preview" && ctx.Request.HttpMethod == "POST")
-                    result = TrialPlanCompiler.Compile(ReadBody(ctx), true).BuildPreview();
+                {
+                    var req = ReadBody(ctx);
+                    result = TrialPlanCompiler.Compile(req, true).BuildPreview(ModernRequest.Str(req, "focusGroupId", ""));
+                }
                 else if (path == "/api/run/start" && ctx.Request.HttpMethod == "POST")
                     result = workbench.HandleRunStart(ReadBody(ctx));
                 else if (path == "/api/run/stop" && ctx.Request.HttpMethod == "POST")
@@ -273,6 +278,8 @@ namespace MotorWorkbench
         {
             ctx.Response.StatusCode = 200;
             ctx.Response.ContentType = type + "; charset=utf-8";
+            ctx.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate";
+            ctx.Response.Headers["Pragma"] = "no-cache";
             ctx.Response.Headers["Content-Disposition"] = "attachment; filename=\"" + name + "\"";
             ctx.Response.ContentLength64 = bytes.Length;
             ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);

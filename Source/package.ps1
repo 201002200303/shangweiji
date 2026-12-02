@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Split-Path $PSScriptRoot -Parent
 & (Join-Path $PSScriptRoot 'check-versions.ps1')
 & (Join-Path $PSScriptRoot 'build.ps1')
-$release = 'MotorWorkbench-v2.3.1'
+$release = 'MotorWorkbench-v1.1.0'
 $zipName = "$release.zip"
 $files = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
 function Add-File([string]$name,[string]$file) {
@@ -17,10 +17,13 @@ function Add-Tree([string]$prefix, [string]$directory) {
         Add-File ($prefix+'/'+$item.FullName.Substring($directory.Length+1)) $item.FullName
     }
 }
-$docs = 'README_1_开发.txt','README_2_版本记录.txt','README_3_版本清单.txt'
+$docs = 'README_1_开发_v1.1.0.txt','README_2_版本记录_v1.1.0.txt','README_3_版本清单_v1.1.0.txt'
 foreach ($name in $docs + @('BUILD.txt','README.md','使用说明.md')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $root $name) -Force
     Add-File $name (Join-Path $root $name)
+}
+foreach ($name in $docs) {
+    Add-File ("Source/" + $name) (Join-Path $PSScriptRoot $name)
 }
 foreach ($name in @("$release.exe",'MotorWorkbench.exe')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $root $name) -Force
@@ -52,7 +55,7 @@ Add-Tree 'licenses' "$PSScriptRoot/licenses"
 foreach ($item in (Get-ChildItem "$PSScriptRoot/licenses" -File)) {
     Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $root ('licenses/'+$item.Name)) -Force
 }
-foreach ($name in $docs + @('README.md','CMakeLists.txt')) {
+foreach ($name in @('README_1_开发.txt','README_2_版本记录.txt','README_3_版本清单.txt','README.md','CMakeLists.txt')) {
     Add-File "Firmware_H723/$name" (Join-Path $root "Firmware_H723/$name")
 }
 foreach ($dir in 'h723','include','src','tests','tools','validation/V1-v2.4.3','validation/V2-v2.4.3') {

@@ -1,6 +1,6 @@
 import {
-  AppState, BenchPreset, BoardIdentity, BoardParams, SafetyParamsPatch, Sample, serializeGroupsForRun, StopOutcome,
-  TrialGroup, TrialPlanPreview
+  AppState, BenchPreset, BoardIdentity, BoardParams, GlobalPlanConfig, SafetyParamsPatch, Sample,
+  serializePlanPayload, StopOutcome, TrialGroup, TrialPlanPreview
 } from './types';
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
@@ -31,12 +31,21 @@ export const api = {
   phaseRange: () => req<{ ok: boolean; minA: number; maxA: number; ageMs: number }>('/api/phase-range', { method: 'POST', body: '{}' }),
   getParams: (signal?: AbortSignal) =>
     req<BoardIdentity & { ok: boolean; params: BoardParams }>('/api/params', { signal }),
-  writeParams: (board: BoardIdentity, patch: SafetyParamsPatch | { dynDecimals: number }) =>
+  writeParams: (board: BoardIdentity, patch: SafetyParamsPatch | { dynDecimals?: number; dynSign?: number }) =>
     req<{ ok: boolean; params: BoardParams }>('/api/params', {
       method: 'POST', body: JSON.stringify({ ...patch, ...board, persist: true })
     }),
-  setDebug: (active: boolean, speedRpm = 0, currentA = 1.0, dacV = 0) =>
-    req<AppState>('/api/debug', { method: 'POST', body: JSON.stringify({ active, speedRpm, currentA, dacV }) }),
+  setDebug: (
+    active: boolean,
+    speedRpm = 0,
+    currentA = 1.0,
+    dacV = 0,
+    opts?: { mode?: 'speed' | 'current' | 'position'; holdMode?: boolean; heartbeat?: boolean; positionDeltaDeg?: number }
+  ) =>
+    req<AppState>('/api/debug', {
+      method: 'POST',
+      body: JSON.stringify({ active, speedRpm, currentA, dacV, ...(opts || {}) })
+    }),
   getPresets: () => req<{ presets: BenchPreset[]; activePreset: string }>('/api/presets'),
   savePreset: (preset: Partial<BenchPreset> & { applyToBoard?: boolean }) =>
     req<{ ok: boolean; presets: BenchPreset[]; activePreset: string }>('/api/presets', { method: 'POST', body: JSON.stringify(preset) }),
@@ -49,14 +58,14 @@ export const api = {
   stopCalibration: () => req<StopOutcome & { ok: boolean }>('/api/calibrate/stop', { method: 'POST', body: '{}' }),
   verifyCalibration: (targetNm: number, currentA: number, speedRpm: number) =>
     req<{ ok: boolean; verify: any }>('/api/calibrate/verify', { method: 'POST', body: JSON.stringify({ targetNm, currentA, speedRpm }) }),
-  previewTrialGroups: (groups: TrialGroup[], signal: AbortSignal) =>
+  previewTrialGroups: (groups: TrialGroup[], globalPlan: GlobalPlanConfig, focusGroupId: string | undefined, signal: AbortSignal) =>
     req<TrialPlanPreview>('/api/plan/preview', {
-      method: 'POST', body: JSON.stringify({ groups: serializeGroupsForRun(groups, true) }), signal
+      method: 'POST', body: JSON.stringify(serializePlanPayload(groups, globalPlan, true, focusGroupId)), signal
     }),
-  startRunGroups: (groups: TrialGroup[], onlyChecked: boolean, previewOnly: boolean) =>
+  startRunGroups: (groups: TrialGroup[], globalPlan: GlobalPlanConfig, onlyChecked: boolean, previewOnly: boolean) =>
     req<{ ok: boolean; totalS: number }>('/api/run/start', {
       method: 'POST',
-      body: JSON.stringify({ groups: serializeGroupsForRun(groups, onlyChecked), previewOnly })
+      body: JSON.stringify({ ...serializePlanPayload(groups, globalPlan, onlyChecked), previewOnly })
     }),
   stopRun: () => req<StopOutcome & { ok: boolean }>('/api/run/stop', { method: 'POST', body: '{}' })
 };
