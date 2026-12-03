@@ -41,8 +41,8 @@ namespace MotorWorkbench
         {
             var b = lease.Board;
             var token = lease.Token;
-            double maxTorqueNm = Math.Max(0.2, Math.Min(100.0, Request.Dbl(req, "maxTorqueNm", 2.8)));
-            double currentA = Math.Max(0.2, Math.Min(30.0, Request.Dbl(req, "currentA", 1.0)));
+            double maxTorqueNm = Math.Max(0.2, Math.Min(500.0, Request.Dbl(req, "maxTorqueNm", 2.8)));
+            double currentA = Math.Max(0.2, Math.Min(400.0, Request.Dbl(req, "currentA", 1.0)));
             double speedRpm = Math.Max(1.0, Math.Min(300.0, Request.Dbl(req, "speedRpm", 20.0)));
             int maxMv = Math.Max(1000, Math.Min(10000, Request.Int(req, "maxMv", 6000)));
             int stepMv = Math.Max(200, Math.Min(2000, Request.Int(req, "stepMv", 500)));
@@ -154,9 +154,15 @@ namespace MotorWorkbench
         public object Verify(BoardActivityCoordinator.Lease lease, Dictionary<string, object> req)
         {
             var b = lease.Board;
-            double targetNm = Math.Max(0.2, Math.Min(50.0, Request.Dbl(req, "targetNm", 1.5)));
-            double currentA = Math.Max(0.3, Math.Min(30.0, Request.Dbl(req, "currentA", 1.0)));
+            double targetNm = Math.Max(0.2, Math.Min(500.0, Request.Dbl(req, "targetNm", 1.5)));
+            double currentA = Math.Max(0.3, Math.Min(400.0, Request.Dbl(req, "currentA", 1.0)));
             double speedRpm = Math.Max(1.0, Math.Min(200.0, Request.Dbl(req, "speedRpm", 20.0)));
+            var settings = b.ReadParams();
+            double boardLimitA = settings.MotorLimitMilliA / 1000.0;
+            if (currentA > boardLimitA + 1e-6)
+                throw new InvalidOperationException(string.Format(
+                    "自检相电流上限 ({0:0.##} A) 超过当前板卡 Flash 保护上限 ({1:0.##} A)，请先在「标定向导」或「设备与安全」提高相电流上限并写入 Flash。",
+                    currentA, boardLimitA));
             uint owner = lease.BeginRun();
             var sw = Stopwatch.StartNew();
             double sumT = 0, sumAbsErr = 0, maxErr = 0;

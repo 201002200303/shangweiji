@@ -932,7 +932,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <Field label="相电流上限" unit="A">
-                              <NumericInput step={1} min={0.5} max={100} value={selectedStep.stallMaxCurrentA}
+                              <NumericInput step={1} min={0.5} max={400} value={selectedStep.stallMaxCurrentA}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { stallMaxCurrentA: v })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
@@ -944,7 +944,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                           </div>
                           <div className="grid grid-cols-2 gap-2 items-end">
                             <Field label="寻峰斜率" unit="A/s">
-                              <NumericInput step={0.2} min={0.1} max={20} value={selectedStep.sineStallRampAps ?? 1.0}
+                              <NumericInput step={0.2} min={0.1} max={50} value={selectedStep.sineStallRampAps ?? 1.0}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { sineStallRampAps: v })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
@@ -965,7 +965,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
                             <Field label="相电流上限" unit="A">
-                              <NumericInput step={0.2} min={0.1} max={30} value={selectedStep.stallMaxCurrentA}
+                              <NumericInput step={0.2} min={0.1} max={400} value={selectedStep.stallMaxCurrentA}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { stallMaxCurrentA: v })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
@@ -1104,7 +1104,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                             {selectedStep.brakeMode === 'lock_nm' && (
                               <>
                                 <Field label="目标定载扭矩" unit="N·m">
-                                  <NumericInput step={0.1} min={0.001} max={100} value={selectedStep.brakeStart}
+                                  <NumericInput step={0.1} min={0.001} max={500} value={selectedStep.brakeStart}
                                     onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { brakeStart: v })}
                                     className="w-full h-[28px] px-2 studio-input tabular" />
                                 </Field>
@@ -1119,7 +1119,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                                         className="min-w-0 w-full h-[28px] px-2 studio-input tabular" />
                                     </Field>
                                     <Field label="寻压限流" unit="A">
-                                      <NumericInput step={0.1} min={0.1} max={30}
+                                      <NumericInput step={0.1} min={0.1} max={400}
                                         value={selectedStep.lockCurrentA ?? LOCK_LOAD_DEFAULTS.lockCurrentA}
                                         fallbackOnBlur={LOCK_LOAD_DEFAULTS.lockCurrentA}
                                         onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { lockCurrentA: v })}

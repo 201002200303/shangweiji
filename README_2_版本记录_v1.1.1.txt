@@ -1,9 +1,23 @@
-当前版本 v1.1.0
-发布日期 2026-12-02
+当前版本 v1.1.1
+发布日期 2026-12-03
 
 MotorWorkbench 版本记录
 
 版本历史
+
+v1.1.1  2026-12-03  大扭矩大行程正弦堵转寻峰与大电流上限修复
+针对现场 280 N·m / 30 A 大扭矩弹性台架实测暴露的两大问题完成专项修复：
+1）修复「正弦堵转」负向寻峰无法到峰问题（ModernTrialExecutor.cs）：
+   - 按现场要求彻底取消正/负双向寻峰的时间超时限制（原 `15 s` 超时在大行程 `±56°` 台架上直接掐断负寻峰），保留手动急停、超矩、传感器反接、真打滑停滞（>60° 无扭矩增长或单边 >360°）与电流饱和保护；
+   - 移除寻峰低速硬限死（原未到 55% 扭矩前卡死 `3.5 °/s` 且超前限幅仅 `±1.6°`），改为按在线滑动局部刚度 `dτ/dθ`（负寻峰直接继承 `kPos` 初值）与用户「寻峰斜率」倍率自适应控速（卸载与爬坡最高放宽至 `90 °/s`、超前限幅随速放大至 `15°`、速度上限放宽至 `60 rpm`）；
+   - 寻峰全程自动记录正/负实测单调非线性 `θ(τ)` 查找表，正弦执行阶段按实测曲线查表插值（精准适配先软后硬的大台架非线性扭转刚度），并按实际峰值行程自适应放宽回中时间、运行转速上限（`80/90 rpm`）与峰顶微调范围（`±25%` 行程）。
+2）修复大电流标定自检与试验报 `UnsafePlan` 及界面上限偏小问题（BrakeCalibrationRunner.cs、TrialPlanCompiler.cs、ModernWorkbenchSession.cs、WorkbenchPresets.cs、CalibrationWizard.tsx、TrialWorkspace.tsx、DeviceSafetyPanel.tsx）：
+   - 标定自检前预校验设定电流与板卡 Flash `motor_limit_ma`，超限时给出明确中文指引；在「标定向导」第 2/3 步直接显示当前板卡 Flash 相电流上限并在超限时提供「一键提高板卡上限并写入 Flash」按钮；
+   - 切换台架预设写入 Flash 时，若预设 `MaxCurrentA` 高于板卡当前 `motor_limit_ma` 则自动同步提高（内置「标准大电机台架」默认提升至 `100 N·m / 35 A`）；
+   - 全站标定、自检、堵转、正弦堵转、自动定载与工程调试台上限统一放宽至 `500 N·m / 400 A`。
+涉及文件：Source/ModernTrialExecutor.cs、Source/BrakeCalibrationRunner.cs、Source/TrialPlanCompiler.cs、Source/ModernWorkbenchSession.cs、Source/WorkbenchPresets.cs、Source/ModernRunJournal.cs、Source/AssemblyInfo.cs、Source/build.ps1、Source/package.ps1、Source/gui-verify.ps1、Source/gui-tests/GuiRunner.cs、Source/web-ui/{package.json,index.html}、Source/web-ui/src/App.tsx、Source/web-ui/src/components/{CalibrationWizard,TrialWorkspace,DeviceSafetyPanel}.tsx、Source/ui.html 及三份 v1.1.1 README。
+验证：TypeScript 零报错与 Vite 单文件构建通过；核心离线回归 `H723Checks`、`BoardActivityChecks`、`H723TrialChecks`、`TrialPlanChecks` 全部通过；桌面 GUI 自动化验收 `Source/gui-verify.ps1` 11/11 全过（报告与截图见 `Source/validation/gui-acceptance/report.html`）；版本校验 `Source/check-versions.ps1` 与发布打包 `Source/package.ps1` 全部通过。±280 N·m 现场大台架负寻峰与全周期正弦堵转待用户连实机复测验收。
+交付：MotorWorkbench-v1.1.1.exe、MotorWorkbench.exe 与 MotorWorkbench-v1.1.1.zip（配套 Firmware_H723 v2.4.3），无需重新烧录固件，直接替换重启上位机生效。
 
 v1.1.0  2026-12-02  功能升级与全模式控制重构
 面向大扭矩磁粉制动器台架完成三模式核心控制重构、首页 Flash 策略直达、工程级设备调试台上线与计划预览抗混叠修复，全部控制链路已于 COM13 实机台架通过高覆盖烤机验收：
@@ -73,6 +87,7 @@ v0.2.0-beta – v1.1.1-beta  2026-11-10 至 2026-11-12  初期原型与基础通
 
 文档变更
 
+2026-12-03，发布 v1.1.1，三份 README 同步重命名为 `README_1_开发_v1.1.1.txt`、`README_2_版本记录_v1.1.1.txt`、`README_3_版本清单_v1.1.1.txt` 并清理 `v1.1.0` 同名文档。
 2026-12-02，发布 v1.1.0，三份 README 同步重命名为 `README_1_开发_v1.1.0.txt`、`README_2_版本记录_v1.1.0.txt`、`README_3_版本清单_v1.1.0.txt` 并清理 `v1.0.0` 同名文档。
 2026-12-01，正式版 v1.0.0 启用带版本号后缀的三份 README 命名规范（`README_1_开发_v1.0.0.txt`、`README_2_版本记录_v1.0.0.txt`、`README_3_版本清单_v1.0.0.txt`），同步写入 `AGENTS.md` 与 `Source/check-versions.ps1`、`Source/package.ps1`；全面重整精简三份文档，全部历史版本统一标注 `-beta` 归档。
 2026-11-20，新增 `Source/TestRecipes/H723-V1-v2.3.0_统一实机验收流程.md`。

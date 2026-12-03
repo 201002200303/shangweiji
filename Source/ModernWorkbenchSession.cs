@@ -64,7 +64,7 @@ namespace MotorWorkbench
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, version = "1.1.0", url, connected = board != null, transport, port = portName, ports,
+                    ok = true, version = "1.1.1", url, connected = board != null, transport, port = portName, ports,
                     connectionId = board == null ? (long?)null : connectionId,
                     bootId = board == null ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,
@@ -590,6 +590,12 @@ namespace MotorWorkbench
             p.KiX100 = preset.KiX100;
             p.KdX100 = preset.KdX100;
             p.Feedforward = preset.Feedforward ?? new FeedforwardPoint[0];
+            if (preset.MaxCurrentA > 0)
+            {
+                uint presetLimitMa = (uint)Math.Max(100, Math.Round(preset.MaxCurrentA * 1000.0));
+                if (presetLimitMa > p.MotorLimitMilliA)
+                    p.MotorLimitMilliA = presetLimitMa;
+            }
             b.ApplyParams(p, true);
         }
 

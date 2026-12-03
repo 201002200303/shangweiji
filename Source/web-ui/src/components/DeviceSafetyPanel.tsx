@@ -266,7 +266,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                   </label>
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>限流上限 (A)</span>
-                    <NumericInput step={0.5} min={0.2} max={50} value={jogCurrentA} onChange={(v) => setJogCurrentA(Math.max(0.2, v))}
+                    <NumericInput step={0.5} min={0.2} max={400} value={jogCurrentA} onChange={(v) => setJogCurrentA(Math.max(0.2, v))}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <label className="space-y-1">
@@ -409,7 +409,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                 <div className="grid grid-cols-2 gap-2 items-end">
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>试探相电流幅值 (A)</span>
-                    <NumericInput step={0.2} min={0.1} max={30} value={effortA} onChange={(v) => setEffortA(Math.max(0.1, Math.abs(v)))}
+                    <NumericInput step={0.2} min={0.1} max={400} value={effortA} onChange={(v) => setEffortA(Math.max(0.1, Math.abs(v)))}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <button
@@ -483,7 +483,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                   </label>
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>相电流上限 (A)</span>
-                    <NumericInput step={0.2} min={0.1} max={50} value={debugCurrentA}
+                    <NumericInput step={0.2} min={0.1} max={400} value={debugCurrentA}
                       onChange={(v) => { setDebugCurrentA(v); if (state.debugging) sendDebug(true, debugRpm, v, debugDacV); }}
                       className="w-full h-[30px] px-2.5 studio-input tabular" />
                   </label>

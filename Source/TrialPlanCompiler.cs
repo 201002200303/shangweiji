@@ -246,7 +246,9 @@ namespace MotorWorkbench
                     ? Math.Max(Math.Abs(motor.Min), Math.Abs(motor.Max))
                     : currentA);
             if (H723Setpoint.Milli(peakCurrent) > settings.MotorLimitMilliA)
-                throw new InvalidOperationException("试验段的电流给定或限流超过当前板卡上限 · " + Name);
+                throw new InvalidOperationException(string.Format(
+                    "试验段的电流给定或限流 ({0:0.##} A) 超过当前板卡 Flash 相电流上限 ({1:0.##} A) · {2}，请在「设备与安全」调高相电流上限并写入 Flash。",
+                    peakCurrent, settings.MotorLimitMilliA / 1000.0, Name));
         }
     }
 

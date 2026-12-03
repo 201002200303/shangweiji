@@ -33,6 +33,22 @@ export const CalibrationWizard: React.FC<Props> = ({
   const [presetNote, setPresetNote] = useState<string>('实测磁粉制动器前馈曲线');
   const [verifying, setVerifying] = useState<boolean>(false);
   const [verifyTargetNm, setVerifyTargetNm] = useState<number>(1.5);
+  const [raisingLimit, setRaisingLimit] = useState<boolean>(false);
+
+  const boardLimitA = params ? params.motorLimitMa / 1000 : null;
+  const exceedsBoardLimit = boardLimitA !== null && currentA > boardLimitA + 1e-6;
+
+  const handleRaiseBoardLimit = async () => {
+    if (!state.connected || !params || state.bootId == null || state.connectionId == null) return;
+    setRaisingLimit(true);
+    try {
+      const targetA = Math.ceil(currentA);
+      await api.writeParams({ bootId: state.bootId, connectionId: state.connectionId }, { motorLimitMa: Math.round(targetA * 1000) });
+      onRefreshParams();
+      onToast(`板卡 Flash 相电流上限已提高至 ${targetA} A`);
+    } catch (e: any) { onToast(e.message, true); }
+    finally { setRaisingLimit(false); }
+  };
 
   const chartRef = useRef<HTMLDivElement>(null);
 
@@ -364,17 +380,35 @@ export const CalibrationWizard: React.FC<Props> = ({
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <label className="space-y-1">
                   <span style={{ color: 'var(--muted)' }}>目标最大扭矩 (N·m)</span>
-                  <NumericInput step={0.2} min={0.3} max={100} value={maxTorqueNm}
+                  <NumericInput step={0.2} min={0.3} max={500} value={maxTorqueNm}
                     onChange={setMaxTorqueNm}
                     className="w-full h-[34px] px-2.5 studio-input tabular text-sm" />
                 </label>
                 <label className="space-y-1">
-                  <span style={{ color: 'var(--muted)' }}>安全相电流上限 (A)</span>
-                  <NumericInput step={0.2} min={0.2} max={30} value={currentA}
+                  <span style={{ color: 'var(--muted)' }}>
+                    安全相电流上限 (A){boardLimitA !== null ? ` · 板卡 ${boardLimitA.toFixed(1)}A` : ''}
+                  </span>
+                  <NumericInput step={0.2} min={0.2} max={400} value={currentA}
                     onChange={setCurrentA}
                     className="w-full h-[34px] px-2.5 studio-input tabular text-sm" />
                 </label>
               </div>
+
+              {exceedsBoardLimit && (
+                <div className="rounded-lg p-2.5 text-[11.5px] space-y-2 bg-amber-500/10 text-amber-700 dark:text-amber-300" style={{ border: '1px solid rgba(245,158,11,0.35)' }}>
+                  <div>
+                    当前设定电流 ({currentA.toFixed(1)} A) 高于板卡 Flash 相电流保护上限 ({boardLimitA!.toFixed(1)} A)，第 3 步闭环自检与试验流式指令会被板卡拒绝。
+                  </div>
+                  <button
+                    type="button"
+                    disabled={raisingLimit || state.running || state.calibrating || state.debugging}
+                    onClick={handleRaiseBoardLimit}
+                    className="px-2.5 h-[26px] rounded bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold disabled:opacity-40"
+                  >
+                    {raisingLimit ? '正在写入 Flash…' : `一键提高板卡上限至 ${Math.ceil(currentA)} A 并写入 Flash`}
+                  </button>
+                </div>
+              )}
 
               <button
                 onClick={() => setShowAdvanced((v) => !v)}
@@ -453,10 +487,25 @@ export const CalibrationWizard: React.FC<Props> = ({
               <div className="p-3.5 rounded-lg hairline space-y-3 text-xs" style={{ background: 'var(--surface)' }}>
                 <div className="flex items-center justify-between">
                   <span style={{ color: 'var(--ink-2)' }}>自检目标扭矩 (N·m)</span>
-                  <NumericInput step={0.1} min={0.2} max={50} value={verifyTargetNm}
+                  <NumericInput step={0.1} min={0.2} max={500} value={verifyTargetNm}
                     onChange={setVerifyTargetNm}
                     className="w-20 h-[28px] px-2 studio-input tabular text-right" />
                 </div>
+                {exceedsBoardLimit && (
+                  <div className="rounded-md p-2 text-[11px] space-y-1.5 bg-amber-500/10 text-amber-700 dark:text-amber-300" style={{ border: '1px solid rgba(245,158,11,0.35)' }}>
+                    <div>
+                      自检电流 ({currentA.toFixed(1)} A) 超出板卡 Flash 上限 ({boardLimitA!.toFixed(1)} A)，请先同步提高板卡上限。
+                    </div>
+                    <button
+                      type="button"
+                      disabled={raisingLimit || state.running || state.calibrating || state.debugging}
+                      onClick={handleRaiseBoardLimit}
+                      className="px-2.5 h-[24px] rounded bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold disabled:opacity-40"
+                    >
+                      {raisingLimit ? '正在写入 Flash…' : `提高板卡上限至 ${Math.ceil(currentA)} A 并写入 Flash`}
+                    </button>
+                  </div>
+                )}
                 <button onClick={handleVerify} disabled={!state.connected || verifying || state.running || state.calibrating || state.debugging}
                   className="w-full h-[32px] studio-btn text-xs font-medium">
                   {verifying ? '正在执行 2.5 秒闭环自检…' : '运行 2 秒闭环精度自检'}
