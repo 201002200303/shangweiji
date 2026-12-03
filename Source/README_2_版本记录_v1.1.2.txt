@@ -1,10 +1,15 @@
-当前版本 v1.1.1
+当前版本 v1.1.2
 发布日期 2026-12-03
 
 MotorWorkbench 版本记录
 
 版本历史
 
+v1.1.2  2026-12-03  移除正弦堵转寻峰打滑限制
+按现场要求移除「正弦堵转」正/负双向寻峰阶段的制动器打滑角度中止限制（ModernTrialExecutor.cs），保留手动停止/急停、超矩保护、传感器反接检测与相电流上限饱和保护，便于大扭矩台架直接观测实测扭矩平台与排查制动器励磁特性。
+涉及文件：Source/ModernTrialExecutor.cs、Source/ModernWorkbenchSession.cs、Source/ModernRunJournal.cs、Source/AssemblyInfo.cs、Source/build.ps1、Source/package.ps1、Source/gui-verify.ps1、Source/gui-tests/GuiRunner.cs、Source/web-ui/{package.json,index.html}、Source/web-ui/src/App.tsx、Source/ui.html 及三份 v1.1.2 README。
+验证：前端类型检查与构建通过；核心离线回归通过；桌面 GUI 自动化验收 Source/gui-verify.ps1 11/11 全过（报告见 Source/validation/gui-acceptance/report.html）；版本校验 Source/check-versions.ps1 与发布打包 Source/package.ps1 全过。
+交付：MotorWorkbench-v1.1.2.exe、MotorWorkbench.exe 与 MotorWorkbench-v1.1.2.zip（配套 Firmware_H723 v2.4.3），重启上位机生效。
 v1.1.1  2026-12-03  大扭矩大行程正弦堵转寻峰与大电流上限修复
 针对现场 280 N·m / 30 A 大扭矩弹性台架实测暴露的两大问题完成专项修复：
 1）修复「正弦堵转」负向寻峰无法到峰问题（ModernTrialExecutor.cs）：
@@ -87,6 +92,7 @@ v0.2.0-beta – v1.1.1-beta  2026-11-10 至 2026-11-12  初期原型与基础通
 
 文档变更
 
+2026-12-03，发布 v1.1.2，三份 README 同步重命名为 `README_1_开发_v1.1.2.txt`、`README_2_版本记录_v1.1.2.txt`、`README_3_版本清单_v1.1.2.txt` 并清理 `v1.1.1` 同名文档。
 2026-12-03，发布 v1.1.1，三份 README 同步重命名为 `README_1_开发_v1.1.1.txt`、`README_2_版本记录_v1.1.1.txt`、`README_3_版本清单_v1.1.1.txt` 并清理 `v1.1.0` 同名文档。
 2026-12-02，发布 v1.1.0，三份 README 同步重命名为 `README_1_开发_v1.1.0.txt`、`README_2_版本记录_v1.1.0.txt`、`README_3_版本清单_v1.1.0.txt` 并清理 `v1.0.0` 同名文档。
 2026-12-01，正式版 v1.0.0 启用带版本号后缀的三份 README 命名规范（`README_1_开发_v1.0.0.txt`、`README_2_版本记录_v1.0.0.txt`、`README_3_版本清单_v1.0.0.txt`），同步写入 `AGENTS.md` 与 `Source/check-versions.ps1`、`Source/package.ps1`；全面重整精简三份文档，全部历史版本统一标注 `-beta` 归档。

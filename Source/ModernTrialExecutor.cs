@@ -386,11 +386,10 @@ namespace MotorWorkbench
                 token.WaitHandle.WaitOne(board.PeriodMs);
             }
 
-            // Phase 2: Positive flank nonlinear curve & tooth-wall calibration (+PeakNm, no timeout, adaptive unrestricted speed)
+            // Phase 2: Positive flank nonlinear curve & tooth-wall calibration (+PeakNm, no timeout, no slip cutoff, adaptive unrestricted speed)
             double seekStart = clock.Elapsed.TotalSeconds;
             double lastLoopT = seekStart;
             double maxObservedNm = 0;
-            double posBestAngleDeg = anchorDeg;
             double posSatStart = -1;
             double revStart = -1;
             double revThreshNm = Math.Max(2.0, 0.15 * sp.PeakNm);
@@ -431,7 +430,6 @@ namespace MotorWorkbench
                     if (tq > maxObservedNm + progressStepNm)
                     {
                         maxObservedNm = tq;
-                        posBestAngleDeg = measAngleDeg;
                         posSatStart = -1;
                     }
                     else if (tq > maxObservedNm)
@@ -450,13 +448,6 @@ namespace MotorWorkbench
                                 "正弦堵转寻峰中止：扭矩方向与电机正向相反（实测 {0:F2} N·m），请先在「标定向导」或「设备与安全」将 DYN-200 扭矩方向切换为反向 (-1)。", tq));
                     }
                     else revStart = -1;
-
-                    // True brake-slip protection: only trips if torque stops climbing for >60 deg of continuous rotation or >360 deg total twist
-                    if ((measAngleDeg - posBestAngleDeg > 60.0 && maxObservedNm < sp.PeakNm * 0.90) ||
-                        (measAngleDeg - anchorDeg > 360.0 && maxObservedNm < sp.PeakNm * 0.90))
-                        throw new InvalidOperationException(string.Format(
-                            "正弦堵转正向寻峰中止：电机已持续转过 {0:F1}° 且扭矩停滞（最高仅 {1:F2} N·m，目标 +{2:F1} N·m），制动器疑似打滑，请提高抱死电压。",
-                            measAngleDeg - anchorDeg, maxObservedNm, sp.PeakNm));
 
                     // Current-ceiling stall check: only trips if hitting maxA with zero speed & no torque progress for 3.5 s
                     double phaseA = Math.Abs(sample.Value.MotorCurrentMilliA) / 1000.0;
@@ -617,8 +608,6 @@ namespace MotorWorkbench
             double kNeg = kPos;
             double negPeakDeg = posContactDeg, negPeakTq = -sp.PeakNm;
             double minObservedNm = 0;
-            double negBestAngleDeg = posPeakDeg;
-            double negZeroCrossAngleDeg = anchorDeg;
             bool crossedZeroNeg = false;
             double negSatStart = -1;
             double lastNegTableTq = 0;
@@ -645,13 +634,10 @@ namespace MotorWorkbench
                     if (!crossedZeroNeg && tq <= 0)
                     {
                         crossedZeroNeg = true;
-                        negZeroCrossAngleDeg = measAngleDeg;
-                        negBestAngleDeg = measAngleDeg;
                     }
                     if (tq < minObservedNm - progressStepNm)
                     {
                         minObservedNm = tq;
-                        negBestAngleDeg = measAngleDeg;
                         negSatStart = -1;
                     }
                     else if (tq < minObservedNm)
@@ -661,13 +647,6 @@ namespace MotorWorkbench
 
                     if (Math.Abs(tq) > tripNm)
                         throw new InvalidOperationException(string.Format("正弦堵转负向辨识超矩保护（实测 {0:F2} N·m > 阈值 {1:F1} N·m），已立即停机。", tq, tripNm));
-
-                    if (crossedZeroNeg &&
-                        ((negBestAngleDeg - measAngleDeg > 60.0 && Math.Abs(minObservedNm) < sp.PeakNm * 0.90) ||
-                         (negZeroCrossAngleDeg - measAngleDeg > 360.0 && Math.Abs(minObservedNm) < sp.PeakNm * 0.90)))
-                        throw new InvalidOperationException(string.Format(
-                            "正弦堵转负向寻峰中止：过零后反转已持续 {0:F1}° 且扭矩停滞（最低仅 {1:F2} N·m，目标 -{2:F1} N·m），制动器疑似打滑，请提高抱死电压。",
-                            negZeroCrossAngleDeg - measAngleDeg, minObservedNm, sp.PeakNm));
 
                     double phaseA = Math.Abs(sample.Value.MotorCurrentMilliA) / 1000.0;
                     double speedRpm = Math.Abs(sample.Value.SpeedMilliRpm) / 1000.0;
