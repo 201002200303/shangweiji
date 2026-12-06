@@ -1,4 +1,4 @@
-# MotorWorkbench v4.0.0
+# MotorWorkbench v2.0.0
 
 Windows x64 单轴电机测功台架。运行 MotorWorkbench.exe，在试验库选择离线演练。现场接线、保护与样品额定值由工程师核对。
 

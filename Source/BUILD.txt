@@ -1,4 +1,4 @@
-MotorWorkbench v4.0.0 · Windows / .NET Framework 4.8
+MotorWorkbench v2.0.0 · Windows / .NET Framework 4.8
 桌面只保留 WebView2。离线回归覆盖协议、控制和试验包。
 在仓库根目录以 PowerShell 执行：
   .\Source\build.ps1

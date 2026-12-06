@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 & (Join-Path $PSScriptRoot 'build.ps1') -OutputDirectory (Split-Path $PSScriptRoot -Parent)
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$exePath = Join-Path (Split-Path $PSScriptRoot -Parent) 'MotorWorkbench-v4.0.0.exe'
+$exePath = Join-Path (Split-Path $PSScriptRoot -Parent) 'MotorWorkbench-v2.0.0.exe'
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
 # 2. Compile GuiRunner.exe (real desktop window + HTTP/API + Screenshot acceptance)
