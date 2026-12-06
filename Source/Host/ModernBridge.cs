@@ -104,6 +104,16 @@ namespace MotorWorkbench
                 object result;
                 if (path == "/api/experiments" && ctx.Request.HttpMethod == "GET")
                     result = new {ok=true,packages=ExperimentCatalog.List(),folder=ExperimentCatalog.Folder};
+                else if (path == "/api/experiments/setup" && ctx.Request.HttpMethod == "POST")
+                {
+                    var body=ReadBody(ctx);
+                    string key=ModernRequest.Str(body,"digest","");
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(key,@"\A[0-9a-fA-F]{64}\z"))
+                        throw new ArgumentException("请重新加载试验包");
+                    string file="bench-"+key+".json";
+                    if (body.ContainsKey("values")) ModernUiPreferences.Write((Dictionary<string,object>)body["values"],file);
+                    result=new {ok=true,values=ModernUiPreferences.Read(file)};
+                }
                 else if (path == "/api/experiments/grant" && ctx.Request.HttpMethod == "POST")
                     result = workbench.Grant(ReadBody(ctx));
                 else if (path == "/api/automation/start" && ctx.Request.HttpMethod == "POST")

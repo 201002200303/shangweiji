@@ -199,7 +199,7 @@ export const CalibrationWizard: React.FC<Props> = ({
       });
       onRefreshPresets();
       onRefreshParams();
-      onToast(`预设「${presetName}」已保存并写入 Flash`);
+      onToast(state.connected ? `预设「${presetName}」已保存并写入 Flash` : "预设已保存到本机");
     } catch (e: any) { onToast(e.message, true); }
   };
 
@@ -219,13 +219,13 @@ export const CalibrationWizard: React.FC<Props> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      {/* Slim Top Preset Bar */}
+      {state.connected&&<p className="px-4 pt-2 text-xs">切换或保存预设会写入制动参数和标定表。若预设电流更高，板卡相电流上限也会提高至该值。</p>}
       <div
         className="h-[42px] shrink-0 px-4 hairline-b flex items-center justify-between gap-3 text-xs"
         style={{ background: 'var(--surface)' }}
       >
         <div className="flex items-center gap-2 overflow-x-auto">
-          <span className="text-[11px] shrink-0" style={{ color: 'var(--muted)' }}>台架预设</span>
+          <span className="text-[11px] shrink-0" style={{ color: 'var(--muted)' }}>{state.connected?"切换会写 Flash":"台架预设"}</span>
           {presets.map((p) => {
             const active = p.name === state.activePreset;
             return (
@@ -239,7 +239,7 @@ export const CalibrationWizard: React.FC<Props> = ({
                     fontWeight: active ? 600 : 400
                   }}
                 >
-                  {p.name} <span className="tabular opacity-65">({p.feedforward.length})</span>
+                  {p.name} <span className="tabular opacity-65">{p.maxCurrentA} A · {p.feedforward.length} 点</span>
                 </button>
                 {presets.length > 1 && (
                   <button
@@ -532,7 +532,7 @@ export const CalibrationWizard: React.FC<Props> = ({
                   <input value={presetNote} onChange={(e) => setPresetNote(e.target.value)} className="w-full h-[32px] px-2.5 studio-input" />
                 </label>
                 <button onClick={handleSavePreset} className="w-full h-[34px] studio-btn-primary text-xs flex items-center justify-center gap-1.5">
-                  <Save className="w-3.5 h-3.5" /> 保存预设并写入 Flash
+                  <Save className="w-3.5 h-3.5" /> {state.connected?"保存预设并写入 Flash":"保存本地预设"}
                 </button>
               </div>
             </div>

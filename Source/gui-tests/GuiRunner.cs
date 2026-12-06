@@ -21,7 +21,7 @@ internal static class GuiRunner
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     static readonly List<string> Results = new List<string>();
     static readonly List<string> Shots = new List<string>();
-    const string Version = "1.2.0";
+    const string Version = "4.0.0";
     const string FirmwareVersion = "2.4.3";
     const int Port = 18921;
     static string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
@@ -49,6 +49,7 @@ internal static class GuiRunner
             };
             startInfo.EnvironmentVariables.Remove("MWB_UI_DEV_FILE");
             startInfo.EnvironmentVariables["WEBVIEW2_USER_DATA_FOLDER"] = profile;
+            startInfo.EnvironmentVariables["MWB_TEST_PREFS"] = profile;
             startInfo.EnvironmentVariables["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-port=" + debugPort;
             proc = Process.Start(startInfo);
 
@@ -166,16 +167,42 @@ internal static class GuiRunner
             page.ClickButton("试验库",false);
             page.WaitFor("(() => {const s=document.querySelector('select[aria-label=试验包]');if(!s||s.disabled||!s.querySelector('option[value=stiffness]'))return false;s.value='stiffness';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()","stiffness package");
             page.WaitFor("document.querySelector('select[aria-label=试验阶段]')?.value==='check'", "low-load selection");
+            page.WaitFor("document.querySelectorAll('[data-primary] input').length===3 && document.querySelector('[data-param=ff]').closest('details').open===false","three routine fields, tuning collapsed");
+            page.Evaluate("document.querySelector('button[title=切换浅色外观]')?.click();Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='知道了')?.click();true");
+            Thread.Sleep(450);
+            page.Capture(outDir,"10_routine.png","日常试验 · 三项输入与保护摘要");
+            page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=运行设备]');s.value='board';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+            page.WaitFor("document.querySelector('[data-param=port]')?.closest('details').open===true","output encoder setup");
+            page.Evaluate("(()=>{const e=document.querySelector('[data-param=port]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'COM_TEST');e.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
+            page.ClickButton("保存台架设置",false);
+            page.WaitFor("document.body.innerText.includes('已保存到本机')","saved fixture");
+            page.ClickButton("恢复示例",false);
+            page.WaitFor("document.querySelector('[data-param=port]').value===''","defaults restored");
+            page.ClickButton("载入本机设置",false);
+            page.WaitFor("document.querySelector('[data-param=port]').value==='COM_TEST'","restored fixture");
+            page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=运行设备]');s.value='demo';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+            page.WaitFor("!document.querySelector('[data-param=port]')","no physical port in simulation");
+            Pass("T13 日常三项输入、接线设置保存与恢复，演练免填串口");
             page.ClickButton("核对参数与限制",false);
             page.ClickButton("启动演练",false);
             page.WaitFor("document.body.innerText.includes('保存最近一次运行报告')", "virtual stiffness report",30000);
+            Thread.Sleep(300);
+            page.Capture(outDir,"08_stiffness.png","试验库 · 低载合成演练");
             page.ClickButton("查看最近一次运行报告",false);
             page.WaitFor("document.querySelector('iframe[title=运行报告]')?.srcdoc.includes('单圈无法评价') === true","single-cycle report with no repeatability claim");
-            page.Capture(outDir,"08_stiffness.png","试验库 · 低载合成演练");
+
             page.Evaluate("document.querySelector('iframe[title=运行报告]').scrollIntoView();true");
             Thread.Sleep(350);
             page.Capture(outDir,"09_stiffness_report.png","合成演练 · 刚度报告与曲线");
-            Pass("T13 双向刚度演练生成报告");
+            Pass("T14 双向刚度演练生成报告");
+            PostJson("/api/run/start", Json.Serialize(new {previewOnly=true,steps=new[]{
+                new {mode="sine_stall",durationS=4,sineStallPeakNm=20,sineStallPeriodS=4,stallLockV=6,stallMaxCurrentA=5}
+            }}));
+            WaitRunFinished(30000);
+            var sineState=GetJson("/api/state");
+            Assert((bool)sineState["stopConfirmed"] && string.IsNullOrEmpty((string)sineState["lastError"]),
+                "sine identification and tracking: "+sineState["status"]+" "+sineState["lastError"]);
+            Pass("T15 虚拟台架正负寻峰、保持、正弦跟踪及停止");
 
             PostJson("/api/disconnect", "{}");
             WriteReport(Path.Combine(outDir, "report.html"), true, null);
@@ -371,6 +398,12 @@ internal static class GuiRunner
             double oldThreshold = SampleNumber(parameters, "ntcTripC");
             double updated = oldThreshold == 80 ? 75 : 80;
             RejectPost("/api/params", SafetyWrite(previous, new { ntcTripC = updated }), "板卡连接已变化");
+            RejectPost("/api/params",SafetyWrite(baseline,new {motorLimitMa=99}),"motorLimitMa 请求 99");
+            RejectPost("/api/params",SafetyWrite(baseline,new {dacLimitMv=10001}),"dacLimitMv 请求 10001");
+            RejectPost("/api/params",SafetyWrite(baseline,new {feedforward=Enumerable.Repeat(new {torqueMnm=1,mv=1},12).ToArray()}),"最多支持 11 点");
+            var unchanged=(Dictionary<string,object>)GetJson("/api/params")["params"];
+            Assert(SampleNumber(unchanged,"motorLimitMa")==SampleNumber(parameters,"motorLimitMa") &&
+                   SampleNumber(unchanged,"dacLimitMv")==SampleNumber(parameters,"dacLimitMv"),"rejected settings unchanged");
             var wrongBoot = new Dictionary<string, object>(baseline);
             wrongBoot["bootId"] = Convert.ToInt64(baseline["bootId"]) + 1;
             RejectPost("/api/params", SafetyWrite(wrongBoot, new { ntcTripC = updated }), "板卡连接已变化");
@@ -392,7 +425,7 @@ internal static class GuiRunner
             Assert(SampleNumber(calibrationParams, "dynDecimals") == 2, "calibration wizard retained parameter write");
             page.ClickButton("3 位 (0.001)", false);
             page.WaitFor("document.body.innerText.includes('DYN-200 小数位已设为 3 位并写入 Flash')", "virtual torque decimals restored");
-            Pass("T9 保护参数读回门控、只提交改动字段、旧连接和旧 BOOT_ID 拦截、标定参数写回");
+            Pass("T9 电流、电压、标定点越界拒绝且读回不变，保护参数读回门控、只提交改动字段、旧连接和旧 BOOT_ID 拦截、标定参数写回");
         }
         finally { page.Evaluate("window.fetch = window.mwbTestFetch"); }
     }

@@ -64,7 +64,7 @@ namespace MotorWorkbench
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, version = "1.2.0", url, connected = board != null, transport, port = portName, ports,
+                    ok = true, version = "4.0.0", url, connected = board != null, transport, port = portName, ports,
                     connectionId = board == null ? (long?)null : connectionId,
                     bootId = board == null ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,
@@ -521,12 +521,12 @@ namespace MotorWorkbench
             var preset = new BenchPreset
             {
                 Name = Request.Str(req, "name", "未命名台架"), Note = Request.Str(req, "note", ""),
-                DynDecimals = (byte)Math.Max(0, Math.Min(3, Request.Int(req, "dynDecimals", 3))),
+                DynDecimals = req.ContainsKey("dynDecimals") ? (byte)Request.Encoded(req,"dynDecimals",0,3) : (byte)3,
                 MaxTorqueNm = Request.Dbl(req, "maxTorqueNm", 2.8), MaxCurrentA = Request.Dbl(req, "maxCurrentA", 1),
-                DacLimitMilliV = (ushort)Math.Max(0, Math.Min(10000, Request.Int(req, "dacLimitMv", 0))),
-                KpX100 = (uint)Math.Max(0, Request.Int(req, "kpX100", 4000)),
-                KiX100 = (uint)Math.Max(0, Request.Int(req, "kiX100", 20000)),
-                KdX100 = (uint)Math.Max(0, Request.Int(req, "kdX100", 50)),
+                DacLimitMilliV = req.ContainsKey("dacLimitMv") ? (ushort)Request.Encoded(req,"dacLimitMv",0,10000) : (ushort)0,
+                KpX100 = req.ContainsKey("kpX100") ? (uint)Request.Encoded(req,"kpX100",0,int.MaxValue) : (uint)4000,
+                KiX100 = req.ContainsKey("kiX100") ? (uint)Request.Encoded(req,"kiX100",0,int.MaxValue) : (uint)20000,
+                KdX100 = req.ContainsKey("kdX100") ? (uint)Request.Encoded(req,"kdX100",0,int.MaxValue) : (uint)50,
                 Feedforward = Request.ParseFeedforward(req.ContainsKey("feedforward") ? req["feedforward"] : null) ?? new FeedforwardPoint[0]
             };
             return WithBoard((b, id) =>

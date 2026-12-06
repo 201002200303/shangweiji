@@ -21,6 +21,11 @@ namespace MotorWorkbench
         public object[][] parameters { get; set; }
         public string[] stages { get; set; }
         public Dictionary<string,object> recipe { get; set; }
+        public string previewText { get; set; }
+        public string runText { get; set; }
+        public object[] sections { get; set; }
+        public bool hasPrecheck { get { return operation=="signed-triangle"; } }
+        public bool canReanalyze { get { return analysis=="torsion-ols-v1"; } }
         public string digest { get; set; }
     }
 
@@ -43,7 +48,7 @@ namespace MotorWorkbench
             d.digest = Hash(text);
             return d;
         }
-        internal static string Folder { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MotorWorkbench","Experiments"); } }
+        internal static string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MotorWorkbench","Experiments");
         internal static ExperimentDefinition[] List()
         {
             var result = new List<ExperimentDefinition>();
@@ -80,24 +85,25 @@ namespace MotorWorkbench
                 Definition.parameters.Select(p=>Values[(string)p[0]]).ToArray()));
         }
         public string Text(string key) { return Convert.ToString(Values[key],CultureInfo.InvariantCulture).Trim(); }
+        string Label(string key) { return (string)Definition.parameters.First(p=>(string)p[0]==key)[1]; }
         public double Number(string key)
         {
             double n;
             if (!double.TryParse(Text(key),NumberStyles.Float,CultureInfo.InvariantCulture,out n) || double.IsNaN(n) || double.IsInfinity(n))
-                throw new ArgumentException(key+" 必须为有限数值");
+                throw new ArgumentException(Label(key)+" 必须为有限数值");
             return n;
         }
         public double Positive(string key)
         {
             double n = Number(key);
-            if (n <= 0) throw new ArgumentException(key+" 输入 "+n+"，必须大于零");
+            if (n <= 0) throw new ArgumentException(Label(key)+" 输入 "+n+"，必须大于零");
             return n;
         }
         public int Count(string key, int minimum)
         {
             double n = Number(key);
             if (n < minimum || n > int.MaxValue || n != Math.Truncate(n))
-                throw new ArgumentException(key+" 必须是至少 "+minimum+" 的整数");
+                throw new ArgumentException(Label(key)+" 必须是至少 "+minimum+" 的整数");
             return (int)n;
         }
     }

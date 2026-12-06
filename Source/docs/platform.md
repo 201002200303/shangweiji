@@ -1,31 +1,32 @@
-# MotorWorkbench 重构与交接
+# MotorWorkbench v4.0.0 开发与排障
 
-基线为 175fef9，正式版 v1.1.2。七阶段合并交付 v1.2.0。主分支与历史发行包用于回退。切换版本前先结束试验并核对设备状态。不要用旧版覆盖新记录。
+本轮从 v1.2.0（9b97486）开始。保留历史成品，经典窗口及旧专用通道已退出构建。要回退，先停止并确认台架状态，单独解压旧包。不要同时让两个版本占用设备。
 
-## 计划与验收
+## 七步变更与验证边界
 
-0. 已备份 Git 历史、源码和发布包。独立解压重建后现代 GUI 通过 11/11。旧窗口回归按工程师要求停止。
-1. 已拆分生产目录并共用 sources.ps1。默认 verify.ps1 运行协议、虚拟板、控制及计划测试，gui-verify.ps1 验收现代窗口。旧窗口仅在显式使用 -IncludeClassicWindows 时运行。移动后离线回归通过，成品解压重建随发版复核。
-2. Runtime/RunSupervisor 由工作线程先确认停止、清理、发布结果，再唤醒等待者。未确认时界面持续显示原因，连接时重新查询 Idle。离线回归（含取消与清理异常交错）及前端类型检查通过。窗口证据见 validation/gui-acceptance/report.html。
-3. 多通道采集、原始记录与回放。核对缺口、时间、落盘失败和离线复算。
-4. 分离计划、阶段调度和模式控制。检查时间、轮次、旧配方和每项实际限制。
-5. 试验库与双向刚度包。分别记录仿真、历史数据复算和实机证据。
-6. 用恒速带载扫点验证第二个包无需专用窗口或独立执行器。
-7. 在同一运行宿主上提供本地自动化接口、MCP 和 Skill。
+1. 从 WebView2、无窗口入口和回归程序分别检查依赖，独立编译，识别旧窗口专属代码。
+2. 清理经典 UI、旧 XML 执行器、旧 USB-CAN、G474、热试验窗口、相关专用测试和两套绘图库。仍保留 WebView2 的 WinForms 宿主及新版使用的 H723 协议和虚拟板。
+3. ModernWorkbenchSession 统一连接和任务所有权。ManualDrive 独立解析、发布完整点动指令。AutomationGrant 保存一次性计划。ExperimentCommands 选择执行能力。历史复算交给 AnalysisHost。
+4. TrialRun 为普通编排、扫点和刚度共用读回、归档与分析流程。RunSupervisor 负责先停机、释放资源、封存、发布结果，再解除占用。TrialScheduler.Ticks 提供可取消节拍。标定和手动调试仍各有操作语义。
+5. 峰值搜索按方向统一计算。PeakSearch 处理角度、扭矩、寻峰速度与饱和判断，SineStallCalibration 计算跟踪位置，AutoLoadController 判断稳定窗口，SignedTorqueController 算有符号电流。Control 不操作串口、界面或日志。SineStallRun 只在运行层安排准备、保持、回中和跟踪。
+6. 试验库按清单显示分组。sections.keys 归入折叠设置，未分组的参数留在主表。summary、previewText、runText 用 {参数名} 引用值，serial 指定实机第二串口，save 指定可复用组。未声明分组的旧包仍可显示全部输入。每个清单摘要一份本机设置，明确载入后才应用。修改清单会得到新摘要。
+7. 以 sources.ps1 参与编译的 C# 文件物理行计，含空行和注释，排除测试、固件和生成页面。基线 81 文件 18,512 行，移除旧功能后 40 文件 8,286 行，最终 44 文件 8,033 行。净减 10,479 行，其中现用后端再减 253 行。前端源码净增 44 行。会话从三个 partial 文件共 937 行降至单文件 617 行。正弦相关实现从 798 行降至 544 行。行数用于跟踪规模，验收另看实际执行和测试。
+
+回归会在临时目录创建具有新 ID 的三点反序扫点包并运行、检查报告。已有动作内换流程无需添加页面或编译分支。新增硬件、反馈律或分析方法仍需实现和验证。桌面验收报告见 [report.html](../validation/gui-acceptance/report.html)。虚拟测试与历史复算不能替代台架验收。
 
 ## 从哪里开始读
 
-默认桌面从 UiKit.cs 进入 Host/ModernWorkbenchForm。web-ui/src 的 React 页面通过 Host/ModernBridge 调用 Application/ModernWorkbenchSession。后者仍负责连接、活动、设置和调试，后续逐项迁移。
+默认桌面从 UiKit.cs 进入 Host/ModernWorkbenchForm。web-ui/src 的 React 页面通过 Host/ModernBridge 调用 Application/ModernWorkbenchSession。后者管理连接和活动，执行状态按任务保存。
 
 |问题|起点|相邻模块|
 |---|---|---|
 |配方或预览不符|Planning/TrialPlanCompiler|tests/TrialPlanChecks|
 |试验执行或停止|Runtime/ModernTrialExecutor、BoardActivityCoordinator|tests/BoardActivityChecks|
-|标定与定载|Control/BrakeCalibrationRunner|Devices/H723/H723Connection|
+|标定与定载|Runtime/BrakeCalibrationRunner|Devices/H723/H723Connection|
 |握手、数据、板卡拒绝|Devices/H723/BoardSession、BoardMessages、BoardProtocol|board/ 协议与向量，Firmware_H723/src/bench.c|
 |实时图和导出|Recording/ModernRunJournal|Host/ModernBridge、web-ui/src|
 
-目录表示代码归属，当前仍在同一 .NET Framework 程序集中。新增生产模块要登记 sources.ps1。测试只进入回归程序。旧窗口相关文件暂留原位。修改协议须同时核对固件和测试向量。
+目录表示代码归属，当前仍在同一 .NET Framework 程序集中。新增生产模块要登记 sources.ps1。测试只进入回归程序。历史开发记录可能仍引用旧路径。修改协议须同时核对固件和测试向量。
 
 工程师应能看到实际限制值、单位、来源、适用条件和处理位置。硬件能力、板卡读回、配置、算法条件和建议值分开说明。未知项标为未读取，禁止把未确认显示为已停机。
 
@@ -37,7 +38,7 @@
 
 ## 调度、控制与限制
 
-阶段 4 将循环交给 Runtime/TrialScheduler，显式时限由 StageBudget 计算。Control/SineStallController 和 AutoLoadController 分别负责正弦辨识与定载。取消失效的寻峰超时校验，保留工程师指定的总时限。CSV 旧 round 仍为组内轮次，末尾追加 global_round 与 group_round。
+流式试验共用 Runtime/TrialScheduler，显式时限由 StageBudget 计算。Runtime/SineStallRun 和 Control/AutoLoadController 分别负责正弦辨识与定载。取消失效的寻峰超时校验，保留工程师指定的总时限。CSV 旧 round 保留原有语义，末尾追加 global_round 与 group_round。
 
 Planning/LimitReview 是自由编排预检和执行共同使用的板卡约束检查。界面“限制与预检”可检查勾选或全部段。主机记录 limits 事件。设备实际能力、样品与工装仍需现场复核。手动调试不再将大于 100 A 的请求默默改成 100 A，按实际模式、板卡读回和协议校验。注意核对历史参数再启动。阶段内已编译并验证电流、电压冲突和旧超时输入。整体验收以最终发布记录为准。
 
@@ -50,7 +51,7 @@ Planning/LimitReview 是自由编排预检和执行共同使用的板卡约束�
 5. 刚度使用 Devices/Vesc/FlangeEncoder 的独立串口。Runtime/TorqueCycleRun 管理稳压、基准、周期、反馈年龄和中止，Control/SignedTorqueController 只算下一次电流。Recording/RunArchive 保存证据，ModernRunJournal 供界面和普通导出使用。AnalysisHost/StiffnessAnalysis 算指标，StiffnessReport 生成 HTML 内嵌 SVG。详见[试验说明](../Experiments/stiffness/method.md)。
 6. 先读 result.json 的停止和异常，再看分析目录。已封存的采集仍可能分析失败。缺失报告时查 analysis-error.txt。缺失停止证据按未确认处理。磁盘空间和长试验内存需自行监控，当前没有自动轮转。离线回放和本机接口见 [Automation](../Automation/README.md)。
 
-## 阶段 5 至 7 如何复用
+## 怎样扩展
 
 |想改什么|先改哪里|怎样验证|
 |---|---|---|
@@ -60,13 +61,13 @@ Planning/LimitReview 是自由编排预检和执行共同使用的板卡约束�
 |拟合或判据|AnalysisHost 中独立版本化方法，保留旧结果|复算相同 CSV，逐圈比对方向、加载区间、点数和单位|
 |页面或 Agent|页面在 web-ui/src，自动化适配在 Automation，调用同一会话|类型检查并生成 ui.html，运行新版 GUI 和 test_adapter.py|
 
-目前支持 plan + segments 和 signed-triangle + torsion-ols-v1。扫点由 RecipeExpansion 展开并复用普通编排，SegmentAnalysis 检查稳定窗口。已有能力内的配方不用编译。新的操作或算法仍要在宿主注册、校验、测试并构建。外部清单只解释数据。刚度仍有专用循环，部分旧控制器仍引用执行进度和日志类型。
+目前支持 plan + segments 和 signed-triangle + torsion-ols-v1。扫点由 RecipeExpansion 展开并复用普通编排，SegmentAnalysis 检查稳定窗口。已有能力内的配方不用编译。新的操作或算法仍要在宿主注册、校验、测试并构建。外部清单只解释数据。刚度与普通编排共用节拍和生命周期，各自处理不同的反馈和阶段。
 
 ## 工程师怎样定位限制
 
 - 自由编排到“限制与预检”读当前板卡和段参数。试验库在所选包中核对，演练显示虚拟板值。修改后重新检查。运行目录的 limits 事件用于复核实际读回。
 - 电流达不到先分清相电流、母线电流与目标扭矩。核对模式、工程限流、板卡读回、协议量化和驱动器。为避免旧点动参数突然放大，超过旧 100 A 的手动请求需要在当前连接显式确认。该数值不代表额定值。
-- OUT1 核对量程、限制、变化率、稳压时间和回采。指令到位无法证明夹紧。未知固件、驱动器内部和外部电源限制无法由页面穷举。
+- OUT1 核对量程、限制、变化率、稳压时间和回采。指令到位无法证明夹紧。设备参数越界会在写入前拒绝。标定表最多 11 点。切换或保存 Flash 预设时，较高的预设电流会提高板卡上限，操作前核对。试验库保存台架设置只写本机。未知固件、驱动器内部和外部电源限制无法由页面穷举。
 - 刚度低载预检与连接、样品和参数绑定。单圈无法评价重复性。换实物或重新装夹后重新预检。示例不能充当产品标准。
 - 待现场确认测角来源、比例、极性、对时、载荷路径、控制稳定性、断连停止及卸载。Windows 调度不提供硬实时保证。本次未刷写板卡或运行实机。
 - 交接时附版本、包与参数、连接信息、故障前后事件、停止结果和对应模块测试。无需加载整仓、生成的 ui.html 或全部历史波形。

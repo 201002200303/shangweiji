@@ -11,20 +11,20 @@ namespace MotorWorkbench
         static readonly object gate = new object();
         static readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
 
-        static string FilePath()
+        static string FilePath(string file)
         {
-            string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MotorWorkbench");
+            string directory = Environment.GetEnvironmentVariable("MWB_TEST_PREFS") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MotorWorkbench");
             Directory.CreateDirectory(directory);
-            return Path.Combine(directory, "ui-prefs.json");
+            return Path.Combine(directory, file);
         }
 
-        public static object Read()
+        public static object Read(string file="ui-prefs.json")
         {
             lock (gate)
             {
                 try
                 {
-                    string path = FilePath();
+                    string path = FilePath(file);
                     if (File.Exists(path)) return json.DeserializeObject(File.ReadAllText(path, Encoding.UTF8));
                 }
                 catch (IOException) { }
@@ -35,9 +35,9 @@ namespace MotorWorkbench
             }
         }
 
-        public static void Write(Dictionary<string, object> prefs)
+        public static void Write(Dictionary<string, object> prefs,string file="ui-prefs.json")
         {
-            lock (gate) File.WriteAllText(FilePath(), json.Serialize(prefs), Encoding.UTF8);
+            lock (gate) File.WriteAllText(FilePath(file), json.Serialize(prefs), Encoding.UTF8);
         }
     }
 }

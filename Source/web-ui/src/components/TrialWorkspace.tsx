@@ -511,6 +511,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                       <Compass className="w-3 h-3" /> 新建/标定 →
                     </button>
                   </div>
+                  {state.connected&&<p className="text-xs leading-5">写入会更新制动参数和标定表。若预设电流更高，板卡相电流上限也会提高至该值。</p>}
                   {presets.map((p) => {
                     const isActive = state.activePreset === p.name;
                     const busy = applyingPreset === p.name;

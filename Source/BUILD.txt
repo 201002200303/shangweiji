@@ -1,5 +1,5 @@
-MotorWorkbench v1.2.0 · Windows / .NET Framework 4.8
-默认离线回归不打开经典窗口。GUI 验收仅覆盖当前 WebView2。
+MotorWorkbench v4.0.0 · Windows / .NET Framework 4.8
+桌面只保留 WebView2。离线回归覆盖协议、控制和试验包。
 在仓库根目录以 PowerShell 执行：
   .\Source\build.ps1
   .\Source\verify.ps1
@@ -9,5 +9,5 @@ MotorWorkbench v1.2.0 · Windows / .NET Framework 4.8
 build 可用 -OutputDirectory 指定输出目录。verify 只运行离线测试，需要 Windows 图形桌面。
 package 验证文档并重新编译，然后将 EXE、ZIP 及散列同步到根目录与 Source。
 React 源码改动后，在 Source/web-ui 执行 npm ci 和 npm run build，生成并同步 Source/ui.html。
-包内 Source/.deps 提供 AntdUI 与 WebView2 SDK，Source/vendor 提供 ScottPlot。随包的 Source/ui.html 可用于离线重建上位机。
+包内 Source/.deps 提供 WebView2 SDK，Source/ui.html 可用于离线重建上位机。
 固件编译与板型配置见 Firmware_H723/README.md。V1、V2 目标分别输出到 validation 下对应版本目录。

@@ -8,6 +8,7 @@ namespace MotorWorkbench
         {
             try
             {
+                ExperimentCatalog.Folder=System.IO.Path.Combine(args[0],"test-packages");
                 Bootstrap.Initialize();
                 BoardProtocolChecks.Run(args[1]);
                 VirtualBoardChecks.Run();

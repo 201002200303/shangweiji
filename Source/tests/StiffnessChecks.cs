@@ -41,13 +41,27 @@ namespace MotorWorkbench
             Console.WriteLine("PASS signed stiffness fits, formal cycle selection and spread");
             ExercisePackage();
             ExercisePackage("load-sweep");
+            // A third package is discovered from disk with a different ID and a different load sequence.
+            var copy=ExperimentCatalog.List().Single(d=>d.id=="load-sweep");
+            copy.id="regression-"+Guid.NewGuid().ToString("N");
+            copy.name="三点反序扫点";
+            copy.parameters.Single(p=>(string)p[0]=="loads")[3]="1.5,1,0.5";
+            string dir=Path.Combine(ExperimentCatalog.Folder,copy.id);
+            string file=Path.Combine(dir,"manifest.json");
+            Directory.CreateDirectory(dir);
+            try
+            {
+                File.WriteAllText(file,new JavaScriptSerializer().Serialize(copy));
+                ExercisePackage(copy.id);
+            }
+            finally { File.Delete(file); Directory.Delete(dir); }
         }
         static void ExercisePackage(string id="stiffness")
         {
             var d=ExperimentCatalog.List().Single(x=>x.id==id);
             var values=d.parameters.ToDictionary(p=>(string)p[0],p=>p[3]);
             if(id=="stiffness") { values["period"]=6; values["warm"]=1; values["slew"]=20; }
-            else { values["hold"]=.4; values["window"]=.2; values["loads"]="0.5,1"; }
+            else { values["hold"]=.4; values["window"]=.2; if(id=="load-sweep") values["loads"]="0.5,1"; }
             var req=new Dictionary<string,object>{{"values",values},{"id",d.id},{"digest",d.digest},{"simulate",true}};
             var json=new JavaScriptSerializer();
             using(var session=new ModernWorkbenchSession("test"))
@@ -61,7 +75,7 @@ namespace MotorWorkbench
                     {
                         if(!(bool)state["hasReport"] || !(bool)state["stopConfirmed"] || session.ReadReport().Length<1000)
                             throw new Exception("package failed "+json.Serialize(state));
-                        if(id=="load-sweep" && !(state["analysisStatus"]+"").Contains("共 2 点"))
+                        if(d.operation=="plan" && !(state["analysisStatus"]+"").Contains(id=="load-sweep"?"共 2 点":"共 3 点"))
                             throw new Exception("missing sweep statistics");
                         Console.WriteLine("PASS virtual "+id+", confirmed stop and report");
                         return;

@@ -5,7 +5,7 @@ MotorWorkbench 开发交接
 
 MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Windows 上位机，用于双通道试验编排、自动化磁粉制动器标定、实时波形监测、工程调试与实验报告导出。
 
-当前正式发布版本为 v1.2.0（发布日期 2026-12-06），程序集与文件版本 1.2.0.0，产品版本 1.2.0。此前全部研发测试迭代（v0.2.0-beta 至 v2.4.0-beta）均已统一标注 `-beta` 并归档至 `README_2_版本记录_v1.2.0.txt` 的「旧发布标识附录」。运行环境为 Windows 10/11 + .NET Framework 4.8（系统内置 WebView2 运行时），单文件便携 EXE 内嵌现代 React + uPlot 前端与 C# 通信安全核，同时保留 `--classic` 启动传统 WinForms 界面与旧 USB-CAN/G474 通道。配套固件为 `Firmware_H723 v2.4.3`（本次未刷写，现场版本以握手为准）。
+当前正式发布版本为 v4.0.0（2026-12-06），程序集及文件版本 4.0.0.0。Windows 10/11 x64、.NET Framework 4.8、WebView2。配套 H723 固件仍为 v2.4.3，现场版本以握手为准。移除经典入口属于不兼容变化。为保留本地已有 v2.0.0、v3.0.0 同名历史成品，主版本跳至 4。
 
 2 功能清单
 
@@ -30,40 +30,20 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 - 设备安全与工程调试台：保留保护参数回读门控、差量提交与 `bootId`/`connectionId` 校验；顶部新增 6 卡片实时遥测条；调试台支持 4 种模式——「长按点动」（鼠标按下正转/反转持续输出、150 ms 心跳保活、松开即停且后端 450 ms 死人开关看门狗兜底）、「微步定位」（±相对角度）、「恒流/抱闸」与「持续输出」（调试电流上限放宽至 400 A），并集成 DYN-200 一键清零与安全急停确认。
 - CSV 与矢量 HTML 实验报告：一键导出带时间戳防缓存的 CSV（完整逐点数据）与独立 HTML 报告（内嵌扭矩/转速电流/OUT1温升三张自适应双轴矢量 SVG 波形图、6 项 KPI 总览与分段统计表；剔除 AutoLoad 寻压阶段误差干扰并准确区分锁压正反转）。
 
-2.4 兼容传统通道（`--classic`）
-- 保留经典 USB-CAN 电机试验、热平衡/堵转队列、三合一诊断 USB1 只读监控与独立 G474 正弦电流入口。
+2.4 标准试验库
+双向刚度主表显示样品、正式峰值和周期。加载方案、测角、保护、整定分组。台架设置按包摘要保存在本机，显式载入，不保存工程确认。恒速扫点复用普通编排。两者都支持离线演练、确认停止与分析报告。
 
 3 实现原理
 
-桌面和本机工具共用会话，编排先编译，执行占用板卡，采集异步写盘，停止确认与分析结论分别记录。
-
-- 现代界面宿主与通信：`ModernWorkbenchForm` 承载 WebView2 窗体，嵌入单文件 `ui.html`；`ModernBridge` 负责本地 HTTP/SSE 路由（含点动保活 `/api/jog/hold` 与防缓存报告导出）；`ModernWorkbenchSession` 管理连接状态、板卡身份、死人开关看门狗与遥测轮询。
-- 独占租约与安全停机：`BoardActivityCoordinator` 统一管理试验、标定、点动与参数操作的独占租约，急停、停止或点动心跳超时均通过 `H723Connection.ConfirmIdle()` 核实停机，断链时如实报告「停机未确认」。
-- 计划编译与执行：`TrialPlanCompiler` 负责参数校验、波形求值与抗混叠单周期预览采样；`ModernTrialExecutor` 负责流式下发、多圈相对位置锚点、自动定压状态机与正弦堵转双向实测非线性查找表前馈闭环；`BrakeCalibrationRunner` 负责扫点、自检前电流上限预校验与闭环自检；`ModernDeviceSettings` 负责 `bootId`/`connectionId` 校验与差量合并；`ModernRunJournal` 在锁内复制快照、锁外格式化 CSV/SVG-HTML 报告。
-- H723 流式协议与固件闭环：`H723Connection` 使用 0x26 二进制流式帧与 `Firmware_H723` 通信；固件 `bench.c` 运行 200 Hz 扭矩/位置级联堵转闭环及斜率归一化制动器闭环（超调立即卸荷、充磁期抗饱和）；`H723VirtualBoard` 与 `VirtualBoard` 在离线与 GUI 验收中提供高保真仿真。
+桌面、CLI 和 MCP 共用会话。Application 管连接、授权和占用。Runtime/TrialRun 负责各类试验的读回、检查、采集和报告，TrialScheduler 统一节拍，RunSupervisor 负责收尾。普通编排和扭矩循环保留各自的阶段逻辑。Control 只计算，设备操作和记录由 Runtime 负责。急停与正常结束均需看实际停止证据。
 
 4 文件清单
 
-模块位置以 sources.ps1 和 docs/platform.md 为准。下文旧记录中的同名文件可按文件名查找。
-
-4.1 现代前端与桥接层（`Source/web-ui/` 与 `Source/`）
-- `Source/web-ui/src/App.tsx`、`api.ts`、`types.ts`、`utils/plotInteractions.ts`：应用顶层状态、API 客户端（含长按点动与 Flash 策略接口）、通道与波形类型、统一 uPlot 鼠标交互。
-- `Source/web-ui/src/components/{TrialWorkspace,DualPreviewChart,UPlotOscilloscope,CalibrationWizard,DeviceSafetyPanel,NumericInput}.tsx`：试验编排台（含正弦堵转与首页 Flash 策略）、计划预览、实时示波器、标定向导、设备安全调试台与统一数值输入组件。
-- `Source/Host/ModernWorkbenchForm.cs`、`ModernBridge.cs`、`ModernWorkbenchSession.cs`、`ModernUiPreferences.cs`：WebView2 宿主、HTTP/SSE 桥接、会话与本地偏好持久化。
-
-4.2 H723 核心、编排与安全层（`Source/`）
-- `BoardActivityCoordinator.cs`、`ModernDeviceSettings.cs`、`TrialPlanCompiler.cs`、`ModernTrialExecutor.cs`、`BrakeCalibrationRunner.cs`、`ModernRunJournal.cs`、`WorkbenchPresets.cs`：租约与停机确认、保护差量写入、计划编译与抗混叠预览、三模式执行器、标定、预设与矢量报告生成。
-- `H723Connection.cs`、`H723TrialRunner.cs`、`H723VirtualBoard.cs`、`H723Calibration.cs`、`H723DeviceForm.cs`、`BoardProtocol.cs`、`BoardMessages.cs`、`VirtualBoard.cs`：0x26 协议、流式执行与虚拟板仿真。
-
-4.3 配套固件与传统兼容模块
-- `Firmware_H723/src/bench.c`、`Firmware_H723/include/bench.h`：H723 堵转位置级联闭环与制动器斜率归一化防死锁 PID。
-- `Source/` 传统兼容：`Dashboard.cs`、`TrialComposer.cs`、`TrialEditor.cs`、`TrialProgram.cs`、`TrialReport.cs`、`QueueProgram.cs`、`Waveforms.cs`、`WaveCanvas.cs`、`EncosMixedPosition.cs`、`ThreeInOneMonitor.cs`、`Protocol.cs`、`G474Window.cs`。
-
-4.4 构建、验收与文档
-- `Source/AssemblyInfo.cs`、`build.ps1`、`package.ps1`、`check-versions.ps1`、`verify.ps1`、`gui-verify.ps1`、`gui-tests/GuiRunner.cs`、`tests/`。
-- `AGENTS.md`（根目录与 `Source/` 同步）、三份带版本号后缀的 README 文档（`README_1_开发_v1.2.0.txt`、`README_2_版本记录_v1.2.0.txt`、`README_3_版本清单_v1.2.0.txt`）。
+按问题查 Source/docs/platform.md。源码编译清单见 sources.ps1。入口 UiKit.cs，窗口与桥接 Host，页面 web-ui/src，计划 Planning，协议 Devices，运行 Runtime，计算 Control，记录 Recording，分析 AnalysisHost，包定义 Experiments，本机工具 Automation。ui.html 由前端生成。tests 和 gui-tests 分别对应离线和真实窗口验收。
 
 5 开发日志
+
+- 2026-12-06，v4.0.0。清理经典窗口、旧执行链、旧专用测试和绘图库。取消会话 partial 分散实现。合并运行生命周期和节拍，分离手动驱动、正弦映射及定载判断。试验库由清单分组。正弦寻峰的超矩阈值也覆盖峰值保持，在预检展示。详见版本记录。
 
 - 2026-12-06，v1.2.0。七阶段迁移，保留经典入口兼容。新版默认回归不打开经典窗口。验证边界见版本记录。
 
@@ -71,7 +51,7 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 - 2026-12-03，v1.1.1（大扭矩/大行程台架正弦堵转寻峰与相电流上限修复）。移除「正弦堵转」双向寻峰超时限制与低速硬顶（原 `3.5 °/s` 与 `15 s` 超时导致 `±280 N·m / ±60°` 负寻峰被截断），升级为在线局部刚度自适应控速 + 实测非线性 `θ(τ)` 双向查找表插值 + 60° 停滞真打滑与电流饱和保护 + 按行程自适应回中与峰顶微调；修复大电流标定自检触发 `UnsafePlan` 问题，标定向导新增板卡 Flash 相电流上限实时提示与一键提高写入 Flash 按钮，全站扭矩/电流上限放宽至 `500 N·m / 400 A`，切换台架预设时自动同步提高 `motor_limit_ma`。
 - 2026-12-02，v1.1.0（功能升级与全模式控制重构）。新增「正弦堵转」双侧物理角刚度前馈闭环模式（实机 COM13 ±20 N·m 0.1–0.5 Hz 与 60 s 连续 18 周期烤机全过）；升级「堵转」固件 200 Hz 扭矩->20 kHz 位置级联伺服；修复「转动带载」多圈相对位置锚点及大台架磁粉制动器 PID 归一化与自动定载低速死锁问题；首页新增 Flash 策略状态条与一键切策略标签页；「设备与安全」新增 4 模式工程调试台；修复长时高频计划预览欠采样混叠 Bug（≥24 点/周期）。
 - 2026-12-01，v1.0.0（正式版）。正式交付里程碑版本：补齐滚轮缩放/框选/平移交互、计划预览双图/单图切换、参数独立勾选与峰谷水平虚线标线、实时示波器全局 Y/局部 Y 切换与最新值水平虚线读数游标、高审美矢量 SVG HTML 报告及时间戳防缓存。
-- 2026-11-10 至 2026-12-01，v0.2.0-beta 至 v2.4.0-beta。历史研发测试迭代（详见 `README_2_版本记录_v1.2.0.txt` 附录）。
+- 2026-11-10 至 2026-12-01，v0.2.0-beta 至 v2.4.0-beta。历史研发测试迭代（详见 `README_2_版本记录_v4.0.0.txt` 附录）。
 
 6 接手须知
 
@@ -87,7 +67,7 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 
 7 已知限制与待办
 
-新增流程待实机对时、反馈极性、卸载和故障验收。回放使用 Automation/replay.ps1。包只能组合已支持的动作与分析。下列历史说明以本次交接为准。
+经典 USB-CAN、G474、旧热试验窗口及旧 XML 工作流已退出当前版本，需要时使用 v1.2.0 快照。新增流程待实机对时、反馈极性、卸载和故障验收。回放使用 Automation/replay.ps1。包只能组合已支持的动作与分析。下列历史说明以本次交接为准。
 
 - 当前架构面向单轴测功台架；5 小时连续运行按 200 Hz 约产生 360 万个样本点，导出大文件需保证磁盘空间。
 - 极高频率且超长单段（例如 > 10 Hz × 600 s 以上，周期数超 6000 个）计划预览受单段 6000 点上限约束；可在图上滚轮局部放大或缩短单周期预览时长查看细节。

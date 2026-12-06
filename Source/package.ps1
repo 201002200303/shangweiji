@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Split-Path $PSScriptRoot -Parent
 & (Join-Path $PSScriptRoot 'check-versions.ps1')
 & (Join-Path $PSScriptRoot 'build.ps1')
-$release = 'MotorWorkbench-v1.2.0'
+$release = 'MotorWorkbench-v4.0.0'
 $zipName = "$release.zip"
 $files = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
 function Add-File([string]$name,[string]$file) {
@@ -17,7 +17,7 @@ function Add-Tree([string]$prefix, [string]$directory) {
         Add-File ($prefix+'/'+$item.FullName.Substring($directory.Length+1)) $item.FullName
     }
 }
-$docs = 'README_1_开发_v1.2.0.txt','README_2_版本记录_v1.2.0.txt','README_3_版本清单_v1.2.0.txt'
+$docs = 'README_1_开发_v4.0.0.txt','README_2_版本记录_v4.0.0.txt','README_3_版本清单_v4.0.0.txt'
 foreach ($name in $docs + @('BUILD.txt','README.md','使用说明.md')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $root $name) -Force
     Add-File $name (Join-Path $root $name)
@@ -38,7 +38,7 @@ foreach ($item in (Get-ChildItem -LiteralPath $PSScriptRoot -File -Force)) {
 }
 . (Join-Path $PSScriptRoot 'sources.ps1')
 foreach ($dir in $moduleRoots) { if (Test-Path (Join-Path $PSScriptRoot $dir)) { Add-Tree "Source/$dir" "$PSScriptRoot/$dir" } }
-foreach ($dir in 'Automation','Experiments','docs','board','licenses','tests','gui-tests','web-ui/src') {
+foreach ($dir in 'Automation','Experiments','docs','board','tests','gui-tests','web-ui/src') {
     Add-Tree "Source/$dir" "$PSScriptRoot/$dir"
 }
 $evidence = 'validation/gui-acceptance'
@@ -61,10 +61,11 @@ foreach ($wvRel in '.deps/Microsoft.Web.WebView2.1.0.2903.40/lib/net462/Microsof
                    '.deps/Microsoft.Web.WebView2.1.0.2903.40/NOTICE.txt') {
     Add-File ("Source/" + $wvRel) (Join-Path $PSScriptRoot $wvRel)
 }
-Add-Tree 'licenses' "$PSScriptRoot/licenses"
-foreach ($item in (Get-ChildItem "$PSScriptRoot/licenses" -File)) {
-    Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $root ('licenses/'+$item.Name)) -Force
-}
+$notice = 'licenses/THIRD-PARTY-NOTICES.txt'
+New-Item -ItemType Directory -Force (Join-Path $root 'licenses') | Out-Null
+Copy-Item -LiteralPath "$PSScriptRoot/$notice" -Destination "$root/$notice" -Force
+Add-File $notice "$PSScriptRoot/$notice"
+Add-File "Source/$notice" "$PSScriptRoot/$notice"
 foreach ($name in @('README_1_开发.txt','README_2_版本记录.txt','README_3_版本清单.txt','README.md','CMakeLists.txt')) {
     Add-File "Firmware_H723/$name" (Join-Path $root "Firmware_H723/$name")
 }

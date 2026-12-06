@@ -1,31 +1,67 @@
 {
-  "schema":1, "id":"stiffness", "version":"1.0.0", "name":"双向准静态刚度",
-  "description":"0 → 正峰 → 负峰 → 0 连续加载。先做低载预检并核对方向、装夹、倍率和时间偏差。样例参数仅对应历史小台架。虚拟角度为合成信号，不能用于验收。",
-  "operation":"signed-triangle", "analysis":"torsion-ols-v1",
-  "parameters":[
-    ["sample","样品编号","","待填写"],
-    ["port","独立法兰串口","VESC mode=1",""],
-    ["peak","正式峰值 / 额定扭矩","N·m",12],
-    ["checkPeak","预检峰值","N·m",3],
-    ["checkPeriod","预检周期","s",16],
-    ["period","正式周期","s",120],
-    ["warm","预加载圈数","圈",3],
-    ["count","正式记录圈数","圈",3],
-    ["volts","反力端 OUT1","V",6.5],
-    ["current","相电流幅值上限","A",8],
-    ["trip","实测扭矩中止幅值","N·m",16],
-    ["travel","法兰相对基准最大偏转","°",1],
-    ["age","允许反馈最大年龄","ms",250],
-    ["scale","CAN 角转为输出侧角的倍率","已折算填 1",1],
-    ["flangeScale","法兰角倍率与方向","通常 ±1",1],
-    ["ff","电流前馈","A/(N·m)",0.39],
-    ["kp","比例增益","A/(N·m)",0.14],
-    ["ki","积分增益","A/(N·m·s)",0.65],
-    ["integral","积分限幅","A",3.5],
-    ["dead","误差死区","N·m",0.05],
-    ["slew","电流变化率","A/s",6],
-    ["settle","加载前稳压时间","s",0.8],
-    ["tracking","预检允许跟踪 RMS","N·m",0.5]
+  "schema": 1,
+  "id": "stiffness",
+  "version": "1.1.0",
+  "name": "双向准静态刚度",
+  "description": "测量加载时减速器两端的相对扭转，分别计算正向和负向刚度。",
+  "operation": "signed-triangle",
+  "analysis": "torsion-ols-v1",
+  "parameters": [
+    [ "sample", "样品编号", "", "" ],
+    [ "port", "输出端编码器串口", "", "" ],
+    [ "peak", "正式峰值扭矩", "N·m", 12 ],
+    [ "checkPeak", "预检峰值", "N·m", 3 ],
+    [ "checkPeriod", "预检周期", "s", 16 ],
+    [ "period", "正式周期", "s", 120 ],
+    [ "warm", "预加载圈数", "圈", 3 ],
+    [ "count", "正式记录圈数", "圈", 3 ],
+    [ "volts", "制动器电压", "V", 6.5 ],
+    [ "current", "相电流幅值上限", "A", 8 ],
+    [ "trip", "实测扭矩中止幅值", "N·m", 16 ],
+    [ "travel", "输出端最大偏转", "°", 1 ],
+    [ "age", "反馈最长允许延迟", "ms", 250 ],
+    [ "scale", "电机角折算系数", "", 1 ],
+    [ "flangeScale", "输出端角度系数", "", 1 ],
+    [ "ff", "电流前馈系数", "A/(N·m)", 0.39 ],
+    [ "kp", "比例增益", "A/(N·m)", 0.14 ],
+    [ "ki", "积分增益", "A/(N·m·s)", 0.65 ],
+    [ "integral", "积分限幅", "A", 3.5 ],
+    [ "dead", "误差死区", "N·m", 0.05 ],
+    [ "slew", "电流变化率", "A/s", 6 ],
+    [ "settle", "加载前稳压时间", "s", 0.8 ],
+    [ "tracking", "预检跟踪误差上限", "N·m RMS", 0.5 ]
   ],
-  "stages":["通道与基准检查","稳压","连续三角波加载","停止确认","逐圈分析与出图"]
+  "stages": [ "低载预检", "双向加载", "停止确认", "分析与出图" ],
+  "previewText": "本次低载预检 · ±{checkPeak} N·m · {checkPeriod} s × 1 圈",
+  "runText": "正式加载 · ±{peak} N·m · 每圈 {period} s · 预加载 {warm} 圈，记录 {count} 圈",
+  "sections": [
+    {
+      "title": "加载方案",
+      "keys": [ "checkPeak", "checkPeriod", "warm", "count", "settle" ],
+      "summary": "预检 ±{checkPeak} N·m · {checkPeriod} s　正式预加载 {warm} 圈、记录 {count} 圈",
+      "help": "每圈从零加载到正峰，再到负峰，最后回零。正式峰值也是拟合参考扭矩。"
+    },
+    {
+      "title": "台架与测角",
+      "keys": [ "port", "volts", "scale", "flangeScale" ],
+      "summary": "制动 {volts} V · 电机侧 ×{scale} · 输出端 ×{flangeScale}",
+      "save": true,
+      "serial": "port",
+      "help": "板卡从电机读取角度，第二个编码器测输出轴实际转动。两者折算到输出侧后相减得到扭转角。若电机已给出输出侧角度，系数填 1。转子机械角按减速比折算，电角度还需考虑极对数。负号表示反向。第二路采用 VESC mode=1，需确认实际接线和方向。"
+    },
+    {
+      "title": "保护与中止",
+      "keys": [ "current", "trip", "travel", "age", "tracking" ],
+      "summary": "限流 {current} A · 扭矩达到 ±{trip} N·m 或偏转超过 {travel}° 中止 · 延迟上限 {age} ms",
+      "save": true,
+      "help": "反馈或控制间隔超过设定时间也会中止。预检误差决定能否进入正式试验。板卡独立保护见运行前核对。"
+    },
+    {
+      "title": "控制器整定",
+      "keys": [ "ff", "kp", "ki", "integral", "dead", "slew" ],
+      "summary": "仅调试时修改",
+      "save": true,
+      "help": "前馈系数用目标扭矩估算电流，PI 根据扭矩传感器反馈修正。日常沿用已验证的台架设置。示例值来自小台架，换电机后请重新核对。"
+    }
+  ]
 }
