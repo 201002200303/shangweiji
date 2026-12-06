@@ -495,6 +495,7 @@ export default function App() {
           )}
         </div>
         <div className="flex items-center gap-4 shrink-0 tabular">
+          {state.archivePath && <button title={state.archivePath} onClick={() => window.prompt('本次试验原始记录目录（可复制）', state.archivePath)}>记录目录</button>}
           <span>预设：{state.activePreset}</span>
           <span>样本：{samples.length}</span>
         </div>

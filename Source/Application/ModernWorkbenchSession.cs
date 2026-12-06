@@ -29,6 +29,7 @@ namespace MotorWorkbench
         string status = "就绪 · 请选择串口或虚拟 H723 板卡连接", lastError = "";
         BoardStopResult lastStop = BoardStopResult.NotStarted;
         string motionBlock = "";
+        string archivePath = "";
         BoardActivityCoordinator.Lease active;
         Activity activity;
         ModernTrialExecutor trial;
@@ -76,7 +77,7 @@ namespace MotorWorkbench
                     calibrating = activity == Activity.Calibration, debugging = activity == Activity.Debug,
                     debugSpeedRpm, debugCurrentA, debugDacMv = (int)debugDacMv,
                     status = running && lastStop.State != BoardStopState.Unconfirmed ? p.Message : status,
-                    lastError, motionBlock, latest = Journal.Latest, historyCount = Journal.Count,
+                    lastError, motionBlock, archivePath, latest = Journal.Latest, historyCount = Journal.Count,
                     stopResult = lastStop.State.ToString(), stopConfirmed = lastStop.Confirmed, stopMessage = lastStop.Message,
                     runElapsedS = Math.Round(p.ElapsedS, 2), runTotalS = Math.Round(p.TotalS, 2),
                     runStepIndex = p.StepIndex, runRound = p.Round, runGroupName = p.GroupName, runStepName = p.StepName,
@@ -238,7 +239,8 @@ namespace MotorWorkbench
             return new { ok = true, stopResult = result.State.ToString(), stopConfirmed = result.Confirmed, stopMessage = result.Message };
         }
 
-        void RunWorker(BoardActivityCoordinator.Lease lease, Func<string> run, string cancelled, string failed, Action release = null)
+        void RunWorker(BoardActivityCoordinator.Lease lease, Func<string> run, string cancelled, string failed, Action release = null,
+            Action<BoardStopResult, string, string> archive = null)
         {
             string message = failed, error = null;
             try { message = run(); }
@@ -251,7 +253,8 @@ namespace MotorWorkbench
             finally
             {
                 RunSupervisor.Finish(gate, lease, error, release, (result, failure) =>
-                    EndActivity(lease, result, failure == null ? message : message + " · " + failure, failure));
+                    EndActivity(lease, result, failure == null ? message : message + " · " + failure, failure),
+                    (result, failure) => { if (archive != null) archive(result, message, failure); });
             }
         }
 
@@ -446,11 +449,14 @@ namespace MotorWorkbench
             {
                 lease = Start(Activity.Trial, "试验准备中", plan.PreviewOnly);
                 trial = executor;
+                archivePath = "";
                 Journal.Begin(activePreset, plan.PreviewOnly ? "离线演练 · 虚拟 H723" : portName);
             }
             Task.Run(() =>
             {
                 H723Connection simulation = null;
+                H723Connection source = null;
+                RunArchive archive = null;
                 RunWorker(lease, () =>
                 {
                     if (plan.PreviewOnly)
@@ -459,8 +465,17 @@ namespace MotorWorkbench
                         simulation = H723Connection.OpenVirtual(5, false);
                         ConfigureVirtualBrake(simulation, false);
                     }
-                    return executor.Execute(lease, simulation ?? lease.Board);
-                }, "试验已停止", "试验异常停止", () => { if (simulation != null) simulation.Dispose(); });
+                    source = simulation ?? lease.Board;
+                    archive = new RunArchive(RunArchive.Root, req, source);
+                    lock (gate) archivePath = archive.Folder;
+                    source.Capture = archive;
+                    return executor.Execute(lease, source);
+                }, "试验已停止", "试验异常停止", () => {
+                    if (source != null) source.Capture = null;
+                    if (simulation != null) simulation.Dispose();
+                }, (stop, message, error) => {
+                    if (archive != null) archive.Finish(stop, message, error);
+                });
             });
             return new { ok = true, totalS = Math.Round(plan.TotalS, 2) };
         }

@@ -169,6 +169,7 @@ namespace MotorWorkbench
         public string Execute(BoardActivityCoordinator.Lease lease, H723Connection board)
         {
             var settings = board.ReadParams();
+            if (board.Capture != null) board.Capture.Event("settings", settings);
             if (plan.HasAutoLoad && settings.DacSlewMilliVPerS != 0 && new Version(board.Features.Version) < new Version(2, 4, 3))
                 throw new InvalidOperationException("配置了 OUT1 斜率限制的自动定载需要 H723 v2.4.3 或更新固件。");
             plan.ValidateBoard(board, settings);
@@ -200,6 +201,9 @@ namespace MotorWorkbench
                                 group.StepDuration(step, clock.Elapsed.TotalSeconds - groupStart),
                                 plan.RemainingGlobalS(clock.Elapsed.TotalSeconds));
                             if (duration <= TrialGroupPlan.MinimumRemainingS) break;
+                            if (board.Capture != null) board.Capture.Event("step", new {
+                                globalRound, groupRound = round, stepIndex, group = group.Name, step = step.Name, duration
+                            });
                             lock (gate)
                             {
                                 progress.StepIndex = stepIndex;

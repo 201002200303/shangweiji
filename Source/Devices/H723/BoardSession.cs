@@ -123,6 +123,8 @@ namespace MotorWorkbench
             }
         }
 
+        internal volatile ICapture Capture;
+
         public void SendStream(uint run, H723Setpoint point)
         {
             lock (writeGate)
@@ -138,7 +140,10 @@ namespace MotorWorkbench
                     // Streaming setpoints refresh the device watchdog. A stalled sender must time out.
                     nextHeartbeat = long.MaxValue;
                 }
+                var capture = Capture;
+                if (capture != null) capture.Check();
                 link.Write(BoardProtocol.Encode(frame));
+                if (capture != null) capture.Frame("tx-setpoint", frame);
             }
         }
 
@@ -414,6 +419,8 @@ namespace MotorWorkbench
             lock (gate)
             {
                 if (disposed || failure != null) return;
+                var capture = Capture;
+                if (capture != null) capture.Frame("rx", frame);
                 if (frame.Message == BoardMessage.TelemetryBatch || frame.Message == BoardMessage.EventAlarm ||
                     frame.Message == BoardMessage.CurveTelemetry || frame.Message == BoardMessage.PositionTelemetry)
                 {

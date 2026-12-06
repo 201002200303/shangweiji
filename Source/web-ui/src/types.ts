@@ -68,6 +68,7 @@ export interface AppState extends StopOutcome {
   status: string;
   lastError: string;
   motionBlock?: string;
+  archivePath?: string;
   latest: Sample | null;
   runElapsedS: number;
   runTotalS: number;

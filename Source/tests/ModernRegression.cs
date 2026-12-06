@@ -16,6 +16,8 @@ namespace MotorWorkbench
                 H723TrialChecks.Run(args[0], false);
                 BoardActivityChecks.Run();
                 TrialPlanChecks.Run();
+                ArchiveChecks.Run(args[0]);
+                StiffnessChecks.Run();
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
