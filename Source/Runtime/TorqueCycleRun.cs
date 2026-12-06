@@ -7,7 +7,7 @@ using System.Threading;
 
 namespace MotorWorkbench
 {
-    internal sealed class TorqueCycleRun
+    internal sealed class TorqueCycleRun : TrialRun
     {
         readonly ExperimentInput input;
         readonly SignedTorqueController controller;
@@ -17,9 +17,13 @@ namespace MotorWorkbench
         internal readonly List<StiffnessPoint> Points = new List<StiffnessPoint>();
         internal double Duration { get { return settle + Period*(warm+count); } }
 
-        internal TorqueCycleRun(ExperimentInput p)
+        internal TorqueCycleRun(ExperimentInput p, bool simulate)
         {
             input=p;
+            Preview=simulate;
+            Accelerate=true;
+            analysis=p.Definition.analysis;
+            inputRecord=new {p.Definition,p.Values,p.CheckOnly,p.Fingerprint,simulate};
             controller=new SignedTorqueController(p);
             current=p.Positive("current"); volts=p.Positive("volts"); trip=p.Positive("trip");
             travel=p.Positive("travel"); age=p.Positive("age"); settle=p.Positive("settle");
@@ -30,14 +34,19 @@ namespace MotorWorkbench
             warm=p.CheckOnly ? 0:p.Count("warm",0);
             count=p.CheckOnly ? 1:p.Count("count",1);
             p.Positive("tracking");
+            progress.TotalS=Duration; progress.GroupName=p.Definition.name; progress.Message="核对设备并准备采集";
             if (p.Positive("checkPeak")>p.Positive("peak")) throw new ArgumentException("预检峰值不能超过正式峰值");
             if (trip<=Peak) throw new ArgumentException("实测中止幅值必须大于本次目标峰值");
             if (warm>int.MaxValue-count || double.IsInfinity(Duration)) throw new ArgumentException("圈数或总时长超出可表示范围");
         }
 
-        internal LimitReview Review(H723Connection board, BoardV2Params settings)
+        string setup;
+        internal override LimitReview Review(H723Connection board, BoardV2Params settings, string previous)
         {
             var r=LimitReview.Board(board,settings);
+            setup=input.Fingerprint+":"+board.Features.BootId+":"+SettingsKey(settings);
+            if (!Preview && !input.CheckOnly && previous!=setup)
+                r.errors.Add("当前连接、参数与样品尚未通过低载预检。请先执行预检并核对报告。");
             if (!board.Supports(H723Mode.Current)) r.errors.Add("板卡未声明有符号电流模式");
             if (!board.IsVirtual && (input.Text("sample")=="" || input.Text("sample")=="待填写" || input.Text("port")==""))
                 r.errors.Add("请填写实际样品编号和独立法兰编码器串口");
@@ -55,25 +64,32 @@ namespace MotorWorkbench
             return r;
         }
 
-        internal void Execute(BoardActivityCoordinator.Lease lease,H723Connection b,ModernRunJournal journal,
-            Action<double,int,string> progress)
+        protected override string Analyze(string directory)
+        {
+            StiffnessAnalysis metrics;
+            StiffnessReport.Save(directory,(Preview?"合成演练，不能用于验收":"台架采集，需核验同步与工装")+" · "+
+                (input.CheckOnly?"低载预检":"正式流程")+" · "+input.Text("sample")+" · "+input.Definition.version,
+                Points,Peak,Period,out metrics);
+            if (!input.CheckOnly) return string.Format("刚度正向 {0:F3}、负向 {1:F3} N·m/角分。{2}",metrics.positive,metrics.negative,metrics.product);
+            bool pass=metrics.rmsNm<=input.Positive("tracking");
+            if (!Preview && pass) QualifiedSetup=setup;
+            return string.Format("预检 RMS {0:F3} N·m，允许 {1} N·m。{2}",metrics.rmsNm,input.Positive("tracking"),
+                pass?"请核对曲线、极性、微滑和测角精度。":"跟踪误差超限，未通过。");
+        }
+
+        protected override string Execute(BoardActivityCoordinator.Lease lease,H723Connection b,BoardV2Params settings)
         {
             var token=lease.Token;
-            var settings=b.ReadParams();
-            var limits=Review(b,settings);
-            b.Capture.Event("settings",settings);
-            b.Capture.Event("limits",limits);
-            limits.Require();
             if (b.IsVirtual) b.Simulate(v=>v.VirtualTorsionFixture=true);
             using (var encoder=b.IsVirtual ? null : new FlangeEncoder(input.Text("port"),b.Capture))
             {
-                try { RunLoop(lease,b,encoder,journal,progress,token); }
+                try { RunLoop(lease,b,encoder,token); return "加载结束"; }
                 finally { lease.StopMotion(); }
             }
         }
 
         void RunLoop(BoardActivityCoordinator.Lease lease,H723Connection board,FlangeEncoder encoder,
-            ModernRunJournal journal,Action<double,int,string> progress,CancellationToken token)
+            CancellationToken token)
         {
             var clock=Stopwatch.StartNew();
             double flange=0, flangeAge=0;
@@ -86,15 +102,13 @@ namespace MotorWorkbench
             if (encoder!=null) board.ReadAngleMilliDegrees();
             uint owner=lease.BeginRun(board);
             ushort mv=(ushort)Math.Round(volts*1000);
-            double origin=flange, rotorZero=0, flangeZero=0, last=0, simulated=0;
+            double origin=flange, rotorZero=0, flangeZero=0, last=0;
             uint? logged=null;
             bool anchored=false;
             int previousCycle=0;
             clock.Restart();
-            while (true)
+            foreach (double now in TrialScheduler.Ticks(board,clock,token,board.FastForward))
             {
-                token.ThrowIfCancellationRequested();
-                double now=board.FastForward ? simulated : clock.Elapsed.TotalSeconds;
                 double dt=now-last;
                 last=now;
                 if (dt*1000>age) throw new IOException("控制间隔 "+dt*1000+" ms 超过设定 "+age+" ms");
@@ -155,13 +169,17 @@ namespace MotorWorkbench
                             var dto=ModernRunJournal.ToSample(s,time,target,command,cycle-1,cycle);
                             dto.stage=stage;
                             journal.Publish(dto,true);
-                            progress(now,cycle,stage);
+                            lock(gate)
+                            {
+                                progress.ElapsedS=now;
+                                progress.GroupRound=progress.Round=cycle;
+                                progress.StepName=stage;
+                                progress.Message=(Preview?"合成演练 · ":"")+stage+" · 第 "+cycle+" 圈";
+                            }
                         }
                     }
                 }
                 board.Send(owner,new H723Setpoint {Mode=H723Mode.Current,CurrentA=command,BrakeDirect=true,BrakeDirectMv=mv});
-                if (board.FastForward) simulated+=board.PeriodMs/1000.0;
-                else token.WaitHandle.WaitOne(board.PeriodMs);
             }
         }
     }

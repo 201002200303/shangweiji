@@ -8,6 +8,20 @@ namespace MotorWorkbench
     // plans without expanding rounds or reading the clock during compilation.
     internal sealed class TrialScheduler
     {
+        // Stream stages share cancellation and pacing. Only accelerated simulation uses command time.
+        internal static IEnumerable<double> Ticks(H723Connection board, System.Diagnostics.Stopwatch clock,
+            CancellationToken token, bool synthetic=false)
+        {
+            double elapsed=0;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                yield return synthetic ? elapsed : clock.Elapsed.TotalSeconds;
+                if (synthetic) elapsed+=board.PeriodMs/1000.0;
+                else token.WaitHandle.WaitOne(board.PeriodMs);
+            }
+        }
+
         internal sealed class Step
         {
             public TrialStepPlan Plan;

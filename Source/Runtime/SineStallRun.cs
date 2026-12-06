@@ -5,142 +5,19 @@ using System.Threading;
 
 namespace MotorWorkbench
 {
-    internal sealed class SineStallController
+    internal sealed class SineStallRun
     {
         readonly object gate;
-        readonly ModernTrialExecutor.Progress progress;
+        readonly RunProgress progress;
         readonly ModernRunJournal journal;
         readonly StageBudget budget;
 
-        internal SineStallController(object gate, ModernTrialExecutor.Progress progress, ModernRunJournal journal, StageBudget budget)
+        internal SineStallRun(object gate, RunProgress progress, ModernRunJournal journal, StageBudget budget)
         {
             this.gate = gate;
             this.progress = progress;
             this.journal = journal;
             this.budget = budget;
-        }
-
-        internal sealed class SineStallCalibration
-        {
-            public double StiffnessNmPerDeg;
-            public double PosStiffnessNmPerDeg;
-            public double NegStiffnessNmPerDeg;
-            public double PosContactDeg;
-            public double NegContactDeg;
-            public double AnchorAngleDeg;
-            public double CmdAngleDeg;
-            public double TrimPosDeg;
-            public double TrimNegDeg;
-            public double[] PosTqTable;
-            public double[] PosAngTable;
-            public double[] NegTqTable;
-            public double[] NegAngTable;
-
-            public double LookupPosAngle(double torqueNm)
-            {
-                if (PosTqTable == null || PosTqTable.Length < 2)
-                    return PosContactDeg + torqueNm / PosStiffnessNmPerDeg;
-                double t = Math.Max(0.0, torqueNm);
-                int n = PosTqTable.Length;
-                if (t <= PosTqTable[0])
-                {
-                    double k0 = (PosTqTable[1] - PosTqTable[0]) / Math.Max(1e-4, PosAngTable[1] - PosAngTable[0]);
-                    return PosAngTable[0] - (PosTqTable[0] - t) / Clamp(k0, 0.3, 200.0);
-                }
-                if (t >= PosTqTable[n - 1])
-                {
-                    int lo = Math.Max(0, n - 4);
-                    double dt = PosTqTable[n - 1] - PosTqTable[lo];
-                    double da = PosAngTable[n - 1] - PosAngTable[lo];
-                    double kTop = (dt > 0.2 && da > 0.05) ? Clamp(dt / da, 0.3, 200.0) : PosStiffnessNmPerDeg;
-                    return PosAngTable[n - 1] + (t - PosTqTable[n - 1]) / kTop;
-                }
-                int idx = Array.BinarySearch(PosTqTable, t);
-                if (idx >= 0) return PosAngTable[idx];
-                int hi = ~idx;
-                int low = hi - 1;
-                double frac = (t - PosTqTable[low]) / Math.Max(1e-6, PosTqTable[hi] - PosTqTable[low]);
-                return PosAngTable[low] + frac * (PosAngTable[hi] - PosAngTable[low]);
-            }
-
-            public double LookupNegAngle(double absTorqueNm)
-            {
-                if (NegTqTable == null || NegTqTable.Length < 2)
-                    return NegContactDeg - absTorqueNm / NegStiffnessNmPerDeg;
-                double t = Math.Max(0.0, absTorqueNm);
-                int n = NegTqTable.Length;
-                if (t <= NegTqTable[0])
-                {
-                    double k0 = (NegTqTable[1] - NegTqTable[0]) / Math.Max(1e-4, NegAngTable[0] - NegAngTable[1]);
-                    return NegAngTable[0] + (NegTqTable[0] - t) / Clamp(k0, 0.3, 200.0);
-                }
-                if (t >= NegTqTable[n - 1])
-                {
-                    int lo = Math.Max(0, n - 4);
-                    double dt = NegTqTable[n - 1] - NegTqTable[lo];
-                    double da = NegAngTable[lo] - NegAngTable[n - 1];
-                    double kTop = (dt > 0.2 && da > 0.05) ? Clamp(dt / da, 0.3, 200.0) : NegStiffnessNmPerDeg;
-                    return NegAngTable[n - 1] - (t - NegTqTable[n - 1]) / kTop;
-                }
-                int idx = Array.BinarySearch(NegTqTable, t);
-                if (idx >= 0) return NegAngTable[idx];
-                int hi = ~idx;
-                int low = hi - 1;
-                double frac = (t - NegTqTable[low]) / Math.Max(1e-6, NegTqTable[hi] - NegTqTable[low]);
-                return NegAngTable[low] + frac * (NegAngTable[hi] - NegAngTable[low]);
-            }
-        }
-
-        static void BuildMonotoneCurve(List<KeyValuePair<double, double>> raw, bool positiveSide,
-            double contactDeg, double peakTq, double peakDeg, out double[] tqOut, out double[] angOut)
-        {
-            var tqs = new List<double>();
-            var angs = new List<double>();
-            tqs.Add(0.0);
-            angs.Add(contactDeg);
-            if (raw != null && raw.Count > 0)
-            {
-                double lastT = 0.0;
-                double lastA = contactDeg;
-                for (int i = 0; i < raw.Count; i++)
-                {
-                    double t = raw[i].Key;
-                    double a = raw[i].Value;
-                    if (t <= lastT + 1e-4) continue;
-                    if (positiveSide)
-                    {
-                        if (a < lastA) a = lastA;
-                    }
-                    else
-                    {
-                        if (a > lastA) a = lastA;
-                    }
-                    tqs.Add(t);
-                    angs.Add(a);
-                    lastT = t;
-                    lastA = a;
-                }
-            }
-            if (peakTq > tqs[tqs.Count - 1] + 1e-4)
-            {
-                double a = peakDeg;
-                if (positiveSide && a < angs[angs.Count - 1]) a = angs[angs.Count - 1];
-                if (!positiveSide && a > angs[angs.Count - 1]) a = angs[angs.Count - 1];
-                tqs.Add(peakTq);
-                angs.Add(a);
-            }
-            else if (tqs.Count > 1)
-            {
-                tqs[tqs.Count - 1] = Math.Max(peakTq, tqs[tqs.Count - 2] + 1e-3);
-                angs[angs.Count - 1] = peakDeg;
-            }
-            tqOut = tqs.ToArray();
-            angOut = angs.ToArray();
-        }
-
-        static double Clamp(double value, double min, double max)
-        {
-            return value < min ? min : (value > max ? max : value);
         }
 
         internal SineStallCalibration AcquireSineStallStiffness(H723Connection board, uint owner, TrialSineStallPlan sp, BoardV2Params settings,
@@ -150,7 +27,7 @@ namespace MotorWorkbench
             double maxA = Math.Max(0.2, Math.Min(Math.Min(sp.MaxCurrentA, 409.5), settings.MotorLimitMilliA / 1000.0));
             const double PreLockS = 0.60;
             const double HoldConfirmS = 0.25;
-            double speedScale = Clamp(sp.RampAps / 1.5, 0.5, 4.0);
+            double speedScale = SineStallCalibration.Clamp(sp.RampAps / 1.5, 0.5, 4.0);
             double sampleStepNm = Math.Max(0.15, sp.PeakNm * 0.015);
             double progressStepNm = Math.Max(0.4, sp.PeakNm * 0.008);
 
@@ -169,11 +46,10 @@ namespace MotorWorkbench
             }
 
             // Phase 1: Pre-lock magnetic powder brake for 0.60 s while holding current shaft angle stationary
-            while (true)
+            foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {
-                token.ThrowIfCancellationRequested();
-                budget.CheckPreparation(clock.Elapsed.TotalSeconds);
-                double elapsed = clock.Elapsed.TotalSeconds - start;
+                budget.CheckPreparation(now);
+                double elapsed = now - start;
                 if (elapsed >= PreLockS) break;
                 board.Send(owner, new H723Setpoint
                 {
@@ -197,7 +73,6 @@ namespace MotorWorkbench
                     progress.ElapsedS = baseTime + elapsed;
                     if (addToTotal && startingTotal >= 0) progress.TotalS = startingTotal + elapsed;
                 }
-                token.WaitHandle.WaitOne(board.PeriodMs);
             }
 
             // Phase 2: Positive flank nonlinear curve & tooth-wall calibration (+PeakNm, no timeout, no slip cutoff, adaptive unrestricted speed)
@@ -224,12 +99,10 @@ namespace MotorWorkbench
                 progress.Message = string.Format("正弦堵转双向辨识 (1/2) · 校验正峰 +{0:F1} N·m…", sp.PeakNm);
             }
 
-            while (true)
+            foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {
-                token.ThrowIfCancellationRequested();
-                budget.CheckPreparation(clock.Elapsed.TotalSeconds);
-                double now = clock.Elapsed.TotalSeconds;
-                double dt = Clamp(now - lastLoopT, 0.002, 0.05);
+                budget.CheckPreparation(now);
+                double dt = SineStallCalibration.Clamp(now - lastLoopT, 0.002, 0.05);
                 lastLoopT = now;
                 double elapsed = now - start;
 
@@ -288,7 +161,7 @@ namespace MotorWorkbench
                         }
                         else if (hasPosSlopeRef && (measAngleDeg - posSlopeRefAng >= 0.35) && (tq - posSlopeRefTq >= Math.Max(0.3, sp.PeakNm * 0.02)))
                         {
-                            double slope = Clamp((tq - posSlopeRefTq) / (measAngleDeg - posSlopeRefAng), 0.3, 200.0);
+                            double slope = SineStallCalibration.Clamp((tq - posSlopeRefTq) / (measAngleDeg - posSlopeRefAng), 0.3, 200.0);
                             localPosK = localPosK <= 0 ? slope : localPosK + 0.35 * (slope - localPosK);
                             posSlopeRefAng = measAngleDeg;
                             posSlopeRefTq = tq;
@@ -312,9 +185,9 @@ namespace MotorWorkbench
                         posPeakDeg = measAngleDeg;
                         posPeakTq = tq;
                         if (hasPosLow && (measAngleDeg - posThetaLow) > 0.12)
-                            kPos = Clamp((tq - posTqLow) / (measAngleDeg - posThetaLow), 0.3, 200.0);
+                            kPos = SineStallCalibration.Clamp((tq - posTqLow) / (measAngleDeg - posThetaLow), 0.3, 200.0);
                         else if (localPosK > 0)
-                            kPos = Clamp(localPosK, 0.3, 200.0);
+                            kPos = SineStallCalibration.Clamp(localPosK, 0.3, 200.0);
                         foundPos = true;
                         break;
                     }
@@ -323,28 +196,28 @@ namespace MotorWorkbench
                 double rateDegS;
                 if (!hasSample || tq < sp.PeakNm * 0.06)
                 {
-                    rateDegS = Clamp(18.0 * speedScale, 12.0, 90.0);
+                    rateDegS = SineStallCalibration.Clamp(18.0 * speedScale, 12.0, 90.0);
                 }
                 else
                 {
-                    double remainFrac = Clamp((sp.PeakNm - tq) / sp.PeakNm, 0.08, 1.0);
-                    double targetRampNmS = sp.PeakNm * Clamp(0.55 * remainFrac, 0.12, 0.55) * speedScale;
+                    double remainFrac = SineStallCalibration.Clamp((sp.PeakNm - tq) / sp.PeakNm, 0.08, 1.0);
+                    double targetRampNmS = sp.PeakNm * SineStallCalibration.Clamp(0.55 * remainFrac, 0.12, 0.55) * speedScale;
                     double effK = localPosK > 0.2 ? localPosK : Math.Max(1.0, sp.PeakNm / 25.0);
-                    rateDegS = Clamp(targetRampNmS / effK, 0.5, 90.0);
+                    rateDegS = SineStallCalibration.Clamp(targetRampNmS / effK, 0.5, 90.0);
                 }
 
                 cmdAngleDeg += rateDegS * dt;
                 if (hasAngle)
                 {
-                    double maxLead = Clamp(rateDegS * 0.28 + 1.8, 2.0, 15.0);
-                    cmdAngleDeg = Clamp(cmdAngleDeg, measAngleDeg - maxLead, measAngleDeg + maxLead);
+                    double maxLead = SineStallCalibration.Clamp(rateDegS * 0.28 + 1.8, 2.0, 15.0);
+                    cmdAngleDeg = SineStallCalibration.Clamp(cmdAngleDeg, measAngleDeg - maxLead, measAngleDeg + maxLead);
                 }
 
                 board.Send(owner, new H723Setpoint
                 {
                     Mode = H723Mode.Position,
                     AngleDegrees = cmdAngleDeg,
-                    SpeedLimitRpm = Clamp(rateDegS / 6.0 * 2.5 + 4.0, 4.0, 60.0),
+                    SpeedLimitRpm = SineStallCalibration.Clamp(rateDegS / 6.0 * 2.5 + 4.0, 4.0, 60.0),
                     CurrentA = maxA,
                     BrakeDirect = true,
                     BrakeDirectMv = sp.LockMv
@@ -362,7 +235,6 @@ namespace MotorWorkbench
                     progress.ElapsedS = baseTime + elapsed;
                     if (addToTotal && startingTotal >= 0) progress.TotalS = startingTotal + elapsed;
                 }
-                token.WaitHandle.WaitOne(board.PeriodMs);
             }
 
             if (!foundPos)
@@ -370,11 +242,11 @@ namespace MotorWorkbench
 
             // Settle +PeakNm for 0.25 s to capture exact static posPeakDeg & posPeakTq
             double posHoldStart = clock.Elapsed.TotalSeconds;
-            while (clock.Elapsed.TotalSeconds - posHoldStart < HoldConfirmS)
+            foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {
-                token.ThrowIfCancellationRequested();
-                budget.CheckPreparation(clock.Elapsed.TotalSeconds);
-                double elapsed = clock.Elapsed.TotalSeconds - start;
+                if (now - posHoldStart >= HoldConfirmS) break;
+                budget.CheckPreparation(now);
+                double elapsed = now - start;
                 board.Send(owner, new H723Setpoint
                 {
                     Mode = H723Mode.Position,
@@ -393,7 +265,7 @@ namespace MotorWorkbench
                         posPeakDeg = sample.Value.AngleMilliDegrees / 1000.0;
                         posPeakTq = tq;
                         if (hasPosLow && (posPeakDeg - posThetaLow) > 0.12)
-                            kPos = Clamp((posPeakTq - posTqLow) / (posPeakDeg - posThetaLow), 0.3, 200.0);
+                            kPos = SineStallCalibration.Clamp((posPeakTq - posTqLow) / (posPeakDeg - posThetaLow), 0.3, 200.0);
                     }
                     var dto = ModernRunJournal.ToSample(sample.Value, baseTime + elapsed, sp.PeakNm, cmdAngleDeg - anchorDeg, stepIndex, round);
                     dto.stage = "AutoLoad";
@@ -405,7 +277,6 @@ namespace MotorWorkbench
                     progress.ElapsedS = baseTime + elapsed;
                     if (addToTotal && startingTotal >= 0) progress.TotalS = startingTotal + elapsed;
                 }
-                token.WaitHandle.WaitOne(board.PeriodMs);
             }
             double posContactDeg = posCurveRaw.Count > 0 ? posCurveRaw[0].Value - posCurveRaw[0].Key / Math.Max(0.3, kPos) : (posPeakDeg - posPeakTq / kPos);
 
@@ -431,12 +302,10 @@ namespace MotorWorkbench
             bool foundNeg = false;
             double posStrokeEst = Math.Max(5.0, posPeakDeg - anchorDeg);
 
-            while (true)
+            foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {
-                token.ThrowIfCancellationRequested();
-                budget.CheckPreparation(clock.Elapsed.TotalSeconds);
-                double now = clock.Elapsed.TotalSeconds;
-                double dt = Clamp(now - lastLoopT, 0.002, 0.05);
+                budget.CheckPreparation(now);
+                double dt = SineStallCalibration.Clamp(now - lastLoopT, 0.002, 0.05);
                 lastLoopT = now;
                 double elapsed = now - start;
 
@@ -489,7 +358,7 @@ namespace MotorWorkbench
                         }
                         else if (hasNegSlopeRef && (negSlopeRefAng - measAngleDeg >= 0.35) && (absTq - negSlopeRefTq >= Math.Max(0.3, sp.PeakNm * 0.02)))
                         {
-                            double slope = Clamp((absTq - negSlopeRefTq) / (negSlopeRefAng - measAngleDeg), 0.3, 200.0);
+                            double slope = SineStallCalibration.Clamp((absTq - negSlopeRefTq) / (negSlopeRefAng - measAngleDeg), 0.3, 200.0);
                             localNegK = localNegK <= 0 ? slope : localNegK + 0.35 * (slope - localNegK);
                             negSlopeRefAng = measAngleDeg;
                             negSlopeRefTq = absTq;
@@ -513,9 +382,9 @@ namespace MotorWorkbench
                         negPeakDeg = measAngleDeg;
                         negPeakTq = tq;
                         if (hasNegLow && (negThetaLow - measAngleDeg) > 0.12)
-                            kNeg = Clamp((negTqLow - tq) / (negThetaLow - measAngleDeg), 0.3, 200.0);
+                            kNeg = SineStallCalibration.Clamp((negTqLow - tq) / (negThetaLow - measAngleDeg), 0.3, 200.0);
                         else if (localNegK > 0)
-                            kNeg = Clamp(localNegK, 0.3, 200.0);
+                            kNeg = SineStallCalibration.Clamp(localNegK, 0.3, 200.0);
                         foundNeg = true;
                         break;
                     }
@@ -525,28 +394,28 @@ namespace MotorWorkbench
                 if (!hasSample || tq > -sp.PeakNm * 0.06)
                 {
                     // Swiftly unwind positive peak across zero without wasting seek time
-                    rateDegS = -Clamp(Math.Max(24.0, posStrokeEst * 0.9) * speedScale, 18.0, 90.0);
+                    rateDegS = -SineStallCalibration.Clamp(Math.Max(24.0, posStrokeEst * 0.9) * speedScale, 18.0, 90.0);
                 }
                 else
                 {
-                    double remainFrac = Clamp((sp.PeakNm + tq) / sp.PeakNm, 0.08, 1.0);
-                    double targetRampNmS = sp.PeakNm * Clamp(0.55 * remainFrac, 0.12, 0.55) * speedScale;
+                    double remainFrac = SineStallCalibration.Clamp((sp.PeakNm + tq) / sp.PeakNm, 0.08, 1.0);
+                    double targetRampNmS = sp.PeakNm * SineStallCalibration.Clamp(0.55 * remainFrac, 0.12, 0.55) * speedScale;
                     double effK = localNegK > 0.2 ? localNegK : kPos;
-                    rateDegS = -Clamp(targetRampNmS / effK, 0.5, 90.0);
+                    rateDegS = -SineStallCalibration.Clamp(targetRampNmS / effK, 0.5, 90.0);
                 }
 
                 cmdAngleDeg += rateDegS * dt;
                 if (hasAngle)
                 {
-                    double maxLead = Clamp(Math.Abs(rateDegS) * 0.28 + 1.8, 2.0, 15.0);
-                    cmdAngleDeg = Clamp(cmdAngleDeg, measAngleDeg - maxLead, measAngleDeg + maxLead);
+                    double maxLead = SineStallCalibration.Clamp(Math.Abs(rateDegS) * 0.28 + 1.8, 2.0, 15.0);
+                    cmdAngleDeg = SineStallCalibration.Clamp(cmdAngleDeg, measAngleDeg - maxLead, measAngleDeg + maxLead);
                 }
 
                 board.Send(owner, new H723Setpoint
                 {
                     Mode = H723Mode.Position,
                     AngleDegrees = cmdAngleDeg,
-                    SpeedLimitRpm = Clamp(Math.Abs(rateDegS) / 6.0 * 2.5 + 4.0, 4.0, 60.0),
+                    SpeedLimitRpm = SineStallCalibration.Clamp(Math.Abs(rateDegS) / 6.0 * 2.5 + 4.0, 4.0, 60.0),
                     CurrentA = maxA,
                     BrakeDirect = true,
                     BrakeDirectMv = sp.LockMv
@@ -563,7 +432,6 @@ namespace MotorWorkbench
                     progress.ElapsedS = baseTime + elapsed;
                     if (addToTotal && startingTotal >= 0) progress.TotalS = startingTotal + elapsed;
                 }
-                token.WaitHandle.WaitOne(board.PeriodMs);
             }
 
             if (!foundNeg)
@@ -571,11 +439,11 @@ namespace MotorWorkbench
 
             // Settle -PeakNm for 0.25 s, then glide smoothly to backlash midpoint before sine clock starts
             double negHoldStart = clock.Elapsed.TotalSeconds;
-            while (clock.Elapsed.TotalSeconds - negHoldStart < HoldConfirmS)
+            foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {
-                token.ThrowIfCancellationRequested();
-                budget.CheckPreparation(clock.Elapsed.TotalSeconds);
-                double elapsed = clock.Elapsed.TotalSeconds - start;
+                if (now - negHoldStart >= HoldConfirmS) break;
+                budget.CheckPreparation(now);
+                double elapsed = now - start;
                 board.Send(owner, new H723Setpoint
                 {
                     Mode = H723Mode.Position,
@@ -594,7 +462,7 @@ namespace MotorWorkbench
                         negPeakDeg = sample.Value.AngleMilliDegrees / 1000.0;
                         negPeakTq = tq;
                         if (hasNegLow && (negThetaLow - negPeakDeg) > 0.12)
-                            kNeg = Clamp((negTqLow - negPeakTq) / (negThetaLow - negPeakDeg), 0.3, 200.0);
+                            kNeg = SineStallCalibration.Clamp((negTqLow - negPeakTq) / (negThetaLow - negPeakDeg), 0.3, 200.0);
                     }
                     var dto = ModernRunJournal.ToSample(sample.Value, baseTime + elapsed, -sp.PeakNm, cmdAngleDeg - anchorDeg, stepIndex, round);
                     dto.stage = "AutoLoad";
@@ -606,7 +474,6 @@ namespace MotorWorkbench
                     progress.ElapsedS = baseTime + elapsed;
                     if (addToTotal && startingTotal >= 0) progress.TotalS = startingTotal + elapsed;
                 }
-                token.WaitHandle.WaitOne(board.PeriodMs);
             }
 
             double negContactDeg = negCurveRaw.Count > 0 ? negCurveRaw[0].Value + negCurveRaw[0].Key / Math.Max(0.3, kNeg) : (negPeakDeg - negPeakTq / kNeg);
@@ -620,8 +487,8 @@ namespace MotorWorkbench
             double avgK = 0.5 * (kPos + kNeg);
 
             double[] posTqTable, posAngTable, negTqTable, negAngTable;
-            BuildMonotoneCurve(posCurveRaw, true, posContactDeg, posPeakTq, posPeakDeg, out posTqTable, out posAngTable);
-            BuildMonotoneCurve(negCurveRaw, false, negContactDeg, Math.Abs(negPeakTq), negPeakDeg, out negTqTable, out negAngTable);
+            SineStallCalibration.BuildMonotoneCurve(posCurveRaw, true, posContactDeg, posPeakTq, posPeakDeg, out posTqTable, out posAngTable);
+            SineStallCalibration.BuildMonotoneCurve(negCurveRaw, false, negContactDeg, Math.Abs(negPeakTq), negPeakDeg, out negTqTable, out negAngTable);
 
             lock (gate)
             {
@@ -631,16 +498,14 @@ namespace MotorWorkbench
 
             double retStart = clock.Elapsed.TotalSeconds;
             double returnDist = Math.Abs(centerDeg - returnStartDeg);
-            double centerGlideS = Clamp(returnDist / 40.0, 0.55, 2.5);
-            double centerSpeedRpm = Clamp(returnDist / centerGlideS / 6.0 * 2.2 + 4.0, 6.0, 45.0);
-            while (true)
+            double centerGlideS = SineStallCalibration.Clamp(returnDist / 40.0, 0.55, 2.5);
+            double centerSpeedRpm = SineStallCalibration.Clamp(returnDist / centerGlideS / 6.0 * 2.2 + 4.0, 6.0, 45.0);
+            foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {
-                token.ThrowIfCancellationRequested();
-                budget.CheckPreparation(clock.Elapsed.TotalSeconds);
-                double now = clock.Elapsed.TotalSeconds;
+                budget.CheckPreparation(now);
                 double phaseT = now - retStart;
                 if (phaseT >= centerGlideS) break;
-                double u = Clamp(phaseT / centerGlideS, 0.0, 1.0);
+                double u = SineStallCalibration.Clamp(phaseT / centerGlideS, 0.0, 1.0);
                 cmdAngleDeg = returnStartDeg + (centerDeg - returnStartDeg) * u;
                 board.Send(owner, new H723Setpoint
                 {
@@ -665,7 +530,6 @@ namespace MotorWorkbench
                     progress.ElapsedS = baseTime + elapsed;
                     if (addToTotal && startingTotal >= 0) progress.TotalS = startingTotal + elapsed;
                 }
-                token.WaitHandle.WaitOne(board.PeriodMs);
             }
 
             return new SineStallCalibration
@@ -692,44 +556,16 @@ namespace MotorWorkbench
             double start = clock.Elapsed.TotalSeconds;
             double lastLoopT = start;
             double maxA = Math.Max(0.2, Math.Min(Math.Min(sp.MaxCurrentA, 409.5), settings.MotorLimitMilliA / 1000.0));
-            double kPos = Clamp(cal.PosStiffnessNmPerDeg, 0.3, 200.0);
-            double kNeg = Clamp(cal.NegStiffnessNmPerDeg, 0.3, 200.0);
-            double posContact = cal.PosContactDeg;
-            double negContact = cal.NegContactDeg;
-            double trimPos = cal.TrimPosDeg;
-            double trimNeg = cal.TrimNegDeg;
-            double backlashDeg = Math.Max(0.0, posContact - negContact);
-            double omega = 2.0 * Math.PI / sp.PeriodS;
-            // Lead ENCOS internal position-servo lag (~160 ms) for zero phase lag from 0.1 Hz up to 0.5+ Hz!
-            double servoLeadS = Math.Min(0.16, sp.PeriodS * 0.10);
-            double sensorDelayS = Math.Min(0.11, sp.PeriodS * 0.08);
-            double blendW = sp.PeakNm * 0.06;
             double tripNm = sp.PeakNm * 1.35 + 5.0;
-            double cmdAngleDeg = cal.CmdAngleDeg;
-
-            double posStrokeDeg = Math.Max(0.5, cal.LookupPosAngle(sp.PeakNm) - posContact);
-            double negStrokeDeg = Math.Max(0.5, negContact - cal.LookupNegAngle(sp.PeakNm));
-            double maxTravelDeg = Math.Max(posStrokeDeg, negStrokeDeg);
-            double maxTrimDeg = Math.Max(5.0, maxTravelDeg * 0.25);
-
-            double flankPeakDegS = maxTravelDeg * omega;
-            double flankSpeedRpm = Clamp(flankPeakDegS / 6.0 * 2.5 + 4.0, 6.0, 80.0);
-            double backlashSpeedRpm = Clamp(Math.Max(flankSpeedRpm, (backlashDeg / Math.Max(0.10, sp.PeriodS * 0.08)) / 6.0 * 1.6 + 4.0), 12.0, 90.0);
-
-            while (true)
+            foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {
-                token.ThrowIfCancellationRequested();
-                double now = clock.Elapsed.TotalSeconds;
                 double elapsed = now - start;
                 if (elapsed >= duration) break;
-                double dt = Clamp(now - lastLoopT, 0.002, 0.05);
+                double dt = SineStallCalibration.Clamp(now - lastLoopT, 0.002, 0.05);
                 lastLoopT = now;
 
-                double targetNm = sp.PeakNm * Math.Sin(omega * elapsed);
-                double leadTargetNm = sp.PeakNm * Math.Sin(omega * (elapsed + servoLeadS));
-
                 var sample = board.Latest;
-                double tq = sample.HasValue ? sample.Value.TorqueMilliNm / 1000.0 : targetNm;
+                double tq = sample.HasValue ? sample.Value.TorqueMilliNm / 1000.0 : 0;
 
                 if (sample.HasValue)
                 {
@@ -739,35 +575,8 @@ namespace MotorWorkbench
                         throw new InvalidOperationException("正弦堵转期间 OUT1 抱死电压意外归零，已停止试验。");
                 }
 
-                // Gentle peak-crown closed-loop trim (updated only near peak >=70% where dtau/dt~0 -> exact +-PeakNm without mid-slope bias!)
-                if (sample.HasValue && elapsed > 0.25)
-                {
-                    double refAligned = sp.PeakNm * Math.Sin(omega * Math.Max(0.0, elapsed - sensorDelayS));
-                    double err = refAligned - tq;
-                    if (refAligned >= sp.PeakNm * 0.70 && tq > sp.PeakNm * 0.30)
-                        trimPos = Clamp(trimPos + (1.2 / kPos) * err * dt, -maxTrimDeg, maxTrimDeg);
-                    else if (refAligned <= -sp.PeakNm * 0.70 && tq < -sp.PeakNm * 0.30)
-                        trimNeg = Clamp(trimNeg + (1.2 / kNeg) * err * dt, -maxTrimDeg, maxTrimDeg);
-                }
-
-                // Exact dual-flank nonlinear physical angle map + smooth backlash bridge
-                if (leadTargetNm >= blendW)
-                {
-                    cmdAngleDeg = cal.LookupPosAngle(leadTargetNm) + trimPos;
-                }
-                else if (leadTargetNm <= -blendW)
-                {
-                    cmdAngleDeg = cal.LookupNegAngle(-leadTargetNm) + trimNeg;
-                }
-                else
-                {
-                    double u = (leadTargetNm + blendW) / (2.0 * blendW); // 0..1
-                    double thLo = cal.LookupNegAngle(blendW) + trimNeg;
-                    double thHi = cal.LookupPosAngle(blendW) + trimPos;
-                    cmdAngleDeg = thLo + u * (thHi - thLo);
-                }
-
-                double spdRpm = Math.Abs(leadTargetNm) < sp.PeakNm * 0.20 ? backlashSpeedRpm : flankSpeedRpm;
+                double targetNm,spdRpm;
+                double cmdAngleDeg=cal.Next(sp,elapsed,dt,sample.HasValue?(double?)tq:null,out targetNm,out spdRpm);
                 board.Send(owner, new H723Setpoint
                 {
                     Mode = H723Mode.Position,
@@ -786,12 +595,9 @@ namespace MotorWorkbench
                     journal.Publish(dto, true);
                 }
                 lock (gate) progress.ElapsedS = baseTime + elapsed;
-                token.WaitHandle.WaitOne(board.PeriodMs);
             }
 
-            cal.CmdAngleDeg = cmdAngleDeg;
-            cal.TrimPosDeg = trimPos;
-            cal.TrimNegDeg = trimNeg;
+
         }
 
     }

@@ -1,0 +1,190 @@
+using System;
+using System.Collections.Generic;
+
+namespace MotorWorkbench
+{
+    internal sealed class SineStallCalibration
+    {
+        public double StiffnessNmPerDeg;
+        public double PosStiffnessNmPerDeg;
+        public double NegStiffnessNmPerDeg;
+        public double PosContactDeg;
+        public double NegContactDeg;
+        public double AnchorAngleDeg;
+        public double CmdAngleDeg;
+        public double TrimPosDeg;
+        public double TrimNegDeg;
+        public double[] PosTqTable;
+        public double[] PosAngTable;
+        public double[] NegTqTable;
+        public double[] NegAngTable;
+
+        public double LookupPosAngle(double torqueNm)
+        {
+            if (PosTqTable == null || PosTqTable.Length < 2)
+                return PosContactDeg + torqueNm / PosStiffnessNmPerDeg;
+            double t = Math.Max(0.0, torqueNm);
+            int n = PosTqTable.Length;
+            if (t <= PosTqTable[0])
+            {
+                double k0 = (PosTqTable[1] - PosTqTable[0]) / Math.Max(1e-4, PosAngTable[1] - PosAngTable[0]);
+                return PosAngTable[0] - (PosTqTable[0] - t) / Clamp(k0, 0.3, 200.0);
+            }
+            if (t >= PosTqTable[n - 1])
+            {
+                int lo = Math.Max(0, n - 4);
+                double dt = PosTqTable[n - 1] - PosTqTable[lo];
+                double da = PosAngTable[n - 1] - PosAngTable[lo];
+                double kTop = (dt > 0.2 && da > 0.05) ? Clamp(dt / da, 0.3, 200.0) : PosStiffnessNmPerDeg;
+                return PosAngTable[n - 1] + (t - PosTqTable[n - 1]) / kTop;
+            }
+            int idx = Array.BinarySearch(PosTqTable, t);
+            if (idx >= 0) return PosAngTable[idx];
+            int hi = ~idx;
+            int low = hi - 1;
+            double frac = (t - PosTqTable[low]) / Math.Max(1e-6, PosTqTable[hi] - PosTqTable[low]);
+            return PosAngTable[low] + frac * (PosAngTable[hi] - PosAngTable[low]);
+        }
+
+        public double LookupNegAngle(double absTorqueNm)
+        {
+            if (NegTqTable == null || NegTqTable.Length < 2)
+                return NegContactDeg - absTorqueNm / NegStiffnessNmPerDeg;
+            double t = Math.Max(0.0, absTorqueNm);
+            int n = NegTqTable.Length;
+            if (t <= NegTqTable[0])
+            {
+                double k0 = (NegTqTable[1] - NegTqTable[0]) / Math.Max(1e-4, NegAngTable[0] - NegAngTable[1]);
+                return NegAngTable[0] + (NegTqTable[0] - t) / Clamp(k0, 0.3, 200.0);
+            }
+            if (t >= NegTqTable[n - 1])
+            {
+                int lo = Math.Max(0, n - 4);
+                double dt = NegTqTable[n - 1] - NegTqTable[lo];
+                double da = NegAngTable[lo] - NegAngTable[n - 1];
+                double kTop = (dt > 0.2 && da > 0.05) ? Clamp(dt / da, 0.3, 200.0) : NegStiffnessNmPerDeg;
+                return NegAngTable[n - 1] - (t - NegTqTable[n - 1]) / kTop;
+            }
+            int idx = Array.BinarySearch(NegTqTable, t);
+            if (idx >= 0) return NegAngTable[idx];
+            int hi = ~idx;
+            int low = hi - 1;
+            double frac = (t - NegTqTable[low]) / Math.Max(1e-6, NegTqTable[hi] - NegTqTable[low]);
+            return NegAngTable[low] + frac * (NegAngTable[hi] - NegAngTable[low]);
+        }
+
+        internal static void BuildMonotoneCurve(List<KeyValuePair<double, double>> raw, bool positiveSide,
+            double contactDeg, double peakTq, double peakDeg, out double[] tqOut, out double[] angOut)
+        {
+            var tqs = new List<double>();
+            var angs = new List<double>();
+            tqs.Add(0.0);
+            angs.Add(contactDeg);
+            if (raw != null && raw.Count > 0)
+            {
+                double lastT = 0.0;
+                double lastA = contactDeg;
+                for (int i = 0; i < raw.Count; i++)
+                {
+                    double t = raw[i].Key;
+                    double a = raw[i].Value;
+                    if (t <= lastT + 1e-4) continue;
+                    if (positiveSide)
+                    {
+                        if (a < lastA) a = lastA;
+                    }
+                    else
+                    {
+                        if (a > lastA) a = lastA;
+                    }
+                    tqs.Add(t);
+                    angs.Add(a);
+                    lastT = t;
+                    lastA = a;
+                }
+            }
+            if (peakTq > tqs[tqs.Count - 1] + 1e-4)
+            {
+                double a = peakDeg;
+                if (positiveSide && a < angs[angs.Count - 1]) a = angs[angs.Count - 1];
+                if (!positiveSide && a > angs[angs.Count - 1]) a = angs[angs.Count - 1];
+                tqs.Add(peakTq);
+                angs.Add(a);
+            }
+            else if (tqs.Count > 1)
+            {
+                tqs[tqs.Count - 1] = Math.Max(peakTq, tqs[tqs.Count - 2] + 1e-3);
+                angs[angs.Count - 1] = peakDeg;
+            }
+            tqOut = tqs.ToArray();
+            angOut = angs.ToArray();
+        }
+
+        internal static double Clamp(double value, double min, double max)
+        {
+            return value < min ? min : (value > max ? max : value);
+        }
+
+
+        internal double Next(TrialSineStallPlan sp,double elapsed,double dt,double? measured,out double targetNm,out double spdRpm)
+        {
+            double kPos = Clamp(PosStiffnessNmPerDeg, 0.3, 200.0);
+            double kNeg = Clamp(NegStiffnessNmPerDeg, 0.3, 200.0);
+            double posContact = PosContactDeg;
+            double negContact = NegContactDeg;
+            double trimPos = TrimPosDeg;
+            double trimNeg = TrimNegDeg;
+            double backlashDeg = Math.Max(0.0, posContact - negContact);
+            double omega = 2.0 * Math.PI / sp.PeriodS;
+            double servoLeadS = Math.Min(0.16, sp.PeriodS * 0.10);
+            double sensorDelayS = Math.Min(0.11, sp.PeriodS * 0.08);
+            double blendW = sp.PeakNm * 0.06;
+            double cmdAngleDeg = CmdAngleDeg;
+
+            double posStrokeDeg = Math.Max(0.5, LookupPosAngle(sp.PeakNm) - posContact);
+            double negStrokeDeg = Math.Max(0.5, negContact - LookupNegAngle(sp.PeakNm));
+            double maxTravelDeg = Math.Max(posStrokeDeg, negStrokeDeg);
+            double maxTrimDeg = Math.Max(5.0, maxTravelDeg * 0.25);
+
+            double flankPeakDegS = maxTravelDeg * omega;
+            double flankSpeedRpm = Clamp(flankPeakDegS / 6.0 * 2.5 + 4.0, 6.0, 80.0);
+            double backlashSpeedRpm = Clamp(Math.Max(flankSpeedRpm, (backlashDeg / Math.Max(0.10, sp.PeriodS * 0.08)) / 6.0 * 1.6 + 4.0), 12.0, 90.0);
+
+            targetNm = sp.PeakNm * Math.Sin(omega * elapsed);
+            double leadTargetNm = sp.PeakNm * Math.Sin(omega * (elapsed + servoLeadS));
+
+            if (measured.HasValue && elapsed > 0.25)
+            {
+                double refAligned = sp.PeakNm * Math.Sin(omega * Math.Max(0.0, elapsed - sensorDelayS));
+                double tq=measured.Value;
+                double err = refAligned - tq;
+                if (refAligned >= sp.PeakNm * 0.70 && tq > sp.PeakNm * 0.30)
+                    trimPos = Clamp(trimPos + (1.2 / kPos) * err * dt, -maxTrimDeg, maxTrimDeg);
+                else if (refAligned <= -sp.PeakNm * 0.70 && tq < -sp.PeakNm * 0.30)
+                    trimNeg = Clamp(trimNeg + (1.2 / kNeg) * err * dt, -maxTrimDeg, maxTrimDeg);
+            }
+
+            if (leadTargetNm >= blendW)
+            {
+                cmdAngleDeg = LookupPosAngle(leadTargetNm) + trimPos;
+            }
+            else if (leadTargetNm <= -blendW)
+            {
+                cmdAngleDeg = LookupNegAngle(-leadTargetNm) + trimNeg;
+            }
+            else
+            {
+                double u = (leadTargetNm + blendW) / (2.0 * blendW); // 0..1
+                double thLo = LookupNegAngle(blendW) + trimNeg;
+                double thHi = LookupPosAngle(blendW) + trimPos;
+                cmdAngleDeg = thLo + u * (thHi - thLo);
+            }
+
+            spdRpm = Math.Abs(leadTargetNm) < sp.PeakNm * 0.20 ? backlashSpeedRpm : flankSpeedRpm;
+
+            TrimPosDeg=trimPos;
+            TrimNegDeg=trimNeg;
+            return CmdAngleDeg=cmdAngleDeg;
+        }
+    }
+}

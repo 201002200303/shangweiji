@@ -5,28 +5,23 @@ using System.Threading;
 
 namespace MotorWorkbench
 {
-    internal sealed class ModernTrialExecutor
+    internal sealed class ModernTrialExecutor : TrialRun
     {
-        internal sealed class Progress
-        {
-            public double ElapsedS, TotalS, LockElapsedS;
-            public int StepIndex, Round = 1, GlobalRound = 1, GroupRound = 1;
-            public string GroupName = "", StepName = "", LockStage, Message;
-            public double? LockedV, TargetNm, LockTimeoutS;
-
-            public Progress Copy() { return (Progress)MemberwiseClone(); }
-        }
-
-        readonly object gate = new object();
         readonly CompiledTrialPlan plan;
-        readonly ModernRunJournal journal;
-        readonly Progress progress;
-
-        public ModernTrialExecutor(CompiledTrialPlan plan, ModernRunJournal journal)
+        readonly Dictionary<string,object> criteria;
+        internal ModernTrialExecutor(Dictionary<string,object> request, bool package)
         {
-            this.plan = plan;
-            this.journal = journal;
-            progress = new Progress
+            inputRecord = request;
+            plan = TrialPlanCompiler.Compile(request);
+            Preview = plan.PreviewOnly;
+            if (package)
+            {
+                analysis = "segments";
+                object value;
+                request.TryGetValue("stability",out value);
+                criteria = value as Dictionary<string,object>;
+            }
+            progress = new RunProgress
             {
                 TotalS = plan.TotalS,
                 GroupName = plan.Groups[0].Name,
@@ -35,21 +30,20 @@ namespace MotorWorkbench
             };
         }
 
-        public bool Preview { get { return plan.PreviewOnly; } }
         string RunningMessage { get { return Preview ? "离线演练运行中" : "实机闭环试验运行中"; } }
 
-        public Progress Snapshot()
+        internal override LimitReview Review(H723Connection board, BoardV2Params settings, string previous)
         {
-            lock (gate) return progress.Copy();
+            return LimitReview.Inspect(plan, board, settings);
         }
 
-        public string Execute(BoardActivityCoordinator.Lease lease, H723Connection board)
+        protected override string Analyze(string directory)
         {
-            var settings = board.ReadParams();
-            if (board.Capture != null) board.Capture.Event("settings", settings);
-            var limits = LimitReview.Inspect(plan, board, settings);
-            if (board.Capture != null) board.Capture.Event("limits", limits);
-            limits.Require();
+            return SegmentAnalysis.Save(directory,journal,plan,criteria);
+        }
+
+        protected override string Execute(BoardActivityCoordinator.Lease lease, H723Connection board, BoardV2Params settings)
+        {
             uint owner = lease.BeginRun(board);
             var token = lease.Token;
             var clock = Stopwatch.StartNew();
@@ -66,8 +60,8 @@ namespace MotorWorkbench
                 double? lastSineStallPeakNm = null;
                 ushort lastSineStallLockMv = 0;
                 var budget = visit.Budget;
-                var sine = new SineStallController(gate, progress, journal, budget);
-                SineStallController.SineStallCalibration sineStallCal = null;
+                var sine = new SineStallRun(gate, progress, journal, budget);
+                SineStallCalibration sineStallCal = null;
                 foreach (var scheduled in visit.Steps())
                 {
                     var step = scheduled.Plan;
@@ -181,7 +175,7 @@ namespace MotorWorkbench
                 progress.Message = string.Format("自动定载中（目标 {0:F2} N·m · 正在恒速寻压…）", load.TargetNm);
             }
             double current = Math.Min(load.CurrentA, settings.MotorLimitMilliA / 1000.0);
-            return AutoLoadController.AcquireLoad(board, owner, load, current, clock, start, baseTime, timeout,
+            return AcquireLoad(board, owner, load, current, clock, start, baseTime, timeout,
                 maxTorqueAge, stepIndex, round, token,
                 elapsed =>
                 {
@@ -195,6 +189,43 @@ namespace MotorWorkbench
                 dto => journal.Publish(dto, true));
         }
 
+        static ushort AcquireLoad(H723Connection b, uint owner, TrialAutoLoadPlan plan, double currentA,
+            Stopwatch clock, double startTime, double baseTime, double timeout, int maxTorqueAgeMs,
+            int stepIndex, int round, CancellationToken token, Action<double> progress, Action<ModernSampleDto> publish)
+        {
+            var setpoint = new H723Setpoint {
+                Mode = H723Mode.Speed, SpeedRpm = plan.SpeedRpm, CurrentA = currentA, BrakeNm = plan.TargetNm
+            };
+            var window=new AutoLoadController(plan.TargetNm,maxTorqueAgeMs);
+            var baseline = b.Latest;
+            uint? previousTick = baseline.HasValue ? baseline.Value.TickMs : (uint?)null;
+            foreach (double now in TrialScheduler.Ticks(b,clock,token))
+            {
+                double elapsed = now - startTime;
+                if (elapsed > timeout) break;
+                b.Send(owner, setpoint);
+                progress(elapsed);
+
+                var received = b.Latest;
+                if (received.HasValue && received.Value.TickMs != previousTick)
+                {
+                    var sample = received.Value;
+                    bool gap = previousTick.HasValue && unchecked(sample.TickMs - previousTick.Value) > 100;
+                    previousTick = sample.TickMs;
+                    if (sample.Stage == BoardStage.LiveTrack)
+                    {
+                        var dto = ModernRunJournal.ToSample(sample, baseTime + elapsed, plan.TargetNm, plan.SpeedRpm, stepIndex, round);
+                        dto.stage = "AutoLoad";
+                        publish(dto);
+                        var voltage=window.Observe(sample,elapsed,gap);
+                        if (voltage.HasValue) return voltage.Value;
+                    }
+                }
+            }
+
+            throw new InvalidOperationException(string.Format("自动定载超时（{0:F2} s）。{1}", timeout, window.Diagnosis()));
+        }
+
         void ExecuteStep(H723Connection board, uint owner, TrialStepPlan step, double duration, ushort lockedMv,
             bool awaitingLock, uint slewPerS, Stopwatch clock, double baseTime, int stepIndex, int round, CancellationToken token)
         {
@@ -205,10 +236,9 @@ namespace MotorWorkbench
             double slewSeconds = slewPerS == 0 || !baseline.HasValue ? 0 :
                 Math.Abs(baseline.Value.DacCommandMilliV - lockedMv) / (double)slewPerS;
             double deadline = start + slewSeconds + .3;
-            while (true)
+            foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {
-                token.ThrowIfCancellationRequested();
-                double elapsed = clock.Elapsed.TotalSeconds - start;
+                double elapsed = now - start;
                 if (elapsed >= duration) break;
 
                 var point = step.Evaluate(elapsed, duration, lockedMv);
@@ -244,7 +274,6 @@ namespace MotorWorkbench
                 }
                 lock (gate) progress.ElapsedS = baseTime + elapsed;
                 if (awaitingLock && clock.Elapsed.TotalSeconds >= deadline) break;
-                token.WaitHandle.WaitOne(board.PeriodMs);
             }
             if (awaitingLock)
                 throw new InvalidOperationException("锁压执行期间未收到与锁定电压一致的 OUT1 指令反馈，已停止试验。");

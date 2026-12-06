@@ -10,7 +10,7 @@ using Request = MotorWorkbench.ModernRequest;
 
 namespace MotorWorkbench
 {
-    internal sealed partial class ModernWorkbenchSession : IDisposable
+    internal sealed class ModernWorkbenchSession : IDisposable
     {
         enum Activity { None, Trial, Calibration, Debug }
 
@@ -29,18 +29,15 @@ namespace MotorWorkbench
         string status = "就绪 · 请选择串口或虚拟 H723 板卡连接", lastError = "";
         BoardStopResult lastStop = BoardStopResult.NotStarted;
         string motionBlock = "";
-        string archivePath = "";
+        string verifiedSetup;
+        AutomationGrant grant;
         string runId = "";
         BoardActivityCoordinator.Lease active;
         Activity activity;
-        ModernTrialExecutor trial;
+        TrialRun trial;
         BrakeCalibrationRunner calibration = new BrakeCalibrationRunner();
 
-        double debugSpeedRpm, debugCurrentA = 1, debugTargetAngleDeg;
-        ushort debugDacMv;
-        string debugMode = "speed";
-        bool debugHoldMode;
-        long debugLastBeatTicks;
+        volatile ManualDrive manual = new ManualDrive();
 
         public readonly ModernRunJournal Journal = new ModernRunJournal();
 
@@ -62,7 +59,7 @@ namespace MotorWorkbench
             var ports = AvailablePorts();
             lock (gate)
             {
-                var p = trial == null ? packageProgress ?? new ModernTrialExecutor.Progress() : trial.Snapshot();
+                var p = trial == null ? new RunProgress() : trial.Snapshot();
                 var c = calibration.Snapshot();
                 bool running = activity == Activity.Trial;
                 return new
@@ -74,12 +71,12 @@ namespace MotorWorkbench
                     modeMask = board == null ? 0 : (int)board.Features.ModeMask,
                     periodMs = board == null ? 5 : board.PeriodMs,
                     supportsStall = board != null && board.Supports(H723Mode.StallTorque),
-                    activePreset, running, previewMode = trial != null ? trial.Preview : packageSimulation,
-                    analysisStatus, hasReport = reportFile.Length != 0,
+                    activePreset, running, previewMode = trial != null && trial.Preview,
+                    analysisStatus = trial == null ? "" : trial.Summary, hasReport = trial != null && trial.Report.Length != 0,
                     calibrating = activity == Activity.Calibration, debugging = activity == Activity.Debug,
-                    debugSpeedRpm, debugCurrentA, debugDacMv = (int)debugDacMv,
+                    debugSpeedRpm=manual.Speed, debugCurrentA=manual.Current, debugDacMv=(int)manual.Voltage,
                     status = running && lastStop.State != BoardStopState.Unconfirmed ? p.Message : status,
-                    runId, lastError, motionBlock, archivePath, latest = Journal.Latest, historyCount = Journal.Count,
+                    runId, lastError, motionBlock, archivePath = trial == null ? "" : trial.Folder, latest = Journal.Latest, historyCount = Journal.Count,
                     stopResult = lastStop.State.ToString(), stopConfirmed = lastStop.Confirmed, stopMessage = lastStop.Message,
                     runElapsedS = Math.Round(p.ElapsedS, 2), runTotalS = Math.Round(p.TotalS, 2),
                     runStepIndex = p.StepIndex, runRound = p.Round, globalRound = p.GlobalRound, groupRound = p.GroupRound, runGroupName = p.GroupName, runStepName = p.StepName,
@@ -98,7 +95,7 @@ namespace MotorWorkbench
             TransitionBoard(() =>
             {
                 var next = H723Connection.Open(kind == "h723-virtual" ? "virtual" : port);
-                try { if (next.IsVirtual) ConfigureVirtualBrake(next, true); }
+                try { if (next.IsVirtual) TrialRun.ConfigureVirtualBrake(next, true); }
                 catch { next.Dispose(); throw; }
                 return next;
             }, kind, port);
@@ -228,6 +225,8 @@ namespace MotorWorkbench
                 if (result.Confirmed && ReferenceEquals(lease.Board, board)) motionBlock = "";
                 if (activity == Activity.Calibration && (error != null || lease.Token.IsCancellationRequested))
                     calibration.Finish(error == null ? message : message + " · " + error);
+                if (activity == Activity.Trial && result.Confirmed && error == null && !lease.Token.IsCancellationRequested && !transitioning)
+                    verifiedSetup = trial.QualifiedSetup;
                 active = null;
                 activity = Activity.None;
                 SetStatus(message, result, error);
@@ -336,122 +335,22 @@ namespace MotorWorkbench
                 Stop(Activity.Debug, "手动调试已停止");
                 return Snapshot();
             }
-            string mode = Request.Str(req, "mode", "speed").Trim().ToLowerInvariant();
-            if (mode != "speed" && mode != "current" && mode != "position") throw new ArgumentException("未知调试模式 · " + mode);
-            bool holdMode = Request.Bool(req, "holdMode", false);
-            bool isHeartbeat = Request.Bool(req, "heartbeat", false);
-            double deltaDeg = Request.Dbl(req, "positionDeltaDeg", 0);
-            double? posTarget = null;
-            if (mode == "position" && !isHeartbeat)
-            {
-                H723Connection currentBoard;
-                lock (gate) currentBoard = board;
-                if (currentBoard == null) throw new InvalidOperationException("请先连接 H723 串口或虚拟板卡。");
-                var latest = currentBoard.Latest;
-                double baseDeg = (latest.HasValue && latest.Value.AngleAgeMs <= 250)
-                    ? latest.Value.AngleMilliDegrees / 1000.0
-                    : currentBoard.ReadAngleMilliDegrees() / 1000.0;
-                posTarget = baseDeg + DebugRange(deltaDeg,-3600,3600,"位置增量 °");
-            }
-            double requestedSpeed = DebugRange(Request.Dbl(req,"speedRpm",0),-500,500,"转速 rpm");
-            double requestedCurrent = Request.Dbl(req,"currentA",1);
-            if (Math.Abs(requestedCurrent)>100 && !Request.Bool(req,"allowAboveLegacyLimit",false))
-                throw new ArgumentException("手动调试请求 "+requestedCurrent+" A。旧版会截到 100 A。请在设备与安全页核对后明确允许超过旧值，或修改请求。");
-            requestedCurrent = mode == "current" ? DebugRange(requestedCurrent,-327.684,327.674,"ENCOS 直接电流 A") :
-                DebugRange(requestedCurrent,mode == "position" ? .2 : .1,mode == "position" ? 409.5 : 6553.5,"限流 A");
-            double requestedVoltage = DebugRange(Request.Dbl(req,"dacV",0),0,10,"OUT1 V");
+            H723Connection current;
+            ManualDrive prior;
+            lock (gate) { current=board; prior=manual; }
+            var next=prior.Update(req,current);
             lock (gate)
             {
-                var lease = activity == Activity.Debug ? active : null;
-                bool start = lease == null;
-                if (start && isHeartbeat) throw new InvalidOperationException("点动已结束，心跳不能重新启动，请重新操作");
-                if (start) lease = Start(Activity.Debug, "正在启动手动调试");
+                if (current!=board || prior!=manual) throw new InvalidOperationException("连接或调试指令已变化，请重新操作");
+                bool start=activity!=Activity.Debug;
+                if (start && Request.Bool(req,"heartbeat",false)) throw new InvalidOperationException("点动已结束，心跳不能重新启动，请重新操作");
+                var lease=start ? Start(Activity.Debug,"正在启动手动调试") : active;
                 lease.Token.ThrowIfCancellationRequested();
-                debugMode = mode;
-                debugHoldMode = holdMode;
-                debugLastBeatTicks = Stopwatch.GetTimestamp();
-                debugSpeedRpm = requestedSpeed;
-                debugCurrentA = requestedCurrent;
-                debugDacMv = (ushort)Math.Round(requestedVoltage * 1000);
-                if (posTarget.HasValue)
-                    debugTargetAngleDeg = posTarget.Value;
-                if (mode == "position")
-                    status = string.Format("位置微调中 · Δ{0:+0.##;-0.##;0}° ({1:0.#} rpm · {2:0.##} A · OUT1 {3:0.##} V)",
-                        deltaDeg, Math.Abs(debugSpeedRpm), debugCurrentA, debugDacMv / 1000.0);
-                else if (mode == "current")
-                    status = string.Format("{0} · 恒流 {1:+0.##;-0.##;0} A · OUT1 {2:0.##} V",
-                        holdMode ? "长按恒流点动中" : "手动恒流调试中", debugCurrentA, debugDacMv / 1000.0);
-                else
-                    status = string.Format("{0} · {1:+0.#;-0.#;0} rpm · {2:0.##} A · OUT1 {3:0.##} V",
-                        holdMode ? "长按点动中" : "手动调试中", debugSpeedRpm, debugCurrentA, debugDacMv / 1000.0);
-                if (start) Task.Run(() => RunWorker(lease, () => DebugLoop(lease), "手动调试已停止", "手动调试异常停止"));
+                manual=next;
+                status=next.Message;
+                if (start) Task.Run(()=>RunWorker(lease,()=>ManualDrive.Run(lease,()=>manual),"手动调试已停止","手动调试异常停止"));
             }
             return Snapshot();
-        }
-
-        static double DebugRange(double value, double min, double max, string field)
-        {
-            if (!(value >= min && value <= max))
-                throw new ArgumentException(string.Format("手动调试 · {0} 输入 {1}，范围 {2} 至 {3}，请修改调试参数。",field,value,min,max));
-            return value;
-        }
-
-        string DebugLoop(BoardActivityCoordinator.Lease lease)
-        {
-            var limits = lease.Board.ReadParams();
-            uint owner = lease.BeginRun();
-            long holdTimeoutTicks = (long)(Stopwatch.Frequency * 0.45);
-            while (!lease.Token.IsCancellationRequested)
-            {
-                double speed, current, targetAngle;
-                ushort mv;
-                string mode;
-                bool hold;
-                long lastBeat;
-                lock (gate)
-                {
-                    speed = debugSpeedRpm;
-                    current = debugCurrentA;
-                    targetAngle = debugTargetAngleDeg;
-                    mv = debugDacMv;
-                    mode = debugMode;
-                    hold = debugHoldMode;
-                    lastBeat = debugLastBeatTicks;
-                }
-                if (hold && (Stopwatch.GetTimestamp() - lastBeat) > holdTimeoutTicks)
-                    return "点动松开已自动停止";
-
-                DebugRange(Math.Abs(current),0,limits.MotorLimitMilliA/1000.0,"板卡读回相电流幅值 A");
-                DebugRange(mv/1000.0,0,LimitReview.VoltageLimit(limits)/1000.0,"板卡读回 OUT1 V");
-                if (mode == "current")
-                {
-                    lease.Board.Send(owner, new H723Setpoint
-                    {
-                        Mode = H723Mode.Current,
-                        CurrentA = current,
-                        BrakeDirect = true,
-                        BrakeDirectMv = mv
-                    });
-                }
-                else if (mode == "position")
-                {
-                    lease.Board.Send(owner, new H723Setpoint
-                    {
-                        Mode = H723Mode.Position,
-                        AngleDegrees = targetAngle,
-                        SpeedLimitRpm = Math.Max(1.0, Math.Abs(speed)),
-                        CurrentA = Math.Max(0.2, Math.Abs(current)),
-                        BrakeDirect = true,
-                        BrakeDirectMv = mv
-                    });
-                }
-                else
-                {
-                    lease.Board.SendDebug(owner, speed, Math.Max(0.1, Math.Abs(current)), mv);
-                }
-                lease.Token.WaitHandle.WaitOne(25);
-            }
-            return "手动调试已停止";
         }
 
         void PollTelemetry()
@@ -466,82 +365,108 @@ namespace MotorWorkbench
                     var sample = board.Latest;
                     if (sample.HasValue)
                         Journal.Publish(ModernRunJournal.ToSample(sample.Value, clock.Elapsed.TotalSeconds, 0,
-                            activity == Activity.Debug ? debugSpeedRpm : 0, -1, 0), false, activity == Activity.Debug);
+                            activity == Activity.Debug ? manual.Speed : 0, -1, 0), false, activity == Activity.Debug);
                 }
             }
         }
 
-        public object ReviewPlan(Dictionary<string, object> req)
+        internal byte[] ReadReport()
         {
-            var plan = TrialPlanCompiler.Compile(req);
-            return WithBoard((b, id) => {
-                var review = LimitReview.Inspect(plan, b, b.ReadParams());
-                lock (gate) if (motionBlock.Length != 0) review.errors.Add(motionBlock);
-                return new { ok = true, connectionId = id, review };
+            string path;
+            lock (gate) path = trial == null ? "" : trial.Report;
+            if (path.Length == 0) throw new InvalidOperationException("暂无报告");
+            return File.ReadAllBytes(path);
+        }
+
+        void CheckConnection(Dictionary<string,object> request)
+        {
+            if (board == null || board.IsVirtual || !Request.Bool(request,"engineerConfirmed",false) ||
+                Request.Str(request,"connectionId","") != connectionId.ToString())
+                throw new InvalidOperationException("请连接实际板卡并核对样品、方向、工装和停止条件。");
+        }
+
+        internal object Grant(Dictionary<string,object> request)
+        {
+            lock (gate)
+            {
+                grant=null;
+                if (Request.Bool(request,"revoke",false)) return new {ok=true};
+                CheckConnection(request);
+                if (Request.Bool(request,"simulate",true)) throw new ArgumentException("仅实机需要授权");
+                var input=new ExperimentInput(request);
+                grant=new AutomationGrant(request,WithBoard((b,id)=>TrialRun.SettingsKey(b.ReadParams())));
+                return grant.Receipt(input.Fingerprint);
+            }
+        }
+
+        internal object UseGrant(Dictionary<string,object> request)
+        {
+            lock (gate)
+            {
+                if (grant==null) throw new InvalidOperationException("缺少有效授权，请在试验库重新授权。");
+                var approved=grant.Consume(Request.Str(request,"token",""));
+                grant=null;
+                return Experiment(approved,false);
+            }
+        }
+
+        public object ReviewPlan(Dictionary<string,object> request)
+        {
+            return Inspect(new ModernTrialExecutor(request,false),false);
+        }
+
+        object Inspect(TrialRun run, bool package)
+        {
+            if (package && run.Preview)
+            {
+                using (var demo=H723Connection.OpenVirtual(5,true))
+                {
+                    TrialRun.ConfigureVirtualBrake(demo,false);
+                    return new {ok=true,review=run.Review(demo,demo.ReadParams(),null)};
+                }
+            }
+            return WithBoard((b,id)=>{
+                var settings=b.ReadParams();
+                lock (gate)
+                {
+                    var review=run.Review(b,settings,verifiedSetup);
+                    if (motionBlock.Length!=0) review.errors.Add(motionBlock);
+                    if (package && b.IsVirtual) review.errors.Add("当前连接为虚拟板，请选择演练或连接实际板卡");
+                    return new {ok=true,connectionId=id,review};
+                }
             });
         }
 
-        public object HandleRunStart(Dictionary<string, object> req, bool package = false)
+        internal object Experiment(Dictionary<string,object> request,bool inspect)
         {
-            var plan = TrialPlanCompiler.Compile(req);
-            BoardActivityCoordinator.Lease lease;
-            var executor = new ModernTrialExecutor(plan, Journal);
-            string id;
+            var run=ExperimentCommands.Compile(request);
+            if (inspect) return Inspect(run,true);
             lock (gate)
             {
-                lease = Start(Activity.Trial, "试验准备中", plan.PreviewOnly);
-                id=runId;
-                trial = executor;
-                packageProgress = null;
-                reportFile = analysisStatus = "";
-                verifiedSetup = null;
-                archivePath = "";
-                Journal.Begin(activePreset, plan.PreviewOnly ? "离线演练 · 虚拟 H723" : portName);
+                if (!run.Preview) CheckConnection(request);
+                return Submit(run,Request.Str(request,"approvedSettings",""));
             }
-            Task.Run(() =>
+        }
+
+        public object HandleRunStart(Dictionary<string,object> request)
+        {
+            return Submit(new ModernTrialExecutor(request,false),"");
+        }
+
+        object Submit(TrialRun run,string approved)
+        {
+            lock (gate)
             {
-                H723Connection simulation = null;
-                H723Connection source = null;
-                RunArchive archive = null;
-                RunWorker(lease, () =>
-                {
-                    if (plan.PreviewOnly)
-                    {
-                        lease.Token.ThrowIfCancellationRequested();
-                        simulation = H723Connection.OpenVirtual(5, false);
-                        ConfigureVirtualBrake(simulation, false);
-                    }
-                    source = simulation ?? lease.Board;
-                    archive = new RunArchive(RunArchive.Root, req, source);
-                    lock (gate) archivePath = archive.Folder;
-                    source.Capture = archive;
-                    archive.Event("run",new {runId=id});
-                    VerifyGrantedSettings(req,source);
-                    return executor.Execute(lease, source);
-                }, "试验已停止", "试验异常停止", () => {
-                    if (source != null) source.Capture = null;
-                    if (simulation != null) simulation.Dispose();
-                }, (stop, message, error) => {
-                    if (archive != null) archive.Finish(stop, message, error);
-                    if (package && archive != null && stop.Confirmed && error == null && !lease.Token.IsCancellationRequested)
-                    {
-                        string folder=Path.Combine(archive.Folder,"results","segments");
-                        try
-                        {
-                            object criteria;
-                            req.TryGetValue("stability",out criteria);
-                            string summary=SegmentAnalysis.Save(folder,Journal,plan,criteria as Dictionary<string,object>);
-                            lock(gate) { reportFile=Path.Combine(folder,"report.html"); analysisStatus=summary; }
-                        }
-                        catch(Exception ex)
-                        {
-                            lock(gate) analysisStatus="分段分析失败 · "+ex.Message;
-                            File.WriteAllText(Path.Combine(archive.Folder,"analysis-error.txt"),ex.ToString());
-                        }
-                    }
-                });
-            });
-            return new { ok = true, runId=id, totalS = Math.Round(plan.TotalS, 2) };
+                var lease=Start(Activity.Trial,"试验准备中",run.Preview);
+                string id=runId, previous=verifiedSetup;
+                verifiedSetup=null;
+                trial=run;
+                Journal.Begin(activePreset,run.Preview ? "离线演练 · 虚拟 H723" : portName);
+                Task.Run(()=>RunWorker(lease,()=>run.Run(lease,Journal,id,previous,approved),
+                    "试验已停止","试验异常停止",run.Release,
+                    (stop,message,error)=>run.Finish(stop,message,error,lease.Token)));
+                return new {ok=true,runId=id,totalS=Math.Round(run.Snapshot().TotalS,2)};
+            }
         }
 
         public object HandleRunStop() { return Stop(Activity.Trial, "试验已停止"); }
@@ -646,19 +571,6 @@ namespace MotorWorkbench
             try { TransitionBoard(null, "none", ""); }
             catch (IOException) { }
             telemetryThread.Join(250);
-        }
-
-        static void ConfigureVirtualBrake(H723Connection connection, bool persist)
-        {
-            var settings = connection.ReadParams().Clone();
-            settings.DynDecimals = 3;
-            // The real small-brake preset is calibrated for a different torque/voltage curve.
-            ushort fullScale = settings.DacRangeMilliV;
-            settings.Feedforward = new[] {
-                new FeedforwardPoint(0, 0),
-                new FeedforwardPoint((uint)(fullScale * VirtualBoard.BrakeMilliNmPerMilliV), fullScale)
-            };
-            connection.ApplyParams(settings, persist);
         }
 
         static void ApplyPresetToBoard(H723Connection b, BenchPreset preset)

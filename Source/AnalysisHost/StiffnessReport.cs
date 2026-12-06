@@ -15,6 +15,19 @@ namespace MotorWorkbench
         static string F(double x) { return x.ToString("0.###",Inv); }
         static string Spread(double? x) { return x.HasValue ? F(x.Value)+"%" : "单圈无法评价"; }
         static string H(string text) { return WebUtility.HtmlEncode(text); }
+        internal static object Reanalyze(Dictionary<string,object> request)
+        {
+            string csv=ModernRequest.Str(request,"csv","");
+            double peak=ModernRequest.Dbl(request,"peak",0), period=ModernRequest.Dbl(request,"period",0);
+            var rows=StiffnessAnalysis.Read(new StringReader(csv));
+            string folder=Path.Combine(RunArchive.Root,"Analysis",Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder,"input.csv"),csv);
+            StiffnessAnalysis metrics;
+            var html=StiffnessReport.Save(folder,"历史 CSV 复算 · "+ModernRequest.Str(request,"name","")+" · 输入文本 SHA256 "+ExperimentCatalog.Hash(csv),rows,peak,period,out metrics);
+            return new {ok=true,folder,metrics,html};
+        }
+
         sealed class Line
         {
             public string name,color;

@@ -17,6 +17,21 @@ namespace MotorWorkbench
             LegacyStepsAndCompleteDuration();
             BoardLimitsAreCheckedBeforeExecution();
             VisibleLimits();
+            var map=new SineStallCalibration {PosStiffnessNmPerDeg=2,NegStiffnessNmPerDeg=2};
+            var sine=new TrialSineStallPlan(10,4,5000,8,1);
+            double target,speed;
+            double a=map.Next(sine,1,.005,null,out target,out speed);
+            if (Math.Abs(target-10)>1e-8 || a<=0 || speed<=0) throw new Exception("positive sine tracking");
+            double b=map.Next(sine,3,.005,null,out target,out speed);
+            if (Math.Abs(a+b)>1e-8 || target>=0) throw new Exception("negative sine tracking");
+            var window=new AutoLoadController(1,100);
+            var sample=new BoardSample {SpeedMilliRpm=4000,TorqueMilliNm=1000,DacCommandMilliV=500};
+            window.Observe(sample,0,false);
+            sample.TickMs=800;
+            if (window.Observe(sample,.8,true)!=null) throw new Exception("gap must restart stability");
+            sample.TickMs=1300;
+            if (window.Observe(sample,1.3,false)!=500) throw new Exception("steady window");
+            Console.WriteLine("PASS independent sine mapping and load stability reset");
             Console.WriteLine("PASS compiled trial plans: strict repeat and numeric input, Rest release, preview setpoint parity, repeat limits and board preflight");
         }
 

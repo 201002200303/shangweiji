@@ -121,7 +121,7 @@ namespace MotorWorkbench
                 else if (path == "/api/experiments/start" && ctx.Request.HttpMethod == "POST")
                     result = workbench.Experiment(ReadBody(ctx),false);
                 else if (path == "/api/experiments/analyze" && ctx.Request.HttpMethod == "POST")
-                    result = workbench.Reanalyze(ReadBody(ctx));
+                    result = StiffnessReport.Reanalyze(ReadBody(ctx));
                 else if (path == "/api/experiments/report" && ctx.Request.HttpMethod == "GET")
                 {
                     WriteAttachment(ctx,workbench.ReadReport(),"text/html","MotorWorkbench-report.html");
