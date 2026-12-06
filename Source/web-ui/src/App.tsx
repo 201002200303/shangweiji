@@ -426,6 +426,14 @@ export default function App() {
         </div>
       )}
 
+      {(state.motionBlock || state.lastError || state.stopResult === 'Unconfirmed') && (
+        <section role="alert" className="shrink-0 max-h-32 overflow-auto px-4 py-2 text-xs whitespace-pre-wrap break-words"
+          style={{background:'var(--chrome)',borderLeft:'4px solid #dc7827',userSelect:'text'}}>
+          {state.motionBlock && <div>{state.motionBlock}</div>}
+          {state.lastError && <div>最近异常 · {state.lastError}</div>}
+          {state.stopResult === 'Unconfirmed' && !state.motionBlock && <div>{state.stopMessage}</div>}
+        </section>
+      )}
       <main className="flex-1 min-h-0 overflow-hidden">
         {tab === 'trial' && (
           <TrialWorkspace

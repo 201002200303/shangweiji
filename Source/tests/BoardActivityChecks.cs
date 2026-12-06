@@ -43,9 +43,36 @@ namespace MotorWorkbench
         internal static void Run()
         {
             EmergencyStopWaitsForOwner();
+            CleanupPrecedesRelease();
             BoardStopAndCalibration();
             ConnectionLost();
             Console.WriteLine("PASS board activity: emergency Idle confirmation, cancellation waits for lease, immediate restart, K2, calibration hold and disconnect honesty");
+        }
+
+        static void CleanupPrecedesRelease()
+        {
+            var coordinator = new BoardActivityCoordinator();
+            var lease = coordinator.Acquire();
+            string published = null;
+            using (var entered = new ManualResetEventSlim())
+            using (var resume = new ManualResetEventSlim())
+            {
+                var worker = Task.Run(() => RunSupervisor.Finish(new object(), lease, "first", () => {
+                    entered.Set();
+                    Assert(resume.Wait(2000), "cleanup resumed");
+                    throw new Exception("second");
+                }, (stop, error) => published = error));
+                Assert(entered.Wait(2000), "cleanup started");
+                var waiter = Task.Run(() => lease.CancelAndWait());
+                Assert(lease.Token.WaitHandle.WaitOne(2000), "stop received");
+                Assert(!waiter.IsCompleted && !lease.IsComplete, "waiter cannot settle during cleanup");
+                RejectConcurrentActivity(coordinator, null);
+                resume.Set();
+                Assert(waiter.Wait(2000) && published != null && published.Contains("first") &&
+                    published.Contains("second"), "both errors published before waiter returns");
+                worker.Wait();
+                coordinator.Acquire().Complete();
+            }
         }
 
         static void EmergencyStopWaitsForOwner()

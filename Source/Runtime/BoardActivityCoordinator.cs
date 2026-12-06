@@ -9,7 +9,7 @@ namespace MotorWorkbench
     internal sealed class BoardStopResult
     {
         internal static readonly BoardStopResult NotStarted = new BoardStopResult(BoardStopState.NotStarted, "本次活动未启动板卡");
-        internal static readonly BoardStopResult Idle = new BoardStopResult(BoardStopState.Confirmed, "板卡已确认 Idle · 输出已归零");
+        internal static readonly BoardStopResult Idle = new BoardStopResult(BoardStopState.Confirmed, "板卡已报告 Idle 且无故障 · 机械静止和残余载荷需另行核对");
         internal readonly BoardStopState State;
         internal readonly string Message;
         internal bool Confirmed { get { return State == BoardStopState.Confirmed; } }
@@ -144,7 +144,7 @@ namespace MotorWorkbench
                 Cancel();
                 StopMotion();
                 if (completion.Task.Wait(FinishTimeoutMs)) return completion.Task.Result;
-                return BoardStopResult.Unconfirmed("活动尚未结束，请检查板卡连接和输出状态。");
+                return BoardStopResult.Unconfirmed("等待活动收尾超过 " + FinishTimeoutMs + " ms，请检查板卡连接、输出状态及最终结果。");
             }
 
             internal BoardStopResult Complete()

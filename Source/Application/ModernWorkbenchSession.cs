@@ -28,6 +28,7 @@ namespace MotorWorkbench
         string transport = "none", portName = "", activePreset = "小电机+小磁粉制动器";
         string status = "就绪 · 请选择串口或虚拟 H723 板卡连接", lastError = "";
         BoardStopResult lastStop = BoardStopResult.NotStarted;
+        string motionBlock = "";
         BoardActivityCoordinator.Lease active;
         Activity activity;
         ModernTrialExecutor trial;
@@ -75,7 +76,7 @@ namespace MotorWorkbench
                     calibrating = activity == Activity.Calibration, debugging = activity == Activity.Debug,
                     debugSpeedRpm, debugCurrentA, debugDacMv = (int)debugDacMv,
                     status = running && lastStop.State != BoardStopState.Unconfirmed ? p.Message : status,
-                    lastError, latest = Journal.Latest, historyCount = Journal.Count,
+                    lastError, motionBlock, latest = Journal.Latest, historyCount = Journal.Count,
                     stopResult = lastStop.State.ToString(), stopConfirmed = lastStop.Confirmed, stopMessage = lastStop.Message,
                     runElapsedS = Math.Round(p.ElapsedS, 2), runTotalS = Math.Round(p.TotalS, 2),
                     runStepIndex = p.StepIndex, runRound = p.Round, runGroupName = p.GroupName, runStepName = p.StepName,
@@ -116,7 +117,6 @@ namespace MotorWorkbench
                 try
                 {
                     var result = coordinator.StopAndWait(previous);
-                    CloseStoppedActivity(result, "活动已停止");
                     if (coordinator.Current != null)
                         throw new IOException("旧板卡活动尚未收尾，稍后重试连接操作。");
                     lock (gate)
@@ -125,7 +125,7 @@ namespace MotorWorkbench
                         transport = "none";
                         portName = "";
                         Journal.Publish(null);
-                        SetStatus("已断开连接", result, null);
+                        SetStatus("已断开连接", result, lastError);
                     }
                     if (previous != null)
                     {
@@ -138,9 +138,13 @@ namespace MotorWorkbench
                     if (open == null) return;
 
                     var next = open();
+                    string blocked = "";
+                    try { next.ConfirmIdle(); }
+                    catch (Exception ex) { blocked = RecoveryMessage(ex.Message); }
                     lock (gate)
                     {
                         board = next;
+                        motionBlock = blocked;
                         connectionId++;
                         transport = kind;
                         portName = next.IsVirtual ? "虚拟 H723 (v" + next.Features.Version + ")" : port;
@@ -164,8 +168,11 @@ namespace MotorWorkbench
                 try
                 {
                     var result = coordinator.StopAndWait(current);
-                    CloseStoppedActivity(result, "已请求急停");
-                    lock (gate) SetStatus("已请求急停", result, null);
+                    lock (gate)
+                    {
+                        if (result.Confirmed) motionBlock = "";
+                        SetStatus("已请求急停", result, lastError);
+                    }
                 }
                 finally { lock (gate) transitioning = false; }
             }
@@ -184,6 +191,7 @@ namespace MotorWorkbench
 
         BoardActivityCoordinator.Lease Start(Activity kind, string message, bool preview = false)
         {
+            if (!preview && motionBlock.Length != 0) throw new InvalidOperationException(motionBlock);
             var lease = Acquire(!preview, !preview);
             active = lease;
             activity = kind;
@@ -193,10 +201,16 @@ namespace MotorWorkbench
             return lease;
         }
 
+        static string RecoveryMessage(string reason)
+        {
+            return "实机启动受限 · 板卡未确认 Idle 且无故障。请核对现场与连接，排除故障后按需清故障，再用停止确认或重新连接核验。原因 · " + reason;
+        }
+
         void SetStatus(string message, BoardStopResult result, string error)
         {
             lastStop = result;
-            lastError = error ?? (result.State == BoardStopState.Unconfirmed ? result.Message : "");
+            if (result.State == BoardStopState.Unconfirmed) motionBlock = RecoveryMessage(result.Message);
+            lastError = error ?? "";
             status = result.State == BoardStopState.NotStarted ? message : message + " · " + result.Message;
         }
 
@@ -205,6 +219,7 @@ namespace MotorWorkbench
             lock (gate)
             {
                 if (!ReferenceEquals(active, lease)) return;
+                if (result.Confirmed && ReferenceEquals(lease.Board, board)) motionBlock = "";
                 if (activity == Activity.Calibration && (error != null || lease.Token.IsCancellationRequested))
                     calibration.Finish(error == null ? message : message + " · " + error);
                 active = null;
@@ -213,25 +228,13 @@ namespace MotorWorkbench
             }
         }
 
-        void CloseStoppedActivity(BoardStopResult result, string message)
-        {
-            lock (gate)
-            {
-                if (active != null && active.IsComplete)
-                    EndActivity(active, result, message, null);
-            }
-        }
-
         object Stop(Activity kind, string message)
         {
             BoardActivityCoordinator.Lease lease;
             lock (gate) lease = activity == kind ? active : null;
             var result = lease == null ? BoardStopResult.NotStarted : lease.CancelAndWait();
-            if (lease != null)
-            {
-                if (lease.IsComplete) EndActivity(lease, result, message, null);
-                else lock (gate) { if (ReferenceEquals(active, lease)) SetStatus(message, result, null); }
-            }
+            if (lease != null && !lease.IsComplete)
+                lock (gate) { if (ReferenceEquals(active, lease)) SetStatus("正在停止", result, null); }
             return new { ok = true, stopResult = result.State.ToString(), stopConfirmed = result.Confirmed, stopMessage = result.Message };
         }
 
@@ -247,10 +250,8 @@ namespace MotorWorkbench
             catch (Exception ex) { error = ex.Message; }
             finally
             {
-                var result = lease.Complete();
-                try { if (release != null) release(); }
-                catch (Exception ex) { error = error ?? ex.Message; }
-                EndActivity(lease, result, error == null ? message : message + " · " + error, error);
+                RunSupervisor.Finish(gate, lease, error, release, (result, failure) =>
+                    EndActivity(lease, result, failure == null ? message : message + " · " + failure, failure));
             }
         }
 
@@ -498,8 +499,8 @@ namespace MotorWorkbench
             catch (Exception ex) { error = ex.Message; throw; }
             finally
             {
-                stop = lease.Complete();
-                EndActivity(lease, stop, error == null ? runner.Snapshot().Message : "闭环验证失败", error);
+                stop = RunSupervisor.Finish(gate, lease, error, null, (resultStop, failure) =>
+                    EndActivity(lease, resultStop, failure == null ? runner.Snapshot().Message : "闭环验证失败", failure));
             }
             if (!stop.Confirmed) throw new IOException(stop.Message);
             return result;
