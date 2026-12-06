@@ -10,7 +10,7 @@ import { CalibrationWizard } from './components/CalibrationWizard';
 import { DeviceSafetyPanel } from './components/DeviceSafetyPanel';
 import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw } from 'lucide-react';
 
-type TabKey = 'trial' | 'calibration' | 'device';
+type TabKey = 'trial' | 'calibration' | 'device' | 'limits';
 
 const INITIAL_STATE: AppState = {
   version: '1.1.2',
@@ -75,6 +75,13 @@ function withTransition(fn: () => void) {
 
 export default function App() {
   const [tab, setTab] = useState<TabKey>('trial');
+  const [limitReport, setLimitReport] = useState<{errors:string[]; details:string[]}|null>(null);
+  const [inputNotice, setInputNotice] = useState('');
+  useEffect(() => {
+    const notify = (event: Event) => setInputNotice((event as CustomEvent<string>).detail);
+    window.addEventListener('mwb-input-limit', notify);
+    return () => window.removeEventListener('mwb-input-limit', notify);
+  }, []);
   const [dark, setDark] = useState<boolean>(true);
   const [scopePrefs, setScopePrefsState] = useState<ScopePrefs>(() => {
     try {
@@ -99,6 +106,7 @@ export default function App() {
   const [selectedTarget, setSelectedTarget] = useState<string>('h723-virtual');
   const [groups, setGroupsState] = useState<TrialGroup[]>(() => TRIAL_TEMPLATES[0].groups());
   const [globalPlan, setGlobalPlan] = useState<GlobalPlanConfig>(() => defaultGlobalPlan());
+  useEffect(() => setLimitReport(null), [groups, globalPlan, state.connectionId, paramsLookup]);
   const [undoStack, setUndoStack] = useState<TrialGroup[][]>([]);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [connecting, setConnecting] = useState<boolean>(false);
@@ -293,6 +301,12 @@ export default function App() {
     } catch (e: any) { showToast(e.message, true); }
   };
 
+  const inspectLimits = async (onlyChecked:boolean) => {
+    try {
+      const {review} = await api.limits(groups, globalPlan, onlyChecked);
+      setLimitReport({...review,details:[(onlyChecked ? '勾选段' : '全部段') + ' · ' + new Date().toLocaleString(), ...review.details]});
+    } catch (e:any) { setLimitReport({errors:[e.message],details:[]}); }
+  };
   const handleStartRun = async (onlyChecked: boolean, previewOnly: boolean) => {
     try {
       setSamples([]);
@@ -340,7 +354,8 @@ export default function App() {
             {[
               { id: 'trial', label: '试验示波台', icon: Activity },
               { id: 'calibration', label: '标定向导', icon: Compass },
-              { id: 'device', label: '设备与安全', icon: Shield }
+              { id: 'device', label: '设备与安全', icon: Shield },
+              { id: 'limits', label: '限制与预检', icon: Shield }
             ].map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -434,7 +449,26 @@ export default function App() {
           {state.stopResult === 'Unconfirmed' && !state.motionBlock && <div>{state.stopMessage}</div>}
         </section>
       )}
+      {inputNotice && <div role="status" className="px-4 py-1 text-xs" style={{background:'var(--chrome)'}}>
+        {inputNotice} <button className="underline ml-2" onClick={()=>setInputNotice('')}>知道了</button>
+      </div>}
       <main className="flex-1 min-h-0 overflow-hidden">
+        {tab === 'limits' && <section className="h-full overflow-auto p-5 text-sm" style={{userSelect:'text'}}>
+          <div className="max-w-4xl mx-auto space-y-3">
+            <h2 className="text-lg font-semibold">限制与预检</h2>
+            <p>在板卡空闲时读取当前参数并逐段检查。只读，不启动电机，不写 Flash。以下为检查时的快照，修改配置后请重新检查。启动时会再次核对。</p>
+            <div className="flex gap-2">{[true,false].map(checked=><button key={String(checked)} className="studio-btn px-4 py-2" onClick={()=>inspectLimits(checked)}>
+              {checked?'检查勾选段':'检查全部段'}</button>)}</div>
+            {limitReport && <div className="space-y-2 p-4 rounded-lg" style={{background:'var(--surface)'}}>
+              <strong>{limitReport.errors.length?'以下问题需要处理':'已检查的计划和板卡参数没有冲突'}</strong>
+              {limitReport.errors.map((line,i)=><p key={i} className="whitespace-pre-wrap border-l-4 border-orange-500 pl-2">{line}</p>)}
+              {limitReport.details.map((line,i)=><p key={i}>{line}</p>)}
+            </div>}
+            <h3 className="font-semibold">哪些限制由工程师设置？</h3>
+            <p>试验段决定目标、限流和时间。设备与安全页显示板卡参数及可选联锁。协议量程由设备编码决定。驱动器内部限制、接线、工装承载和样品额定值需要独立核对。未读取的数据不能按无限制处理。</p>
+            <p>数字输入框悬停可查看编辑范围。手动点动心跳中断约 450 ms 后退出。停止确认表示板卡报告 Idle 且无故障，机械状态请另行核对。</p>
+          </div>
+        </section>}
         {tab === 'trial' && (
           <TrialWorkspace
             state={state}
@@ -487,7 +521,7 @@ export default function App() {
           <span style={{ color: 'var(--ink-2)' }} className="truncate">{state.status}</span>
           {state.running && (
             <span className="tabular text-emerald-500 truncate">
-              {state.runGroupName} · {state.runStepName} · 第 {state.runRound} 轮
+              {state.runGroupName} · {state.runStepName} · 全局 {state.globalRound ?? 1} · 组内 {state.groupRound ?? state.runRound}
               {seekingLoad ? ' · 恒速寻压' : lockedLoad ? ' · 锁压执行' : ''}
               {' · '}{state.runElapsedS.toFixed(1)}
               {state.runTotalS > 0 ? ` / ${state.runTotalS.toFixed(1)} s` : ' s (无限)'}

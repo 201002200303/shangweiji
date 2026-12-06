@@ -38,6 +38,9 @@ export function NumericInput({
 
   const fallback = fallbackOnBlur ?? (min !== undefined && min > 0 ? min : 0);
   const clamp = (n: number) => Math.min(max ?? Infinity, Math.max(min ?? -Infinity, n));
+  const range = '编辑范围 ' + (min ?? '无下限') + ' 至 ' + (max ?? '无上限') + '，实际还受设备和模式限制';
+  const explain = (from:string, to:number) => window.dispatchEvent(new CustomEvent('mwb-input-limit',
+    {detail:`输入 ${from || '空值'} 已调整为 ${to} · ${range}`}));
 
   const publish = (n: number) => {
     pendingValue.current = n;
@@ -58,6 +61,7 @@ export function NumericInput({
   const finish = () => {
     const n = readNumber(draft);
     const next = n === undefined ? fallback : clamp(n);
+    if (next !== n) explain(draft, next);
     setDraft(String(next));
     setIsFocused(false);
     if (n === undefined || next !== value) publish(next);
@@ -66,6 +70,7 @@ export function NumericInput({
   return (
     <input
       type="text"
+      title={range}
       inputMode="decimal"
       value={draft}
       placeholder={placeholder}
@@ -85,6 +90,7 @@ export function NumericInput({
           const next = (readNumber(draft) ?? fallback) + (e.key === 'ArrowUp' ? step : -step);
           if (!Number.isFinite(next)) return;
           const stepped = clamp(Number(next.toPrecision(15)));
+          if (stepped !== Number(next.toPrecision(15))) explain(String(next), stepped);
           setDraft(String(stepped));
           publish(stepped);
         }

@@ -16,6 +16,10 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  limits: (groups: TrialGroup[], globalPlan: GlobalPlanConfig, onlyChecked: boolean) =>
+    req<{connectionId:number; review:{allowed:boolean; errors:string[]; details:string[]}}>('/api/plan/limits', {
+      method:'POST', body:JSON.stringify(serializePlanPayload(groups, globalPlan, onlyChecked))
+    }),
   getState: () => req<AppState>('/api/state'),
   getPrefs: () => req<{ ok: boolean; prefs: Record<string, any> }>('/api/prefs'),
   setPrefs: (prefs: Record<string, any>) =>

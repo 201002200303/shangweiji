@@ -137,6 +137,8 @@ namespace MotorWorkbench
                     result = workbench.HandleCalibrateStop();
                 else if (path == "/api/calibrate/verify" && ctx.Request.HttpMethod == "POST")
                     result = workbench.HandleCalibrateVerify(ReadBody(ctx));
+                else if (path == "/api/plan/limits" && ctx.Request.HttpMethod == "POST")
+                    result = workbench.ReviewPlan(ReadBody(ctx));
                 else if (path == "/api/plan/preview" && ctx.Request.HttpMethod == "POST")
                 {
                     var req = ReadBody(ctx);

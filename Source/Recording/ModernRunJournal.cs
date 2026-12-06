@@ -26,7 +26,7 @@ namespace MotorWorkbench
         public double? lockedBrakeV;
         public string fault;
         public int stepIndex;
-        public int round;
+        public int round, globalRound;
     }
 
     internal sealed class ModernRunJournal
@@ -40,12 +40,16 @@ namespace MotorWorkbench
         public ModernSampleDto Latest { get { lock (gate) return latest; } }
         public int Count { get { lock (gate) return history.Count; } }
 
+        int globalRound = 1;
+        public void SetGlobalRound(int value) { lock (gate) globalRound = value; }
+
         public void Begin(string runPreset, string runPort)
         {
             lock (gate)
             {
                 preset = runPreset;
                 port = runPort;
+                globalRound = 1;
                 history.Clear();
                 live.Clear();
             }
@@ -55,6 +59,7 @@ namespace MotorWorkbench
         {
             lock (gate)
             {
+                if (sample != null) sample.globalRound = globalRound;
                 latest = sample;
                 if (record) history.Add(sample);
                 if ((record || stream) && live.Count < 4000) live.Enqueue(sample);
@@ -131,15 +136,15 @@ namespace MotorWorkbench
         {
             var sb = new StringBuilder();
             var inv = CultureInfo.InvariantCulture;
-            sb.AppendLine("time_s,round,step,motor_cmd,target_torque_nm,dyn200_torque_nm,torque_err_nm,speed_rpm,angle_deg,phase_a,out_cmd_v,out_meas_v,bus_v,bus_a,bus_w,ntc_c,motor_c,stage,fault,locked_brake_v");
+            sb.AppendLine("time_s,round,step,motor_cmd,target_torque_nm,dyn200_torque_nm,torque_err_nm,speed_rpm,angle_deg,phase_a,out_cmd_v,out_meas_v,bus_v,bus_a,bus_w,ntc_c,motor_c,stage,fault,locked_brake_v,global_round,group_round");
             foreach (var s in Capture().Samples)
             {
                 string err = Fmt(TrackingError(s));
-                sb.AppendFormat(inv, "{0:0.0000},{1},{2},{3:0.###},{4:0.####},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18},{19}\r\n",
+                sb.AppendFormat(inv, "{0:0.0000},{1},{2},{3:0.###},{4:0.####},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18},{19},{20},{1}\r\n",
                     s.t, s.round, s.stepIndex + 1, s.motorCmd, s.targetTorque,
                     Fmt(s.torque), err, Fmt(s.speed), Fmt(s.angle), Fmt(s.phaseA),
                     Fmt(s.outCmdV), Fmt(s.outMeasV), Fmt(s.busV), Fmt(s.busA), Fmt(s.busW),
-                    Fmt(s.ntcC), Fmt(s.motorC), s.stage, s.fault, Fmt(s.lockedBrakeV));
+                    Fmt(s.ntcC), Fmt(s.motorC), s.stage, s.fault, Fmt(s.lockedBrakeV), s.globalRound);
             }
             return new UTF8Encoding(true).GetBytes(sb.ToString());
         }
@@ -184,7 +189,7 @@ namespace MotorWorkbench
 
                 if (curSeg == null || curSeg.Round != s.round || curSeg.StepIndex != s.stepIndex)
                 {
-                    curSeg = new SegmentStat { Round = s.round, StepIndex = s.stepIndex, StartT = s.t, EndT = s.t };
+                    curSeg = new SegmentStat { GlobalRound = s.globalRound, Round = s.round, StepIndex = s.stepIndex, StartT = s.t, EndT = s.t };
                     segments.Add(curSeg);
                 }
                 curSeg.EndT = s.t;
@@ -294,9 +299,9 @@ namespace MotorWorkbench
                     double meanT = seg.TorqueCount > 0 ? seg.TorqueSum / seg.TorqueCount : 0;
                     string errText = seg.ErrCount > 0 ? string.Format(inv, "±{0:0.3}", seg.ErrSum / seg.ErrCount) : "—";
                     sb.AppendFormat(inv,
-                        "<tr><td>第 {0} 轮</td><td>段 {1}</td><td>{2:0.2} ~ {3:0.2}</td><td>{4:0.2}</td><td>{5}</td><td>{6:0.3}</td><td>{7:0.3}</td><td>{8:0.3}</td><td>{9}</td></tr>",
+                        "<tr><td>全局 {10} · 组内 {0}</td><td>段 {1}</td><td>{2:0.2} ~ {3:0.2}</td><td>{4:0.2}</td><td>{5}</td><td>{6:0.3}</td><td>{7:0.3}</td><td>{8:0.3}</td><td>{9}</td></tr>",
                         seg.Round, seg.StepIndex + 1, seg.StartT, seg.EndT, Math.Max(0, seg.EndT - seg.StartT), seg.Count,
-                        seg.MaxTarget, seg.MaxAbsTorque, meanT, errText);
+                        seg.MaxTarget, seg.MaxAbsTorque, meanT, errText, seg.GlobalRound);
                 }
                 sb.Append("</tbody></table></div>");
             }
@@ -307,7 +312,7 @@ namespace MotorWorkbench
 
         sealed class SegmentStat
         {
-            public int Round, StepIndex, Count, TorqueCount, ErrCount;
+            public int GlobalRound, Round, StepIndex, Count, TorqueCount, ErrCount;
             public double StartT, EndT, MaxTarget, MaxAbsTorque, TorqueSum, ErrSum;
         }
 

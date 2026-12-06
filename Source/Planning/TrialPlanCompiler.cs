@@ -25,17 +25,16 @@ namespace MotorWorkbench
 
     internal sealed class TrialSineStallPlan
     {
-        public readonly double PeakNm, PeriodS, MaxCurrentA, RampAps, TimeoutS;
+        public readonly double PeakNm, PeriodS, MaxCurrentA, RampAps;
         public readonly ushort LockMv;
 
-        public TrialSineStallPlan(double peakNm, double periodS, ushort lockMv, double maxCurrentA, double rampAps, double timeoutS)
+        public TrialSineStallPlan(double peakNm, double periodS, ushort lockMv, double maxCurrentA, double rampAps)
         {
             PeakNm = peakNm;
             PeriodS = periodS;
             LockMv = lockMv;
             MaxCurrentA = maxCurrentA;
             RampAps = rampAps;
-            TimeoutS = timeoutS;
         }
     }
 
@@ -234,21 +233,35 @@ namespace MotorWorkbench
             return Math.Max(baseDiv, Math.Min(6000, periodicDiv));
         }
 
-        internal void ValidateBoard(H723Connection board, BoardV2Params settings)
+        internal void Review(LimitReview review, string group, H723Connection board, BoardV2Params settings)
         {
+            string label = group + " / " + Name + " · " + MotorMode;
             if (!board.Supports(MotorMode))
-                throw new InvalidOperationException("当前板卡不支持试验段的电机模式 · " + Name + " · " + MotorMode);
+                review.errors.Add(label + " · 板卡握手未声明该模式，请核对固件。");
             if (AutoLoad != null && (!board.Supports(H723Mode.Speed) || settings.MotorLimitMilliA < 100))
-                throw new InvalidOperationException("自动定载需要板卡支持速度模式及至少 0.1 A 的寻压限流 · " + Name);
+                review.errors.Add(label + " · 自动定载需要速度模式及至少 0.1 A 寻压限流。");
             double peakCurrent = SineStall != null
                 ? SineStall.MaxCurrentA
                 : (MotorMode == H723Mode.Current
                     ? Math.Max(Math.Abs(motor.Min), Math.Abs(motor.Max))
                     : currentA);
+            if (AutoLoad != null)
+            {
+                peakCurrent = Math.Max(peakCurrent, AutoLoad.CurrentA);
+                review.details.Add(label + " · 寻压超时 " + AutoLoad.TimeoutS + " s，受剩余时长约束，至少需 0.8 s。要求滑移转速 3 rpm、稳定 500 ms，误差容限取 0.03 N·m 与目标 3% 的较大值。");
+            }
             if (H723Setpoint.Milli(peakCurrent) > settings.MotorLimitMilliA)
-                throw new InvalidOperationException(string.Format(
-                    "试验段的电流给定或限流 ({0:0.##} A) 超过当前板卡 Flash 相电流上限 ({1:0.##} A) · {2}，请在「设备与安全」调高相电流上限并写入 Flash。",
-                    peakCurrent, settings.MotorLimitMilliA / 1000.0, Name));
+                review.errors.Add(string.Format("{0} · 请求电流或限流 {1} A，超过板卡当前相电流上限 {2} A。请调整段参数或在设备与安全核对板卡设置。",label,peakCurrent,settings.MotorLimitMilliA/1000.0));
+            if (SineStall != null)
+                review.details.Add(string.Format("{0} · 正弦寻峰无独立超时，旧超时字段不生效。上位机辨识超矩阈值 {1} N·m，运行阈值 {2} N·m。另检查方向、限流饱和和抱闸输出。寻峰斜率用于速度倍率，限制为 0.5–4 倍。",label,SineStall.PeakNm*1.30+3,SineStall.PeakNm*1.35+5));
+            double? voltage = SineStall != null || MotorMode == H723Mode.StallTorque ? (double?)stallMv/1000.0 :
+                BrakeMode == TrialBrakeMode.DirectVoltage ? (double?)Math.Max(0,brake.Max) : null;
+            if (voltage.HasValue && H723Setpoint.Milli(voltage.Value) > LimitReview.VoltageLimit(settings))
+                review.errors.Add(label + " · 请求 OUT1 " + voltage + " V，超过板卡有效上限 " + LimitReview.VoltageLimit(settings)/1000.0 + " V。请核对电压、量程和设备与安全页的限制。");
+            if (BrakeMode == TrialBrakeMode.DirectVoltage && SineStall == null && brake.Min < 0)
+                review.details.Add(label + " · 电压波形最低 " + brake.Min + " V，OUT1 单极输出，负半波按 0 V 执行。");
+            review.details.Add(label + " · " + DurationS + " s · " + (peakCurrent > 0 ? "电流峰值或限流 " + peakCurrent + " A" : "无独立相电流设定") +
+                (voltage.HasValue ? " · OUT1 最高 " + voltage + " V" : " · 负载 " + BrakeMode));
         }
     }
 
@@ -385,9 +398,7 @@ namespace MotorWorkbench
 
         public void ValidateBoard(H723Connection board, BoardV2Params settings)
         {
-            foreach (var group in Groups)
-                foreach (var step in group.Steps)
-                    step.ValidateBoard(board, settings);
+            LimitReview.Inspect(this, board, settings).Require();
         }
 
         public TrialPlanPreview BuildPreview(string focusGroupId = null)
@@ -523,17 +534,17 @@ namespace MotorWorkbench
                 ValidateBounds(stall, MinSignedWireValue, MaxSignedWireValue, "stallTorque");
                 double current = InRange(ReadDouble(step, "stallMaxCurrentA", 1), .1, 6553.5, "stallMaxCurrentA");
                 return new TrialStepPlan(name, duration, H723Mode.StallTorque, stall, currentA: current,
-                    stallMv: DacMilliV(ReadDouble(step, "stallLockV", 6)));
+                    stallMv: DacMilliV(InRange(ReadDouble(step, "stallLockV", 6), 0, 10, "stallLockV (V)")));
             }
             if (mode == "sine_stall")
             {
                 double peakNm = InRange(ReadDouble(step, "sineStallPeakNm", 50), 0.1, 2000, "sineStallPeakNm");
                 double periodS = InRange(ReadDouble(step, "sineStallPeriodS", 10), 0.2, 3600, "sineStallPeriodS");
-                ushort lockMv = DacMilliV(ReadDouble(step, "stallLockV", 10));
+                ushort lockMv = DacMilliV(InRange(ReadDouble(step, "stallLockV", 10), 0, 10, "stallLockV (V)"));
                 double maxA = InRange(ReadDouble(step, "stallMaxCurrentA", 15), 0.2, 409.5, "stallMaxCurrentA");
                 double rampAps = InRange(ReadDouble(step, "sineStallRampAps", Math.Max(0.2, Math.Min(3.0, maxA / 10.0))), 0.05, 50, "sineStallRampAps");
-                double timeoutS = InRange(ReadDouble(step, "sineStallTimeoutS", Math.Max(15.0, maxA / rampAps + 6.0)), 2.0, 300.0, "sineStallTimeoutS");
-                var sinePlan = new TrialSineStallPlan(peakNm, periodS, lockMv, maxA, rampAps, timeoutS);
+                // Legacy sineStallTimeoutS is ignored. Only explicit group/global deadlines apply.
+                var sinePlan = new TrialSineStallPlan(peakNm, periodS, lockMv, maxA, rampAps);
                 var wave = new TrialWaveform(TrialWaveShape.Sine, 0, 0, peakNm, 1.0 / periodS, 50);
                 return new TrialStepPlan(name, duration, H723Mode.Position, wave, currentA: maxA, speedLimitRpm: 15, stallMv: lockMv,
                     brakeMode: TrialBrakeMode.DirectVoltage, sineStall: sinePlan);
@@ -552,7 +563,7 @@ namespace MotorWorkbench
                     break;
                 case H723Mode.Position:
                     currentA = InRange(ReadDouble(step, "motorCurrentA", 1), .1, 409.5, "motorCurrentA");
-                    speed = Math.Max(1, InRange(ReadDouble(step, "motorSpeedLimitRpm", 60), .1, 3276.7, "motorSpeedLimitRpm"));
+                    speed = InRange(ReadDouble(step, "motorSpeedLimitRpm", 60), .1, 3276.7, "motorSpeedLimitRpm");
                     break;
                 case H723Mode.Mit:
                     kp = InRange(ReadDouble(step, "mitKp", 10), 0, uint.MaxValue / 1000.0, "mitKp");
@@ -732,7 +743,7 @@ namespace MotorWorkbench
         {
             if (!(value >= min && value <= max))
                 throw new ArgumentException(string.Format(CultureInfo.InvariantCulture,
-                    "数值超出范围 · {0}（{1}–{2}）", field, min, max));
+                    "计划字段 {0} 输入 {3}，允许范围 {1}–{2}。请核对段参数和单位。", field, min, max, value));
             return value;
         }
     }

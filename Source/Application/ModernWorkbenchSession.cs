@@ -80,7 +80,7 @@ namespace MotorWorkbench
                     lastError, motionBlock, archivePath, latest = Journal.Latest, historyCount = Journal.Count,
                     stopResult = lastStop.State.ToString(), stopConfirmed = lastStop.Confirmed, stopMessage = lastStop.Message,
                     runElapsedS = Math.Round(p.ElapsedS, 2), runTotalS = Math.Round(p.TotalS, 2),
-                    runStepIndex = p.StepIndex, runRound = p.Round, runGroupName = p.GroupName, runStepName = p.StepName,
+                    runStepIndex = p.StepIndex, runRound = p.Round, globalRound = p.GlobalRound, groupRound = p.GroupRound, runGroupName = p.GroupName, runStepName = p.StepName,
                     lockStage = running ? p.LockStage : null, lockedBrakeV = running ? p.LockedV : null,
                     lockedTargetNm = running ? p.TargetNm : null, lockElapsedS = running ? Math.Round(p.LockElapsedS, 2) : 0,
                     lockTimeoutS = running ? p.LockTimeoutS : null,
@@ -321,7 +321,7 @@ namespace MotorWorkbench
                 return Snapshot();
             }
             string mode = Request.Str(req, "mode", "speed").Trim().ToLowerInvariant();
-            if (mode != "speed" && mode != "current" && mode != "position") mode = "speed";
+            if (mode != "speed" && mode != "current" && mode != "position") throw new ArgumentException("未知调试模式 · " + mode);
             bool holdMode = Request.Bool(req, "holdMode", false);
             bool isHeartbeat = Request.Bool(req, "heartbeat", false);
             double deltaDeg = Request.Dbl(req, "positionDeltaDeg", 0);
@@ -335,8 +335,13 @@ namespace MotorWorkbench
                 double baseDeg = (latest.HasValue && latest.Value.AngleAgeMs <= 250)
                     ? latest.Value.AngleMilliDegrees / 1000.0
                     : currentBoard.ReadAngleMilliDegrees() / 1000.0;
-                posTarget = baseDeg + Math.Max(-3600, Math.Min(3600, deltaDeg));
+                posTarget = baseDeg + DebugRange(deltaDeg,-3600,3600,"位置增量 °");
             }
+            double requestedSpeed = DebugRange(Request.Dbl(req,"speedRpm",0),-500,500,"转速 rpm");
+            double requestedCurrent = Request.Dbl(req,"currentA",1);
+            requestedCurrent = mode == "current" ? DebugRange(requestedCurrent,-327.684,327.674,"ENCOS 直接电流 A") :
+                DebugRange(requestedCurrent,mode == "position" ? .2 : .1,mode == "position" ? 409.5 : 6553.5,"限流 A");
+            double requestedVoltage = DebugRange(Request.Dbl(req,"dacV",0),0,10,"OUT1 V");
             lock (gate)
             {
                 var lease = activity == Activity.Debug ? active : null;
@@ -346,12 +351,9 @@ namespace MotorWorkbench
                 debugMode = mode;
                 debugHoldMode = holdMode;
                 debugLastBeatTicks = Stopwatch.GetTimestamp();
-                debugSpeedRpm = Math.Max(-500, Math.Min(500, Request.Dbl(req, "speedRpm", 0)));
-                double rawCur = Request.Dbl(req, "currentA", 1);
-                debugCurrentA = mode == "current"
-                    ? Math.Max(-100, Math.Min(100, rawCur))
-                    : Math.Max(.1, Math.Min(100, Math.Abs(rawCur)));
-                debugDacMv = (ushort)Math.Max(0, Math.Min(10000, Math.Round(Request.Dbl(req, "dacV", 0) * 1000)));
+                debugSpeedRpm = requestedSpeed;
+                debugCurrentA = requestedCurrent;
+                debugDacMv = (ushort)Math.Round(requestedVoltage * 1000);
                 if (posTarget.HasValue)
                     debugTargetAngleDeg = posTarget.Value;
                 if (mode == "position")
@@ -368,8 +370,16 @@ namespace MotorWorkbench
             return Snapshot();
         }
 
+        static double DebugRange(double value, double min, double max, string field)
+        {
+            if (!(value >= min && value <= max))
+                throw new ArgumentException(string.Format("手动调试 · {0} 输入 {1}，范围 {2} 至 {3}，请修改调试参数。",field,value,min,max));
+            return value;
+        }
+
         string DebugLoop(BoardActivityCoordinator.Lease lease)
         {
+            var limits = lease.Board.ReadParams();
             uint owner = lease.BeginRun();
             long holdTimeoutTicks = (long)(Stopwatch.Frequency * 0.45);
             while (!lease.Token.IsCancellationRequested)
@@ -392,6 +402,8 @@ namespace MotorWorkbench
                 if (hold && (Stopwatch.GetTimestamp() - lastBeat) > holdTimeoutTicks)
                     return "点动松开已自动停止";
 
+                DebugRange(Math.Abs(current),0,limits.MotorLimitMilliA/1000.0,"板卡读回相电流幅值 A");
+                DebugRange(mv/1000.0,0,LimitReview.VoltageLimit(limits)/1000.0,"板卡读回 OUT1 V");
                 if (mode == "current")
                 {
                     lease.Board.Send(owner, new H723Setpoint
@@ -438,6 +450,16 @@ namespace MotorWorkbench
                             activity == Activity.Debug ? debugSpeedRpm : 0, -1, 0), false, activity == Activity.Debug);
                 }
             }
+        }
+
+        public object ReviewPlan(Dictionary<string, object> req)
+        {
+            var plan = TrialPlanCompiler.Compile(req);
+            return WithBoard((b, id) => {
+                var review = LimitReview.Inspect(plan, b, b.ReadParams());
+                lock (gate) if (motionBlock.Length != 0) review.errors.Add(motionBlock);
+                return new { ok = true, connectionId = id, review };
+            });
         }
 
         public object HandleRunStart(Dictionary<string, object> req)

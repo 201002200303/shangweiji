@@ -34,3 +34,9 @@
 现代试验在 %LOCALAPPDATA%\MotorWorkbench\Runs 下逐次建目录。manifest.json 固定输入、板卡代次和时钟频率。events.jsonl 的 ticks 是相对主机单调时钟，rx 与 tx-setpoint 保留完整协议帧（Base64），时间分别表示解码收到和主机写入返回。设备采样时刻与反馈年龄仍需从帧中提取。settings、step 是配置和阶段事件。原始帧只能恢复已经到达主机的数据。result.json 仅在正常封存后出现，须另查 error 和 stop。中断时保留可读前缀，回放遇到损坏行会指出行号。写入队列 8192 条，积压或磁盘失败会中止并报告记录不完整。
 
 阶段 3 已验证虚拟收帧回放、损坏尾行、VESC 分包、CRC 和跨圈。设置 MWB_STIFFNESS_FIXTURES 为历史 CSV 所在目录可附加复算。2026-12-06 实测文件 A4310 共 23196 行，正负刚度 3.8927 / 1.0996，A4315 共 23106 行，1.1044 / 1.3676 N·m/角分，后者极差相对均值 12.45% / 11.40%。历史输入不随软件分发。5% 为研发建议。实机第二路接入与时间偏差需单独验证。
+
+## 调度、控制与限制
+
+阶段 4 将循环交给 Runtime/TrialScheduler，显式时限由 StageBudget 计算。Control/SineStallController 和 AutoLoadController 分别负责正弦辨识与定载。取消失效的寻峰超时校验，保留工程师指定的总时限。CSV 旧 round 仍为组内轮次，末尾追加 global_round 与 group_round。
+
+Planning/LimitReview 是自由编排预检和执行共同使用的板卡约束检查。界面“限制与预检”可检查勾选或全部段。主机记录 limits 事件。设备实际能力、样品与工装仍需现场复核。手动调试不再将大于 100 A 的请求默默改成 100 A，按实际模式、板卡读回和协议校验。注意核对历史参数再启动。阶段内已编译并验证电流、电压冲突和旧超时输入。整体验收以最终发布记录为准。

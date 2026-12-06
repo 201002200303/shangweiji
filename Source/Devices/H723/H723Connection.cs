@@ -139,6 +139,12 @@ namespace MotorWorkbench
             if (sample.HasValue && sample.Value.Fault != BoardFault.None)
                 throw new IOException("板卡故障 · " + sample.Value.Fault);
         }
+        internal double InitialAngleDegrees()
+        {
+            var value = Latest;
+            return (value.HasValue && value.Value.AngleAgeMs <= 250 ? value.Value.AngleMilliDegrees : ReadAngleMilliDegrees()) / 1000.0;
+        }
+
         public int ReadAngleMilliDegrees()
         {
             var result = session.ReadAngle();

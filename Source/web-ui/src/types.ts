@@ -74,6 +74,8 @@ export interface AppState extends StopOutcome {
   runTotalS: number;
   runStepIndex: number;
   runRound: number;
+  globalRound?: number;
+  groupRound?: number;
   runGroupName?: string;
   runStepName?: string;
   lockStage: 'CalibratingLoad' | 'Executing' | null;

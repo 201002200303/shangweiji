@@ -16,6 +16,7 @@ namespace MotorWorkbench
             PreviewUsesClippedPlanCommands();
             LegacyStepsAndCompleteDuration();
             BoardLimitsAreCheckedBeforeExecution();
+            VisibleLimits();
             Console.WriteLine("PASS compiled trial plans: strict repeat and numeric input, Rest release, preview setpoint parity, repeat limits and board preflight");
         }
 
@@ -124,6 +125,26 @@ namespace MotorWorkbench
                 }
                 throw new Exception("Trial plan · peak exceeding board current limit accepted");
             }
+        }
+
+        static void VisibleLimits()
+        {
+            var plan = Compile("{\"steps\":[{\"mode\":\"sine_stall\",\"stallMaxCurrentA\":300,\"sineStallRampAps\":1,\"sineStallTimeoutS\":306}]}");
+            using (var board = H723Connection.OpenVirtual(5,true))
+            {
+                var p = board.ReadParams();
+                p.DacLimitMilliV = 1200;
+                var review = LimitReview.Inspect(plan,board,p);
+                Assert(!review.allowed && review.errors.Any(x=>x.Contains("300")) &&
+                    review.errors.Any(x=>x.Contains("OUT1")), "report both current and voltage conflicts");
+            }
+            Reject("{\"steps\":[{\"mode\":\"stall\",\"stallLockV\":11}]}", "stallLockV");
+            var timed = new TrialGroupPlan("timed",TrialRepeatPolicy.Duration,1,4,plan.Groups[0].Steps);
+            var budget = new StageBudget(plan,timed,3);
+            budget.CheckPreparation(6.9);
+            try { budget.CheckPreparation(7); }
+            catch (InvalidOperationException ex) { Assert(ex.Message.Contains("组合"),"deadline source"); return; }
+            throw new Exception("preparation exceeded group deadline");
         }
 
         static void Reject(string json, string field)
