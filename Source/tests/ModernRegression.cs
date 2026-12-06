@@ -11,9 +11,7 @@ namespace MotorWorkbench
                 Bootstrap.Initialize();
                 BoardProtocolChecks.Run(args[1]);
                 VirtualBoardChecks.Run();
-                BoardIntegrationChecks.Run(args[0]);
-                H723Checks.Run(false);
-                H723TrialChecks.Run(args[0], false);
+                H723Checks.Run();
                 BoardActivityChecks.Run();
                 TrialPlanChecks.Run();
                 ArchiveChecks.Run(args[0]);

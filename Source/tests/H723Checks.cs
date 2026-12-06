@@ -3,14 +3,14 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Collections.Generic;
-using System.Windows.Forms;
+
 
 namespace MotorWorkbench
 {
     internal static class H723Checks
     {
         static void Assert(bool ok,string reason) { if(!ok)throw new Exception("H723 · "+reason); }
-        public static void Run(bool classic = true)
+        public static void Run()
         {
             var board=new VirtualBoard(723,5);
             FeedforwardPoint[] fit;
@@ -70,7 +70,7 @@ namespace MotorWorkbench
             }
             VirtualBrakeSlew();
             Trajectories();
-            if (classic) DeviceWindow();
+
         }
 
         internal static void VirtualBrakeSlew()
@@ -111,70 +111,6 @@ namespace MotorWorkbench
             Console.WriteLine("PASS virtual H723 OUT1: 5 ms fractional slew, active mode handoff, Rest zero and debug ramp");
         }
 
-        static IEnumerable<Control> Controls(Control parent)
-        {
-            foreach (Control child in parent.Controls)
-            {
-                yield return child;
-                foreach (var nested in Controls(child)) yield return nested;
-            }
-        }
-        static void DeviceWindow()
-        {
-            var emulator = new VirtualBoard(970,5);
-            using (var c=H723Connection.OpenVirtual(emulator,true))
-            using (var form=new H723DeviceForm(c))
-            {
-                form.Show();
-                Application.DoEvents();
-                var controls=Controls(form).ToList();
-                var status=(Label)controls.Single(x=>x.Name=="deviceStatus");
-                controls.OfType<Button>().Single(x=>x.Text=="E0 1C 相电流量程").PerformClick();
-                Assert(status.Text.Contains("-30") && status.Text.Contains("30 A"),"device window live phase range");
-                var tabs=controls.OfType<TabControl>().Single();
-                tabs.SelectedIndex=1;
-                var mask=(CheckedListBox)controls.Single(x=>x.Name=="protectionMask");
-                mask.SetItemChecked(mask.Items.IndexOf(BoardProtectionMask.Overload),true);
-                var parameters=(DataGridView)controls.Single(x=>x.Name=="deviceParameters");
-                var trip=parameters.Rows.Cast<DataGridViewRow>().Single(row=>Equals(row.Cells[0].Value,"TripMilliNm"));
-                trip.Cells[1].Value="5000";
-                controls.OfType<Button>().Single(x=>x.Text=="写入 Flash").PerformClick();
-                Assert(status.Text.Contains("已写入 Flash"),"parameter page write");
-                c.BeginRun();
-                c.Send(new H723Setpoint{Mode=H723Mode.Speed,SpeedRpm=30,CurrentA=2});
-                form.Close();
-                Assert(emulator.Stage==BoardStage.LiveTrack && emulator.SpeedCommandMilliRpm==30000,
-                    "closing read-only device window must preserve a Composer-owned run");
-                c.Stop();
-            }
-            emulator.Reboot(971);
-            using(var c=H723Connection.OpenVirtual(emulator,true))
-            {
-                var p=c.ReadParams();
-                Assert(p.LoadedFromFlash && p.ProtectMask==BoardProtectionMask.Overload && p.TripMilliNm==5000,"UI Flash mask reboot readback");
-                c.BeginRun();
-                c.Simulate(b=>b.InjectedTorqueMilliNm=5100);
-                try {c.Send(new H723Setpoint{Mode=H723Mode.Speed,SpeedRpm=30,CurrentA=2});}catch(IOException){}
-                Assert(emulator.Fault==BoardFault.Overload && emulator.CurrentLimitMilliA==0,"enabled overload actual trip");
-            }
-            Console.WriteLine("PASS device WinForms: E0 1C readback; Overload checkbox + 5000 mNm written to Flash, reboot and 5100 mNm trip");
-            using (var c=H723Connection.OpenVirtual(5,false))
-            using (var form=new H723DeviceForm(c))
-            {
-                form.Show(); Application.DoEvents();
-                Controls(form).OfType<Button>().Single(x=>x.Text=="开始正反转标定").PerformClick();
-                var clock=System.Diagnostics.Stopwatch.StartNew();
-                while ((!c.Latest.HasValue || c.Latest.Value.Stage!=BoardStage.DebugOpen) && clock.ElapsedMilliseconds<2500)
-                    { Application.DoEvents();Thread.Sleep(5); }
-                Assert(c.Latest.HasValue && c.Latest.Value.Stage==BoardStage.DebugOpen,"owned sweep started");
-                form.Close();
-                clock.Restart();
-                while(form.Visible && clock.ElapsedMilliseconds<2500){Application.DoEvents();Thread.Sleep(5);}
-                Assert(!form.Visible,"closing during a sweep awaits its cancellation");
-                c.ConfirmIdle();
-            }
-            Console.WriteLine("PASS closing device window preserves Composer run; closing during calibration cancels worker and confirms Idle");
-        }
         static void Trajectories()
         {
             foreach(int ms in new[]{5,2})

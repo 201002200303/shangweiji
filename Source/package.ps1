@@ -33,11 +33,12 @@ Add-File 'AGENTS.md' (Join-Path $root 'AGENTS.md')
 if ((Get-FileHash "$root/AGENTS.md").Hash -ne (Get-FileHash "$PSScriptRoot/AGENTS.md").Hash) {throw 'Source/AGENTS.md differs from root'}
 foreach ($item in (Get-ChildItem -LiteralPath $PSScriptRoot -File -Force)) {
     if ($item.Name -match '^(SHA256SUMS|README_[123]_.*_v\d|last-trial\.)' -or $item.Extension -in '.exe','.zip','.sha256') { continue }
+    if ($item.Extension -notin ".cs",".ps1",".manifest" -and $item.Name -notin "ui.html","AGENTS.md","README.md","BUILD.txt","使用说明.md") { continue }
     Add-File ("Source/"+$item.Name) $item.FullName
 }
 . (Join-Path $PSScriptRoot 'sources.ps1')
 foreach ($dir in $moduleRoots) { if (Test-Path (Join-Path $PSScriptRoot $dir)) { Add-Tree "Source/$dir" "$PSScriptRoot/$dir" } }
-foreach ($dir in 'Automation','Experiments','docs','board','licenses','vendor','TestRecipes','tests','gui-tests','web-ui/src') {
+foreach ($dir in 'Automation','Experiments','docs','board','licenses','tests','gui-tests','web-ui/src') {
     Add-Tree "Source/$dir" "$PSScriptRoot/$dir"
 }
 $evidence = 'validation/gui-acceptance'
@@ -53,8 +54,6 @@ Add-File 'Source/web-ui/dist/index.html' "$PSScriptRoot/ui.html"
 foreach ($wvFile in 'web-ui/package.json','web-ui/package-lock.json','web-ui/vite.config.ts','web-ui/tsconfig.json','web-ui/tailwind.config.js','web-ui/postcss.config.js','web-ui/index.html') {
     Add-File "Source/$wvFile" "$PSScriptRoot/$wvFile"
 }
-$antd = & (Join-Path $PSScriptRoot 'restore-ui.ps1')
-Add-File ('Source/'+$antd.Substring($PSScriptRoot.Length+1)) $antd
 foreach ($wvRel in '.deps/Microsoft.Web.WebView2.1.0.2903.40/lib/net462/Microsoft.Web.WebView2.Core.dll',
                    '.deps/Microsoft.Web.WebView2.1.0.2903.40/lib/net462/Microsoft.Web.WebView2.WinForms.dll',
                    '.deps/Microsoft.Web.WebView2.1.0.2903.40/runtimes/win-x64/native/WebView2Loader.dll',
