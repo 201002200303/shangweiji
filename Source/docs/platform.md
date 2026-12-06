@@ -1,0 +1,30 @@
+# MotorWorkbench 重构与交接
+
+基线为 175fef9，正式版 v1.1.2。重构分支的中间提交用于验证，全批次完成后再统一编号发版。主分支与历史发行包用于回退。切换版本前先结束试验并核对设备状态。不要用旧版覆盖新记录。
+
+## 计划与验收
+
+0. 已备份 Git 历史、源码和发布包。独立解压重建后现代 GUI 通过 11/11。旧窗口回归按工程师要求停止。
+1. 已拆分生产目录并共用 sources.ps1。默认 verify.ps1 运行协议、虚拟板、控制及计划测试，gui-verify.ps1 验收现代窗口。旧窗口仅在显式使用 -IncludeClassicWindows 时运行。移动后离线回归通过，成品解压重建随发版复核。
+2. 收拢活动与停止结算。验证取消、失败、断连、重复停止和再次启动。
+3. 多通道采集、原始记录与回放。核对缺口、时间、落盘失败和离线复算。
+4. 分离计划、阶段调度和模式控制。检查时间、轮次、旧配方和每项实际限制。
+5. 试验库与双向刚度包。分别记录仿真、历史数据复算和实机证据。
+6. 用恒速带载扫点验证第二个包无需专用窗口或独立执行器。
+7. 在同一运行宿主上提供本地自动化接口、MCP 和 Skill。
+
+## 从哪里开始读
+
+默认桌面从 UiKit.cs 进入 Host/ModernWorkbenchForm。web-ui/src 的 React 页面通过 Host/ModernBridge 调用 Application/ModernWorkbenchSession。后者仍负责连接、活动、设置和调试，后续逐项迁移。
+
+|问题|起点|相邻模块|
+|---|---|---|
+|配方或预览不符|Planning/TrialPlanCompiler|tests/TrialPlanChecks|
+|试验执行或停止|Runtime/ModernTrialExecutor、BoardActivityCoordinator|tests/BoardActivityChecks|
+|标定与定载|Control/BrakeCalibrationRunner|Devices/H723/H723Connection|
+|握手、数据、板卡拒绝|Devices/H723/BoardSession、BoardMessages、BoardProtocol|board/ 协议与向量，Firmware_H723/src/bench.c|
+|实时图和导出|Recording/ModernRunJournal|Host/ModernBridge、web-ui/src|
+
+目录表示代码归属，当前仍在同一 .NET Framework 程序集中。新增生产模块要登记 sources.ps1。测试只进入回归程序。旧窗口相关文件暂留原位。修改协议须同时核对固件和测试向量。
+
+工程师应能看到实际限制值、单位、来源、适用条件和处理位置。硬件能力、板卡读回、配置、算法条件和建议值分开说明。未知项标为未读取，禁止把未确认显示为已停机。

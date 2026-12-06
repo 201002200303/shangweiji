@@ -50,7 +50,7 @@ namespace MotorWorkbench
             return progress;
         }
 
-        internal static void Run(string dir)
+        internal static void Run(string dir, bool classic = true)
         {
             var rest = new Segment { Name="休息", Rest=true, Mode=ControlMode.Current, Shape="恒值", Duration=.1 };
             var forward = Speed(30,16.5);
@@ -135,6 +135,7 @@ namespace MotorWorkbench
                 string outcome=H723TrialRunner.Run(board,Document(impossible).CompileStream(),CancellationToken.None,Stopwatch.StartNew(),TextWriter.Null,trace.Add);
                 Check(outcome.StartsWith("中止") && trace.First().Target==0 && trace.Last().Target<36,"short-window position command must not step or falsely complete");
             }
+            if (!classic) return;
             using (var form = new TrialComposer(null,0))
             {
                 form.SetBoardConnection(null,false,false);

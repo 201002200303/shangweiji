@@ -10,7 +10,7 @@ namespace MotorWorkbench
     internal static class H723Checks
     {
         static void Assert(bool ok,string reason) { if(!ok)throw new Exception("H723 · "+reason); }
-        public static void Run()
+        public static void Run(bool classic = true)
         {
             var board=new VirtualBoard(723,5);
             FeedforwardPoint[] fit;
@@ -70,7 +70,7 @@ namespace MotorWorkbench
             }
             VirtualBrakeSlew();
             Trajectories();
-            DeviceWindow();
+            if (classic) DeviceWindow();
         }
 
         internal static void VirtualBrakeSlew()
