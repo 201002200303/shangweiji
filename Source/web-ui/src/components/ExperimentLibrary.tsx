@@ -19,12 +19,19 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
   const [simulate,setSimulate]=useState(true);
   const [checkOnly,setCheck]=useState(true);
   const [confirmed,setConfirmed]=useState(false);
+  const [previous,setPrevious]=useState<string[]>();
   const [review,setReview]=useState<Review>();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [history,setHistory]=useState<{folder:string;html:string}>();
+  const [report,setReport]=useState<{path?:string;html:string}>();
+  const [permit,setPermit]=useState('');
+  const revoke=async()=>{await post('grant',{revoke:true});setPermit('');};
   const active=state.running||state.debugging||state.calibrating;
-  const invalidate=()=>{setReview(undefined);setConfirmed(false);setError('');};
+  const invalidate=()=>{
+    if(permit) void revoke().catch(e=>setError('撤销失败，请核对连接 · '+e.message));
+    setReview(undefined);setConfirmed(false);setError('');
+  };
   const choose=(d:Definition)=>{
     setPkg(d);setValues(Object.fromEntries(d.parameters.map(([key,,,v])=>[key,String(v)])));
     setCheck(d.operation==='signed-triangle');setSimulate(true);invalidate();
@@ -40,7 +47,7 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
     try{await action();}catch(e){setError(String(e));}finally{setBusy(false);}
   }
   const check=()=>perform(async()=>{invalidate();setReview((await post<{review:Review}>('review',payload)).review);});
-  const start=()=>perform(async()=>{await post('start',payload);invalidate();});
+  const start=()=>perform(async()=>{await post('start',payload);setPrevious(review?.details);invalidate();});
   const stiffness=pkg?.operation==='signed-triangle';
   return <div className="h-full overflow-y-auto text-sm" style={{userSelect:'text'}}>
     <div className="mx-auto max-w-6xl p-5 space-y-4">
@@ -80,21 +87,35 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
                 onChange={e=>{invalidate();setCheck(e.target.value==='check');}}>
                 <option value="check">低载预检 · 单圈</option><option value="full">完整试验 · 预加载与正式记录</option>
               </select>}
+              <p className="text-xs">启动前请先核对参数与限制。修改参数或运行后需再次核对。实机还需勾选工程确认。</p>
               <button className={button} onClick={check}>核对参数与限制</button>
               {review&&<div className="space-y-2 text-xs">
                 {review.errors.map((s,i)=><p className="border-l-4 border-orange-500 pl-2" key={i}>{s}</p>)}
                 {review.details.map((s,i)=><p key={i}>{s}</p>)}
               </div>}
-              {!simulate&&<label className="block"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> 我已核对当前样品、通道方向、工程限值、工装及停止条件。正式加载前已确认低载结果。当前版本的新增实机流程仍待台架验证。</label>}
+              {!simulate&&stiffness&&<p className="text-xs">正式加载需同连接、同样品和同参数的低载预检通过，资格使用一次。更换实物请重新预检。</p>}
+              {!simulate&&<label className="block"><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);if(!e.target.checked&&permit)void perform(revoke);}}/> 我已核对当前样品、通道方向、工程限值、工装及停止条件。正式加载前按本试验要求核对低载结果。当前版本的新增实机流程仍待台架验证。</label>}
               <button className="rounded-md bg-teal-700 text-white px-4 py-2 disabled:opacity-40"
                 disabled={!review?.allowed||(!simulate&&!confirmed)} onClick={start}>{simulate?'启动演练':'启动实机试验'}</button>
+              {!simulate&&<button className={button} disabled={!review?.allowed||!confirmed}
+                onClick={()=>perform(async()=>setPermit((await post<{token:string}>('grant',payload)).token))}>授权自动化执行本次计划一次</button>}
             </fieldset>
+            {permit&&<div className="break-all">一次性凭据，5 分钟内有效，使用或切换连接后失效。仅交给受信任的本机工具。
+              <code className="block">{permit}</code><button className={button} onClick={()=>perform(revoke)}>撤销</button></div>}
           </section>
           <section style={panel} className="space-y-2 break-all">
             <h3 className="font-semibold">最近一次运行</h3>
             <p>{state.status}</p>
+            {state.lastError&&<p role="alert" className="text-orange-500">{state.lastError}</p>}
+            {previous&&<details><summary className="cursor-pointer">本页上次提交前的限制快照（实际记录见对应运行目录）</summary>
+              {previous.map((s,i)=><p className="text-xs my-2" key={i}>{s}</p>)}</details>}
             {state.running&&<p>{state.runElapsedS.toFixed(1)} / {state.runTotalS.toFixed(1)} s · 实测 {state.latest?.torque??'—'} N·m</p>}
             <p>{state.analysisStatus}</p><p className="text-xs">{state.archivePath}</p>
+            {state.hasReport&&<button className={button} onClick={()=>perform(async()=>{
+              const res=await fetch('/api/experiments/report');
+              if(!res.ok)throw Error(await res.text());
+              setReport({path:state.archivePath,html:await res.text()});
+            })}>查看最近一次运行报告</button>}
             {state.hasReport&&<a className="underline" href="/api/experiments/report" download>保存最近一次运行报告</a>}
           </section>
           {stiffness&&<section style={panel} className="space-y-2">
@@ -107,10 +128,11 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
           </section>}
         </div>
       </div>}
+      {state.hasReport&&report&&report.path===state.archivePath&&<iframe title="运行报告" sandbox="" className="w-full h-[650px] bg-white" srcDoc={report.html}/>}
       {history&&<section style={panel}><p>复算结果 · {history.folder}</p>
         <iframe title="历史复算报告" sandbox="" className="w-full h-[650px] bg-white" srcDoc={history.html}/>
       </section>}
-      <p className="text-xs break-all">本地试验包目录 · {folder} · 每个子目录放一份 manifest.json，加载时只解析已支持的声明。</p>
+      <p className="text-xs break-all">本机宿主 · {state.url}　试验包目录 · {folder} · 每个子目录放一份 manifest.json，加载时只解析已支持的声明。</p>
     </div>
   </div>;
 }

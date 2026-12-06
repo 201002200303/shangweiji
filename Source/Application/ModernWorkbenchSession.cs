@@ -30,6 +30,7 @@ namespace MotorWorkbench
         BoardStopResult lastStop = BoardStopResult.NotStarted;
         string motionBlock = "";
         string archivePath = "";
+        string runId = "";
         BoardActivityCoordinator.Lease active;
         Activity activity;
         ModernTrialExecutor trial;
@@ -66,7 +67,7 @@ namespace MotorWorkbench
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, version = "1.1.2", url, connected = board != null, transport, port = portName, ports,
+                    ok = true, version = "1.2.0", url, connected = board != null, transport, port = portName, ports,
                     connectionId = board == null ? (long?)null : connectionId,
                     bootId = board == null ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,
@@ -78,7 +79,7 @@ namespace MotorWorkbench
                     calibrating = activity == Activity.Calibration, debugging = activity == Activity.Debug,
                     debugSpeedRpm, debugCurrentA, debugDacMv = (int)debugDacMv,
                     status = running && lastStop.State != BoardStopState.Unconfirmed ? p.Message : status,
-                    lastError, motionBlock, archivePath, latest = Journal.Latest, historyCount = Journal.Count,
+                    runId, lastError, motionBlock, archivePath, latest = Journal.Latest, historyCount = Journal.Count,
                     stopResult = lastStop.State.ToString(), stopConfirmed = lastStop.Confirmed, stopMessage = lastStop.Message,
                     runElapsedS = Math.Round(p.ElapsedS, 2), runTotalS = Math.Round(p.TotalS, 2),
                     runStepIndex = p.StepIndex, runRound = p.Round, globalRound = p.GlobalRound, groupRound = p.GroupRound, runGroupName = p.GroupName, runStepName = p.StepName,
@@ -115,7 +116,7 @@ namespace MotorWorkbench
             lock (connectionGate)
             {
                 H723Connection previous;
-                lock (gate) { transitioning = true; previous = board; }
+                lock (gate) { transitioning = true; previous = board; grant = null; verifiedSetup = null; }
                 try
                 {
                     var result = coordinator.StopAndWait(previous);
@@ -166,7 +167,7 @@ namespace MotorWorkbench
             lock (connectionGate)
             {
                 H723Connection current;
-                lock (gate) { transitioning = true; current = board; }
+                lock (gate) { transitioning = true; current = board; grant = null; verifiedSetup = null; }
                 try
                 {
                     var result = coordinator.StopAndWait(current);
@@ -196,6 +197,9 @@ namespace MotorWorkbench
             if (!preview && motionBlock.Length != 0) throw new InvalidOperationException(motionBlock);
             var lease = Acquire(!preview, !preview);
             active = lease;
+            grant = null;
+            if (kind == Activity.Trial) runId = Guid.NewGuid().ToString("N");
+            else verifiedSetup = null;
             activity = kind;
             lastError = "";
             lastStop = BoardStopResult.NotStarted;
@@ -230,10 +234,21 @@ namespace MotorWorkbench
             }
         }
 
-        object Stop(Activity kind, string message)
+        internal object StopRunById(string id)
+        {
+            if (string.IsNullOrEmpty(id)) throw new ArgumentException("停止需要当前运行编号");
+            return Stop(Activity.Trial,"试验已停止",id);
+        }
+
+        object Stop(Activity kind, string message, string expectedId = null)
         {
             BoardActivityCoordinator.Lease lease;
-            lock (gate) lease = activity == kind ? active : null;
+            lock (gate)
+            {
+                if (expectedId != null && (activity != kind || expectedId != runId))
+                    throw new InvalidOperationException("运行编号已变化或活动已结束，未停止其他试验");
+                lease = activity == kind ? active : null;
+            }
             var result = lease == null ? BoardStopResult.NotStarted : lease.CancelAndWait();
             if (lease != null && !lease.IsComplete)
                 lock (gate) { if (ReferenceEquals(active, lease)) SetStatus("正在停止", result, null); }
@@ -349,6 +364,7 @@ namespace MotorWorkbench
             {
                 var lease = activity == Activity.Debug ? active : null;
                 bool start = lease == null;
+                if (start && isHeartbeat) throw new InvalidOperationException("点动已结束，心跳不能重新启动，请重新操作");
                 if (start) lease = Start(Activity.Debug, "正在启动手动调试");
                 lease.Token.ThrowIfCancellationRequested();
                 debugMode = mode;
@@ -470,9 +486,11 @@ namespace MotorWorkbench
             var plan = TrialPlanCompiler.Compile(req);
             BoardActivityCoordinator.Lease lease;
             var executor = new ModernTrialExecutor(plan, Journal);
+            string id;
             lock (gate)
             {
                 lease = Start(Activity.Trial, "试验准备中", plan.PreviewOnly);
+                id=runId;
                 trial = executor;
                 packageProgress = null;
                 reportFile = analysisStatus = "";
@@ -497,6 +515,8 @@ namespace MotorWorkbench
                     archive = new RunArchive(RunArchive.Root, req, source);
                     lock (gate) archivePath = archive.Folder;
                     source.Capture = archive;
+                    archive.Event("run",new {runId=id});
+                    VerifyGrantedSettings(req,source);
                     return executor.Execute(lease, source);
                 }, "试验已停止", "试验异常停止", () => {
                     if (source != null) source.Capture = null;
@@ -521,7 +541,7 @@ namespace MotorWorkbench
                     }
                 });
             });
-            return new { ok = true, totalS = Math.Round(plan.TotalS, 2) };
+            return new { ok = true, runId=id, totalS = Math.Round(plan.TotalS, 2) };
         }
 
         public object HandleRunStop() { return Stop(Activity.Trial, "试验已停止"); }

@@ -46,6 +46,7 @@ namespace MotorWorkbench
             if (input.Definition.operation=="plan")
             {
                 var expanded=RecipeExpansion.Expand(input,simulate);
+                if(request.ContainsKey("approvedSettings")) expanded["approvedSettings"]=request["approvedSettings"];
                 if(inspect && simulate)
                 {
                     using(var demo=H723Connection.OpenVirtual(5,true))
@@ -85,6 +86,7 @@ namespace MotorWorkbench
                 });
             }
             BoardActivityCoordinator.Lease lease;
+            string runNumber;
             lock(gate)
             {
                 if (!simulate)
@@ -94,6 +96,7 @@ namespace MotorWorkbench
                         throw new InvalidOperationException("请连接实际板卡并确认当前样品、方向、工装、量程和停止条件。");
                 }
                 lease=Start(Activity.Trial,"试验包准备中",simulate);
+                runNumber=runId;
                 trial=null;
                 packageSimulation=simulate;
                 packageProgress=new ModernTrialExecutor.Progress { TotalS=run.Duration, GroupName=input.Definition.name, Message="核对设备并准备采集" };
@@ -110,6 +113,8 @@ namespace MotorWorkbench
                     archive=new RunArchive(RunArchive.Root,new {input.Definition,input.Values,input.CheckOnly,input.Fingerprint,simulate},source);
                     lock(gate) archivePath=archive.Folder;
                     source.Capture=archive;
+                    archive.Event("run",new {runId=runNumber});
+                    VerifyGrantedSettings(request,source);
                     var settings=source.ReadParams();
                     if (!simulate)
                     {
@@ -164,7 +169,7 @@ namespace MotorWorkbench
                     }
                 });
             });
-            return new {ok=true,totalS=run.Duration};
+            return new {ok=true,runId=runNumber,totalS=run.Duration};
         }
     }
 }

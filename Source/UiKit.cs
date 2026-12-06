@@ -43,17 +43,24 @@ namespace MotorWorkbench
         private static void Run(string[] args)
         {
             bool classic = false;
+            bool headless = false;
             int port = 0;
             if (args != null)
             {
                 foreach (var a in args)
                 {
                     if (string.Equals(a, "--classic", StringComparison.OrdinalIgnoreCase)) classic = true;
+                    else if (a == "--headless") headless = true;
                     else if (a.StartsWith("--port=", StringComparison.OrdinalIgnoreCase))
                         int.TryParse(a.Substring(7), out port);
                 }
             }
-            if (classic) Application.Run(new Dashboard());
+            if (headless)
+            {
+                if (port <= 0) throw new ArgumentException("--headless requires --port");
+                using (var bridge = new ModernBridge(port,true)) Console.ReadLine();
+            }
+            else if (classic) Application.Run(new Dashboard());
             else Application.Run(new ModernWorkbenchForm(port));
         }
     }
