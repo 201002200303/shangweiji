@@ -1,13 +1,15 @@
 MotorWorkbench 开发交接
-最后更新 2026-12-03
+最后更新 2026-12-06
 
 1 项目概览
 
 MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Windows 上位机，用于双通道试验编排、自动化磁粉制动器标定、实时波形监测、工程调试与实验报告导出。
 
-当前正式发布版本为 v1.1.2（发布日期 2026-12-03），程序集与文件版本 1.1.2.0，产品版本 1.1.2。此前全部研发测试迭代（v0.2.0-beta 至 v2.4.0-beta）均已统一标注 `-beta` 并归档至 `README_2_版本记录_v1.1.2.txt` 的「旧发布标识附录」。运行环境为 Windows 10/11 + .NET Framework 4.8（系统内置 WebView2 运行时），单文件便携 EXE 内嵌现代 React + uPlot 前端与 C# 通信安全核，同时保留 `--classic` 启动传统 WinForms 界面与旧 USB-CAN/G474 通道。配套固件为 `Firmware_H723 v2.4.3`（已含堵转级联伺服与制动器防死锁升级，并通过 ST-Link 烧录校验至实机 COM13）。
+当前正式发布版本为 v1.2.0（发布日期 2026-12-06），程序集与文件版本 1.2.0.0，产品版本 1.2.0。此前全部研发测试迭代（v0.2.0-beta 至 v2.4.0-beta）均已统一标注 `-beta` 并归档至 `README_2_版本记录_v1.2.0.txt` 的「旧发布标识附录」。运行环境为 Windows 10/11 + .NET Framework 4.8（系统内置 WebView2 运行时），单文件便携 EXE 内嵌现代 React + uPlot 前端与 C# 通信安全核，同时保留 `--classic` 启动传统 WinForms 界面与旧 USB-CAN/G474 通道。配套固件为 `Firmware_H723 v2.4.3`（本次未刷写，现场版本以握手为准）。
 
 2 功能清单
+
+新版入口包括限制与预检、试验库、双向刚度和恒速扫点。操作与架构以 Source/docs/platform.md 为准。
 
 2.1 试验编排与三模式双通道控制
 - 「组合 + 段」树形编排：支持新建、折叠、复制、上移/下移、删除、勾选参与运行（运行勾选 / 运行全部）及撤销栈。新建段自动继承当前选中段/末段的模式、抱死电压、相电流上限及电机/制动参数；斜坡段自动顺延上一段终点值。
@@ -33,6 +35,8 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 
 3 实现原理
 
+桌面和本机工具共用会话，编排先编译，执行占用板卡，采集异步写盘，停止确认与分析结论分别记录。
+
 - 现代界面宿主与通信：`ModernWorkbenchForm` 承载 WebView2 窗体，嵌入单文件 `ui.html`；`ModernBridge` 负责本地 HTTP/SSE 路由（含点动保活 `/api/jog/hold` 与防缓存报告导出）；`ModernWorkbenchSession` 管理连接状态、板卡身份、死人开关看门狗与遥测轮询。
 - 独占租约与安全停机：`BoardActivityCoordinator` 统一管理试验、标定、点动与参数操作的独占租约，急停、停止或点动心跳超时均通过 `H723Connection.ConfirmIdle()` 核实停机，断链时如实报告「停机未确认」。
 - 计划编译与执行：`TrialPlanCompiler` 负责参数校验、波形求值与抗混叠单周期预览采样；`ModernTrialExecutor` 负责流式下发、多圈相对位置锚点、自动定压状态机与正弦堵转双向实测非线性查找表前馈闭环；`BrakeCalibrationRunner` 负责扫点、自检前电流上限预校验与闭环自检；`ModernDeviceSettings` 负责 `bootId`/`connectionId` 校验与差量合并；`ModernRunJournal` 在锁内复制快照、锁外格式化 CSV/SVG-HTML 报告。
@@ -40,10 +44,12 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 
 4 文件清单
 
+模块位置以 sources.ps1 和 docs/platform.md 为准。下文旧记录中的同名文件可按文件名查找。
+
 4.1 现代前端与桥接层（`Source/web-ui/` 与 `Source/`）
 - `Source/web-ui/src/App.tsx`、`api.ts`、`types.ts`、`utils/plotInteractions.ts`：应用顶层状态、API 客户端（含长按点动与 Flash 策略接口）、通道与波形类型、统一 uPlot 鼠标交互。
 - `Source/web-ui/src/components/{TrialWorkspace,DualPreviewChart,UPlotOscilloscope,CalibrationWizard,DeviceSafetyPanel,NumericInput}.tsx`：试验编排台（含正弦堵转与首页 Flash 策略）、计划预览、实时示波器、标定向导、设备安全调试台与统一数值输入组件。
-- `Source/ModernWorkbenchForm.cs`、`ModernBridge.cs`、`ModernWorkbenchSession.cs`、`ModernUiPreferences.cs`：WebView2 宿主、HTTP/SSE 桥接、会话与本地偏好持久化。
+- `Source/Host/ModernWorkbenchForm.cs`、`ModernBridge.cs`、`ModernWorkbenchSession.cs`、`ModernUiPreferences.cs`：WebView2 宿主、HTTP/SSE 桥接、会话与本地偏好持久化。
 
 4.2 H723 核心、编排与安全层（`Source/`）
 - `BoardActivityCoordinator.cs`、`ModernDeviceSettings.cs`、`TrialPlanCompiler.cs`、`ModernTrialExecutor.cs`、`BrakeCalibrationRunner.cs`、`ModernRunJournal.cs`、`WorkbenchPresets.cs`：租约与停机确认、保护差量写入、计划编译与抗混叠预览、三模式执行器、标定、预设与矢量报告生成。
@@ -55,17 +61,21 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 
 4.4 构建、验收与文档
 - `Source/AssemblyInfo.cs`、`build.ps1`、`package.ps1`、`check-versions.ps1`、`verify.ps1`、`gui-verify.ps1`、`gui-tests/GuiRunner.cs`、`tests/`。
-- `AGENTS.md`（根目录与 `Source/` 同步）、三份带版本号后缀的 README 文档（`README_1_开发_v1.1.2.txt`、`README_2_版本记录_v1.1.2.txt`、`README_3_版本清单_v1.1.2.txt`）。
+- `AGENTS.md`（根目录与 `Source/` 同步）、三份带版本号后缀的 README 文档（`README_1_开发_v1.2.0.txt`、`README_2_版本记录_v1.2.0.txt`、`README_3_版本清单_v1.2.0.txt`）。
 
 5 开发日志
+
+- 2026-12-06，v1.2.0。七阶段迁移，保留经典入口兼容。新版默认回归不打开经典窗口。验证边界见版本记录。
 
 - 2026-12-03，v1.1.2（移除正弦堵转寻峰打滑中止限制）。按现场要求移除「正弦堵转」正/负双向寻峰的角度打滑中止限制，仅保留手动急停、超矩、反接与电流上限饱和保护，便于现场大扭矩台架排查制动器励磁与滑差特性。
 - 2026-12-03，v1.1.1（大扭矩/大行程台架正弦堵转寻峰与相电流上限修复）。移除「正弦堵转」双向寻峰超时限制与低速硬顶（原 `3.5 °/s` 与 `15 s` 超时导致 `±280 N·m / ±60°` 负寻峰被截断），升级为在线局部刚度自适应控速 + 实测非线性 `θ(τ)` 双向查找表插值 + 60° 停滞真打滑与电流饱和保护 + 按行程自适应回中与峰顶微调；修复大电流标定自检触发 `UnsafePlan` 问题，标定向导新增板卡 Flash 相电流上限实时提示与一键提高写入 Flash 按钮，全站扭矩/电流上限放宽至 `500 N·m / 400 A`，切换台架预设时自动同步提高 `motor_limit_ma`。
 - 2026-12-02，v1.1.0（功能升级与全模式控制重构）。新增「正弦堵转」双侧物理角刚度前馈闭环模式（实机 COM13 ±20 N·m 0.1–0.5 Hz 与 60 s 连续 18 周期烤机全过）；升级「堵转」固件 200 Hz 扭矩->20 kHz 位置级联伺服；修复「转动带载」多圈相对位置锚点及大台架磁粉制动器 PID 归一化与自动定载低速死锁问题；首页新增 Flash 策略状态条与一键切策略标签页；「设备与安全」新增 4 模式工程调试台；修复长时高频计划预览欠采样混叠 Bug（≥24 点/周期）。
 - 2026-12-01，v1.0.0（正式版）。正式交付里程碑版本：补齐滚轮缩放/框选/平移交互、计划预览双图/单图切换、参数独立勾选与峰谷水平虚线标线、实时示波器全局 Y/局部 Y 切换与最新值水平虚线读数游标、高审美矢量 SVG HTML 报告及时间戳防缓存。
-- 2026-11-10 至 2026-12-01，v0.2.0-beta 至 v2.4.0-beta。历史研发测试迭代（详见 `README_2_版本记录_v1.1.2.txt` 附录）。
+- 2026-11-10 至 2026-12-01，v0.2.0-beta 至 v2.4.0-beta。历史研发测试迭代（详见 `README_2_版本记录_v1.2.0.txt` 附录）。
 
 6 接手须知
+
+先读 docs/platform.md，按问题选择一条调用链。自动化接口见 Automation/README.md。
 
 - 仓库根目录先读 `AGENTS.md` 与当前版本的三份 README（`README_*_v<主>.<次>.<修订>.txt`）。
 - 常用命令（PowerShell）：
@@ -76,6 +86,8 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 - 硬件联机要点：V1 控制口为 USB1 原生 CDC（本机实测 COM13），握手使用 GET_CAPS / GET_FEATURES；CAN1 接 CN1，扭矩传感器接 CN5，制动器模拟给定用 U11。连接大电机/大制动器台架首次运行时，可在标定向导或「设备与安全」中将板卡 Flash「相电流上限 (A)」设至电机安全工作电流并写入 Flash。
 
 7 已知限制与待办
+
+新增流程待实机对时、反馈极性、卸载和故障验收。回放使用 Automation/replay.ps1。包只能组合已支持的动作与分析。下列历史说明以本次交接为准。
 
 - 当前架构面向单轴测功台架；5 小时连续运行按 200 Hz 约产生 360 万个样本点，导出大文件需保证磁盘空间。
 - 极高频率且超长单段（例如 > 10 Hz × 600 s 以上，周期数超 6000 个）计划预览受单段 6000 点上限约束；可在图上滚轮局部放大或缩短单周期预览时长查看细节。

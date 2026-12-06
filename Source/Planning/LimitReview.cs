@@ -30,6 +30,7 @@ namespace MotorWorkbench
                 VoltageLimit(p)/1000.0, p.DacSlewMilliVPerS == 0 ? "未限制" : p.DacSlewMilliVPerS/1000.0+" V/s"));
             Action<BoardProtectionMask,string> protection = (bit, text) =>
                 r.details.Add(((p.ProtectMask & bit) != 0 ? "板卡已启用 · " : "板卡未启用 · ") + text);
+            r.details.Add("配套固件按保护开关和阈值共同判断。母线采样超过 200 ms、跟踪时 OUT1 回采超过 100 ms 可触发对应联锁。反馈过期设为 0 时电机采用 200 ms、扭矩采用 300 ms。过载或温度阈值为 0 时对应阈值不触发。");
             protection(BoardProtectionMask.MotorStale,"电机反馈过期 " + p.MotorMaxAgeMs + " ms");
             protection(BoardProtectionMask.TorqueStale,"扭矩反馈过期 " + p.TorqueMaxAgeMs + " ms");
             protection(BoardProtectionMask.BusPower,string.Format("母线 {0}–{1} V，{2} A",p.BusMinMilliV/1000.0,p.BusMaxMilliV/1000.0,p.BusMaxMilliA/1000.0));

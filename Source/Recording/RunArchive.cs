@@ -39,7 +39,7 @@ namespace MotorWorkbench
                 + "-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Folder);
             File.WriteAllText(Path.Combine(Folder, "manifest.json"), json.Serialize(new {
-                schema = 1, utc = DateTime.UtcNow.ToString("o"), ticksPerSecond = Stopwatch.Frequency,
+                schema = 1, utc = DateTime.UtcNow.ToString("o"), originTicks = origin, ticksPerSecond = Stopwatch.Frequency,
                 version = typeof(RunArchive).Assembly.GetName().Version.ToString(),
                 simulated = board.IsVirtual, boot = board.Features.BootId, firmware = board.Features.Version, plan
             }), Encoding.UTF8);

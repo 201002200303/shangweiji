@@ -13,6 +13,7 @@ namespace MotorWorkbench
     {
         static readonly CultureInfo Inv=CultureInfo.InvariantCulture;
         static string F(double x) { return x.ToString("0.###",Inv); }
+        static string Spread(double? x) { return x.HasValue ? F(x.Value)+"%" : "单圈无法评价"; }
         static string H(string text) { return WebUtility.HtmlEncode(text); }
         sealed class Line
         {
@@ -60,7 +61,7 @@ namespace MotorWorkbench
             File.WriteAllText(Path.Combine(folder,"metrics.json"),new JavaScriptSerializer().Serialize(a),Encoding.UTF8);
             var html=new StringBuilder("<!doctype html><html lang='zh-CN'><meta charset='utf-8'><title>双向刚度报告</title><style>body{max-width:940px;margin:28px auto;padding:0 22px;font:15px/1.7 system-ui;color:#183342;background:white}h1{font-size:24px}h2{font-size:19px;margin-top:30px}table{border-collapse:collapse;width:100%}td,th{padding:7px;border-bottom:1px solid #ccd8dc;text-align:right}svg{display:block;width:100%;break-inside:avoid}small{color:#526776}</style><body>");
             html.Append("<h1>双向准静态刚度</h1><p>"+H(source)+"</p><small>"+a.method+" · "+rows.Count+" 点 · ±"+F(peak)+" N·m · "+F(period)+" s/圈 · 角度对实测扭矩线性拟合，刚度取斜率倒数</small>");
-            html.AppendFormat(Inv,"<h2>正向 {0}　负向 {1} N·m/角分</h2><p>重复性 {2}% / {3}%　正式记录跟踪 RMS {4} N·m</p>",F(a.positive),F(a.negative),F(a.positiveSpreadPct),F(a.negativeSpreadPct),F(a.rmsNm));
+            html.AppendFormat(Inv,"<h2>正向 {0}　负向 {1} N·m/角分</h2><p>重复性 {2} / {3}　正式记录跟踪 RMS {4} N·m</p>",F(a.positive),F(a.negative),Spread(a.positiveSpreadPct),Spread(a.negativeSpreadPct),F(a.rmsNm));
             html.Append("<p>"+H(a.repeatability)+" "+H(a.product)+"</p>");
             if(a.positiveSpreadPct>5 || a.negativeSpreadPct>5) html.Append("<strong>至少一个方向超过研发建议值，请复核。</strong>");
             html.Append("<table><tr><th>圈</th><th>方向</th><th>拟合点</th><th>实测 N·m</th><th>刚度</th><th>R²</th><th>截距 / 角分</th></tr>");

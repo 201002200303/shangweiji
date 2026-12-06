@@ -52,6 +52,16 @@ namespace MotorWorkbench
         public BoardCaps Identity { get { lock (gate) return caps; } }
         public string Failure { get { lock (gate) return failure; } }
         public BoardSample? Latest { get { lock (gate) return latest; } }
+        // Read the sample, its owner and receive time under one lock.
+        internal BoardSample? Snapshot(uint owner, out bool matches, out long age)
+        {
+            lock (gate)
+            {
+                matches = latestRunId == owner && latest.HasValue;
+                age = latest.HasValue ? clock.ElapsedMilliseconds - latestSampleAt : long.MaxValue;
+                return latest;
+            }
+        }
         public long LatestSampleAgeMs { get { lock (gate) return latest.HasValue ? clock.ElapsedMilliseconds - latestSampleAt : long.MaxValue; } }
         public bool Running { get { lock (gate) return runId != 0 || starting; } }
         public object TrialGate { get { return trialGate; } }

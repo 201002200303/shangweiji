@@ -49,7 +49,8 @@ namespace MotorWorkbench
                 r.errors.Add("目标 "+Peak+" N·m 已达到板卡过载阈值 "+settings.TripMilliNm/1000.0+" N·m");
             r.details.Add(string.Format("本次 ±{0} N·m，{1} s/圈，预加载 {2} 圈、记录 {3} 圈。稳压 {4} s。输出限幅 ±{5} A，OUT1 {6} V。",Peak,Period,warm,count,settle,current,volts));
             r.details.Add(string.Format("上位机中止条件 · 实测幅值达到 {0} N·m、法兰偏转超过 {1}°、反馈或循环间隔超过 {2} ms、通信异常或设备故障。预检 RMS 上限 {3} N·m。",trip,travel,age,input.Positive("tracking")));
-            r.details.Add("采集按主机接收时间配对，保留各路年龄，未做硬件同步。法兰跨圈展开假定相邻读数变化小于 180°。连接时发送 VESC mode=1，退出时请求 mode=0。等待首个有效样本最多 3 s。");
+            r.details.Add("采集按主机接收时间配对，保留各路年龄，未做硬件同步。法兰跨圈展开假定相邻读数变化小于 180°。连接时发送 VESC mode=1，退出时请求 mode=0。等待首个有效样本最多 3 s。启动先独立读取轴角（板端年龄上限 250 ms）。稳压只发零电流，之后要求本次运行反馈、有效轴角和 OUT1 指令到位。指令到位不能证明机械锁紧。");
+            r.details.Add(string.Format("电流上限取工程设置、板卡读回和双向编码能力。当前板卡与编码允许 ±{0} A。前馈 {1}，比例 {2}，积分 {3}，积分限幅 ±{4} A，死区 {5} N·m，变化率 {6} A/s。可在本包参数调整。",max,input.Number("ff"),input.Number("kp"),input.Number("ki"),input.Number("integral"),input.Number("dead"),input.Number("slew")));
             if (board.IsVirtual) r.details.Add("演练使用独立虚拟板，电机模型 2.5 N·m/A，法兰与扭转角为合成值。");
             return r;
         }
@@ -82,6 +83,7 @@ namespace MotorWorkbench
                 if (clock.Elapsed.TotalSeconds>=3) throw new IOException("3 s 内未收到法兰或板卡数据，请核对端口和编码器模式");
                 token.WaitHandle.WaitOne(10);
             }
+            if (encoder!=null) board.ReadAngleMilliDegrees();
             uint owner=lease.BeginRun(board);
             ushort mv=(ushort)Math.Round(volts*1000);
             double origin=flange, rotorZero=0, flangeZero=0, last=0, simulated=0;
@@ -99,16 +101,19 @@ namespace MotorWorkbench
                 if (now>=Duration) break;
                 if (encoder!=null && (!encoder.TryRead(out flange,out flangeAge) || flangeAge>age))
                     throw new IOException("法兰反馈年龄 "+flangeAge+" ms 超过设定 "+age+" ms，请核对第二串口");
-                var latest=board.Latest;
+                bool matches; long delay;
+                var latest=board.Snapshot(owner,out matches,out delay);
                 double command=0;
                 if (!latest.HasValue && (!board.IsVirtual || now>=settle)) throw new IOException("缺少板卡反馈");
                 if (latest.HasValue)
                 {
                     var s=latest.Value;
-                    long delay=board.FastForward ? 0 : board.ReceptionAgeMs;
+                    if (board.FastForward) delay=0;
+                    if (now>=settle && !matches) throw new IOException("稳压结束后未收到本次运行的反馈，请检查板卡运行状态和稳压时间");
                     if (s.Fault!=BoardFault.None) throw new IOException("板卡故障 · "+s.Fault);
-                    if (s.TorqueAgeMs==BoardSample.UnknownAge || s.AngleAgeMs==BoardSample.UnknownAge ||
-                        Math.Max(s.TorqueAgeMs,s.AngleAgeMs)+delay>age)
+                    if (s.TorqueAgeMs==BoardSample.UnknownAge || s.TorqueAgeMs+delay>age ||
+                        (now>=settle && (s.AngleAgeMs==BoardSample.UnknownAge ||
+                        Math.Max(s.TorqueAgeMs,s.AngleAgeMs)+delay>age)))
                         throw new IOException(string.Format("反馈过期 · 扭矩 {0} ms，轴角 {1} ms，接收后 {2} ms，允许 {3} ms。65535 表示未知。",s.TorqueAgeMs,s.AngleAgeMs,delay,age));
                     double measured=s.TorqueMilliNm/1000.0;
                     if (Math.Abs(measured)>=trip) throw new IOException("实测 "+measured+" N·m 达到中止幅值 "+trip+" N·m");

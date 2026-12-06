@@ -65,6 +65,7 @@ namespace MotorWorkbench
         public bool IsVirtual { get { return virtualLink != null; } }
         public bool FastForward { get { return virtualLink != null && virtualLink.ManualClock; } }
         public BoardSample? Latest { get { return session.Latest; } }
+        internal BoardSample? Snapshot(uint owner,out bool matches,out long age) { return session.Snapshot(owner,out matches,out age); }
         internal long ReceptionAgeMs { get { return session.LatestSampleAgeMs; } }
         internal ICapture Capture { get { return session.Capture; } set { session.Capture = value; } }
 

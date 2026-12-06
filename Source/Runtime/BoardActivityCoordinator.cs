@@ -54,6 +54,15 @@ namespace MotorWorkbench
             }
             try
             {
+                // Stop a separate connected board before waiting for offline analysis.
+                if (board != null && lease != null && !ReferenceEquals(lease.Board,board))
+                {
+                    lease.Cancel();
+                    var physical = StopAndConfirm(board,null);
+                    var rehearsal = lease.CancelAndWait();
+                    if (!physical.Confirmed) return physical;
+                    return rehearsal.State == BoardStopState.Unconfirmed ? rehearsal : physical;
+                }
                 var result = lease == null ? BoardStopResult.NotStarted : lease.CancelAndWait();
                 if (board == null || (lease != null && !lease.IsComplete)) return result;
                 if (lease != null && ReferenceEquals(lease.Board, board) && result.State != BoardStopState.NotStarted)
@@ -123,7 +132,7 @@ namespace MotorWorkbench
                 }
             }
 
-            void Cancel()
+            internal void Cancel()
             {
                 lock (gate)
                     if (!IsComplete) cancellation.Cancel();

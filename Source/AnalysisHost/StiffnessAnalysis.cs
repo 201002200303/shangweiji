@@ -23,7 +23,8 @@ namespace MotorWorkbench
     internal sealed class StiffnessAnalysis
     {
         public string method = "torsion-ols-v1";
-        public double ratedNm, periodS, positive, negative, positiveSpreadPct, negativeSpreadPct, rmsNm;
+        public double ratedNm, periodS, positive, negative, rmsNm;
+        public double? positiveSpreadPct, negativeSpreadPct;
         public int samples;
         public StiffnessFit[] fits;
         public string product = "未判定。须核对装夹、同步、测角精度和产品检验限值。";
@@ -111,7 +112,7 @@ namespace MotorWorkbench
             }
             var pos = fits.Where(f => f.sign > 0).Select(f => f.stiffness).ToArray();
             var neg = fits.Where(f => f.sign < 0).Select(f => f.stiffness).ToArray();
-            Func<double[],double> spread = a => 100 * (a.Max() - a.Min()) / a.Average();
+            Func<double[],double?> spread = a => a.Length < 2 ? (double?)null : 100 * (a.Max() - a.Min()) / a.Average();
             var result = new StiffnessAnalysis {
                 ratedNm = rated, periodS = period, samples = rows.Count, fits = fits.ToArray(),
                 positive = pos.Average(), negative = neg.Average(),

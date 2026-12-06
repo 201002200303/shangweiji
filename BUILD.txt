@@ -1,4 +1,5 @@
-MotorWorkbench v2.3.1 · Windows / .NET Framework 4.8
+MotorWorkbench v1.2.0 · Windows / .NET Framework 4.8
+默认离线回归不打开经典窗口。GUI 验收仅覆盖当前 WebView2。
 在仓库根目录以 PowerShell 执行：
   .\Source\build.ps1
   .\Source\verify.ps1

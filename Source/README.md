@@ -1,4 +1,8 @@
-# MotorWorkbench v2.3.1
+# MotorWorkbench v1.2.0
+
+新版从「限制与预检」查看自由编排的有效约束。在「试验库」选择刚度或扫点，先核对参数，再启动离线演练并查看报告。实机流程仍待台架验证。架构与排障见源码目录 docs/platform.md，自动化见 Automation/README.md。
+
+架构与维护指南（仓库根目录见 Source/docs/platform.md）。
 
 2026-12-01 · 统一板卡活动占用和停机确认，保护参数写入绑定当前连接。计划预览和实际执行共用编译结果。配套固件为 Firmware_H723 v2.4.3。构建和验收见 BUILD.txt，操作见 [中文使用说明](使用说明.md)。
 

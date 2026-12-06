@@ -21,7 +21,7 @@ internal static class GuiRunner
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     static readonly List<string> Results = new List<string>();
     static readonly List<string> Shots = new List<string>();
-    const string Version = "1.1.2";
+    const string Version = "1.2.0";
     const string FirmwareVersion = "2.4.3";
     const int Port = 18921;
     static string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
@@ -158,6 +158,24 @@ internal static class GuiRunner
             VerifySafetyReadback(page, outDir);
             VerifyCompiledPlan(page);
             VerifyConfirmedStops();
+            page.ClickButton("限制与预检", false);
+            page.ClickButton("检查全部段", false);
+            page.WaitFor("document.body.innerText.includes('板卡读回 · 相电流上限')", "effective current and voltage limits");
+            page.Capture(outDir,"07_limits.png","限制与预检 · 虚拟板读回");
+            Pass("T12 新版界面显示生效限制");
+            page.ClickButton("试验库",false);
+            page.WaitFor("(() => {const s=document.querySelector('select[aria-label=试验包]');if(!s||s.disabled||!s.querySelector('option[value=stiffness]'))return false;s.value='stiffness';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()","stiffness package");
+            page.WaitFor("document.querySelector('select[aria-label=试验阶段]')?.value==='check'", "low-load selection");
+            page.ClickButton("核对参数与限制",false);
+            page.ClickButton("启动演练",false);
+            page.WaitFor("document.body.innerText.includes('保存最近一次运行报告')", "virtual stiffness report",30000);
+            page.ClickButton("查看最近一次运行报告",false);
+            page.WaitFor("document.querySelector('iframe[title=运行报告]')?.srcdoc.includes('单圈无法评价') === true","single-cycle report with no repeatability claim");
+            page.Capture(outDir,"08_stiffness.png","试验库 · 低载合成演练");
+            page.Evaluate("document.querySelector('iframe[title=运行报告]').scrollIntoView();true");
+            Thread.Sleep(350);
+            page.Capture(outDir,"09_stiffness_report.png","合成演练 · 刚度报告与曲线");
+            Pass("T13 双向刚度演练生成报告");
 
             PostJson("/api/disconnect", "{}");
             WriteReport(Path.Combine(outDir, "report.html"), true, null);
@@ -623,22 +641,22 @@ internal static class GuiRunner
             return result.TryGetValue("value", out value) ? value : null;
         }
 
-        public void WaitFor(string expression, string description)
+        public void WaitFor(string expression, string description, int timeoutMs=5000)
         {
             var wait = Stopwatch.StartNew();
-            while (wait.ElapsedMilliseconds < 5000)
+            while (wait.ElapsedMilliseconds < timeoutMs)
             {
                 if (object.Equals(Evaluate(expression), true)) return;
                 Thread.Sleep(40);
             }
-            throw new TimeoutException("WebView2 did not show " + description + ".");
+            throw new TimeoutException("WebView2 did not show " + description + ". " + Evaluate("document.body.innerText.slice(-1600)"));
         }
 
         public void ClickButton(string caption, bool prefix)
         {
             string match = prefix ? ".startsWith(" + Json.Serialize(caption) + ")" : " === " + Json.Serialize(caption);
             WaitFor("(() => { const button = Array.from(document.querySelectorAll('button')).find(el => el.textContent.trim()" + match +
-                "); if (!button || button.disabled) return false; button.click(); return true; })()", "enabled button " + caption);
+                "); if (!button || button.matches(':disabled')) return false; button.click(); return true; })()", "enabled button " + caption);
         }
 
         public void LoadTemplate(string title)
