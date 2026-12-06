@@ -1,4 +1,7 @@
 ﻿# Arguments shared by the shipping executable and the STA regression host.
+foreach ($item in Get-ChildItem (Join-Path $PSScriptRoot 'Experiments') -Filter manifest.json -Recurse -File) {
+    "/resource:$($item.FullName),MotorWorkbench.Experiments.$($item.Directory.Name).json"
+}
 $ui = & (Join-Path $PSScriptRoot 'restore-ui.ps1')
 "/reference:$ui"
 "/resource:$ui,MotorWorkbench.AntdUI.dll"

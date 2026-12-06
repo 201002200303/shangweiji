@@ -5,12 +5,13 @@ import {
   TRIAL_TEMPLATES, TrialGroup
 } from './types';
 import { TrialWorkspace } from './components/TrialWorkspace';
+import { ExperimentLibrary } from './components/ExperimentLibrary';
 import { defaultScopePrefs, ScopePrefs } from './components/UPlotOscilloscope';
 import { CalibrationWizard } from './components/CalibrationWizard';
 import { DeviceSafetyPanel } from './components/DeviceSafetyPanel';
 import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw } from 'lucide-react';
 
-type TabKey = 'trial' | 'calibration' | 'device' | 'limits';
+type TabKey = 'trial' | 'calibration' | 'device' | 'limits' | 'experiments';
 
 const INITIAL_STATE: AppState = {
   version: '1.1.2',
@@ -353,6 +354,7 @@ export default function App() {
           <nav className="flex items-center gap-1 h-full text-[12.5px] whitespace-nowrap">
             {[
               { id: 'trial', label: '试验示波台', icon: Activity },
+              { id: 'experiments', label: '试验库', icon: Compass },
               { id: 'calibration', label: '标定向导', icon: Compass },
               { id: 'device', label: '设备与安全', icon: Shield },
               { id: 'limits', label: '限制与预检', icon: Shield }
@@ -453,6 +455,9 @@ export default function App() {
         {inputNotice} <button className="underline ml-2" onClick={()=>setInputNotice('')}>知道了</button>
       </div>}
       <main className="flex-1 min-h-0 overflow-hidden">
+        <div className={tab === 'experiments' ? 'h-full' : 'hidden'}>
+          <ExperimentLibrary state={state} stop={handleStopRun}/>
+        </div>
         {tab === 'limits' && <section className="h-full overflow-auto p-5 text-sm" style={{userSelect:'text'}}>
           <div className="max-w-4xl mx-auto space-y-3">
             <h2 className="text-lg font-semibold">限制与预检</h2>

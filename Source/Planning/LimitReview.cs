@@ -19,7 +19,7 @@ namespace MotorWorkbench
             return p.DacLimitMilliV == 0 ? p.DacRangeMilliV : Math.Min(p.DacRangeMilliV, p.DacLimitMilliV);
         }
 
-        public static LimitReview Inspect(CompiledTrialPlan plan, H723Connection board, BoardV2Params p)
+        public static LimitReview Board(H723Connection board, BoardV2Params p)
         {
             var r = new LimitReview();
             r.details.Add(string.Format("{0} · 固件 {1} · BOOT {2} · {3} · 指令周期 {4} ms",
@@ -40,6 +40,12 @@ namespace MotorWorkbench
             r.details.Add("ENCOS 编码 · 直接电流或力矩按 0.01 量化，计划范围 −327.684 至 +327.674 A 或 N·m。速度与位置限流按 0.1 A 向下量化，位置上限 409.5 A。MIT 量程由驱动器报告。样品、工装、电源额定值及实际驱动器能力需工程师另行核对。");
             r.details.Add("计时 · 显式全局或组合时长包含准备阶段，剩余不超过 5 ms 不再开始新段。按次数运行不附加总时限。");
             if (p.K2StopPressed) r.errors.Add("板卡报告 K2 停止键按下。请核对现场与按键状态。");
+            return r;
+        }
+
+        public static LimitReview Inspect(CompiledTrialPlan plan, H723Connection board, BoardV2Params p)
+        {
+            var r = Board(board,p);
             if (plan.HasAutoLoad && p.DacSlewMilliVPerS != 0 && new Version(board.Features.Version) < new Version(2,4,3))
                 r.errors.Add("开启 OUT1 斜率限制的自动定载需要 H723 v2.4.3 或更新固件。");
             foreach (var group in plan.Groups)

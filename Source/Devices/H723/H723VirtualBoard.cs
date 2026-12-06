@@ -6,6 +6,7 @@ namespace MotorWorkbench
     internal sealed partial class VirtualBoard
     {
         internal const double BrakeMilliNmPerMilliV = 5.5;
+        internal bool VirtualTorsionFixture;
         readonly int livePeriod;
         BoardV2Params liveParams, flashParams;
         public int? InjectedCurrentMilliA { get; set; }
@@ -368,6 +369,7 @@ namespace MotorWorkbench
                     torque+=mixedKp*(positionTarget-liveAngle)*Math.PI/180000+mixedKd*(mixedVelocity*Math.PI/30000-omega);
                 torque=Math.Max(-30,Math.Min(30,torque));
                 liveCurrent=(int)Math.Round(torque*1000);
+                if (VirtualTorsionFixture && liveMode == H723Mode.Current) torque *= 2.5;
                 double brakeCap = directMv * BrakeMilliNmPerMilliV * .001;
                 // The brake can absorb the torque needed to stop within this tick, up to its slip limit.
                 const double inertia = .03, friction = .025;

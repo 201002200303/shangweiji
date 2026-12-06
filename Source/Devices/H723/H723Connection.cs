@@ -65,6 +65,7 @@ namespace MotorWorkbench
         public bool IsVirtual { get { return virtualLink != null; } }
         public bool FastForward { get { return virtualLink != null && virtualLink.ManualClock; } }
         public BoardSample? Latest { get { return session.Latest; } }
+        internal long ReceptionAgeMs { get { return session.LatestSampleAgeMs; } }
         internal ICapture Capture { get { return session.Capture; } set { session.Capture = value; } }
 
         private H723Connection(IBoardStreamLink link)

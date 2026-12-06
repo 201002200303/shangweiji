@@ -10,7 +10,7 @@ using Request = MotorWorkbench.ModernRequest;
 
 namespace MotorWorkbench
 {
-    internal sealed class ModernWorkbenchSession : IDisposable
+    internal sealed partial class ModernWorkbenchSession : IDisposable
     {
         enum Activity { None, Trial, Calibration, Debug }
 
@@ -61,7 +61,7 @@ namespace MotorWorkbench
             var ports = AvailablePorts();
             lock (gate)
             {
-                var p = trial == null ? new ModernTrialExecutor.Progress() : trial.Snapshot();
+                var p = trial == null ? packageProgress ?? new ModernTrialExecutor.Progress() : trial.Snapshot();
                 var c = calibration.Snapshot();
                 bool running = activity == Activity.Trial;
                 return new
@@ -73,7 +73,8 @@ namespace MotorWorkbench
                     modeMask = board == null ? 0 : (int)board.Features.ModeMask,
                     periodMs = board == null ? 5 : board.PeriodMs,
                     supportsStall = board != null && board.Supports(H723Mode.StallTorque),
-                    activePreset, running, previewMode = trial != null && trial.Preview,
+                    activePreset, running, previewMode = trial != null ? trial.Preview : packageSimulation,
+                    analysisStatus, hasReport = reportFile.Length != 0,
                     calibrating = activity == Activity.Calibration, debugging = activity == Activity.Debug,
                     debugSpeedRpm, debugCurrentA, debugDacMv = (int)debugDacMv,
                     status = running && lastStop.State != BoardStopState.Unconfirmed ? p.Message : status,
@@ -339,6 +340,8 @@ namespace MotorWorkbench
             }
             double requestedSpeed = DebugRange(Request.Dbl(req,"speedRpm",0),-500,500,"转速 rpm");
             double requestedCurrent = Request.Dbl(req,"currentA",1);
+            if (Math.Abs(requestedCurrent)>100 && !Request.Bool(req,"allowAboveLegacyLimit",false))
+                throw new ArgumentException("手动调试请求 "+requestedCurrent+" A。旧版会截到 100 A。请在设备与安全页核对后明确允许超过旧值，或修改请求。");
             requestedCurrent = mode == "current" ? DebugRange(requestedCurrent,-327.684,327.674,"ENCOS 直接电流 A") :
                 DebugRange(requestedCurrent,mode == "position" ? .2 : .1,mode == "position" ? 409.5 : 6553.5,"限流 A");
             double requestedVoltage = DebugRange(Request.Dbl(req,"dacV",0),0,10,"OUT1 V");
@@ -471,6 +474,9 @@ namespace MotorWorkbench
             {
                 lease = Start(Activity.Trial, "试验准备中", plan.PreviewOnly);
                 trial = executor;
+                packageProgress = null;
+                reportFile = analysisStatus = "";
+                verifiedSetup = null;
                 archivePath = "";
                 Journal.Begin(activePreset, plan.PreviewOnly ? "离线演练 · 虚拟 H723" : portName);
             }

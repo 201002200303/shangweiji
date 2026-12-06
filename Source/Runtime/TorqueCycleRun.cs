@@ -1,0 +1,163 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+
+namespace MotorWorkbench
+{
+    internal sealed class TorqueCycleRun
+    {
+        readonly ExperimentInput input;
+        readonly SignedTorqueController controller;
+        readonly double current, volts, trip, travel, age, settle, scale, flangeScale;
+        readonly int warm, count;
+        internal readonly double Peak, Period;
+        internal readonly List<StiffnessPoint> Points = new List<StiffnessPoint>();
+        internal double Duration { get { return settle + Period*(warm+count); } }
+
+        internal TorqueCycleRun(ExperimentInput p)
+        {
+            input=p;
+            controller=new SignedTorqueController(p);
+            current=p.Positive("current"); volts=p.Positive("volts"); trip=p.Positive("trip");
+            travel=p.Positive("travel"); age=p.Positive("age"); settle=p.Positive("settle");
+            scale=p.Number("scale"); flangeScale=p.Number("flangeScale");
+            if (scale==0 || flangeScale==0) throw new ArgumentException("角度倍率不得为零，方向由符号表示");
+            Peak=p.Positive(p.CheckOnly ? "checkPeak":"peak");
+            Period=p.Positive(p.CheckOnly ? "checkPeriod":"period");
+            warm=p.CheckOnly ? 0:p.Count("warm",0);
+            count=p.CheckOnly ? 1:p.Count("count",1);
+            p.Positive("tracking");
+            if (p.Positive("checkPeak")>p.Positive("peak")) throw new ArgumentException("预检峰值不能超过正式峰值");
+            if (trip<=Peak) throw new ArgumentException("实测中止幅值必须大于本次目标峰值");
+            if (warm>int.MaxValue-count || double.IsInfinity(Duration)) throw new ArgumentException("圈数或总时长超出可表示范围");
+        }
+
+        internal LimitReview Review(H723Connection board, BoardV2Params settings)
+        {
+            var r=LimitReview.Board(board,settings);
+            if (!board.Supports(H723Mode.Current)) r.errors.Add("板卡未声明有符号电流模式");
+            if (!board.IsVirtual && (input.Text("sample")=="" || input.Text("sample")=="待填写" || input.Text("port")==""))
+                r.errors.Add("请填写实际样品编号和独立法兰编码器串口");
+            double max=Math.Min(327.674,settings.MotorLimitMilliA/1000.0);
+            if (current>max) r.errors.Add("请求 "+current+" A，双向可用上限 "+max+" A，取板卡读回和 ENCOS 有符号编码较小值");
+            if (volts*1000>LimitReview.VoltageLimit(settings) || volts*1000<.5)
+                r.errors.Add("请求 "+volts+" V，需为可表达的正电压，板卡有效上限 "+LimitReview.VoltageLimit(settings)/1000.0+" V");
+            if ((settings.ProtectMask & BoardProtectionMask.Overload)!=0 && settings.TripMilliNm>0 && settings.TripMilliNm<=Peak*1000)
+                r.errors.Add("目标 "+Peak+" N·m 已达到板卡过载阈值 "+settings.TripMilliNm/1000.0+" N·m");
+            r.details.Add(string.Format("本次 ±{0} N·m，{1} s/圈，预加载 {2} 圈、记录 {3} 圈。稳压 {4} s。输出限幅 ±{5} A，OUT1 {6} V。",Peak,Period,warm,count,settle,current,volts));
+            r.details.Add(string.Format("上位机中止条件 · 实测幅值达到 {0} N·m、法兰偏转超过 {1}°、反馈或循环间隔超过 {2} ms、通信异常或设备故障。预检 RMS 上限 {3} N·m。",trip,travel,age,input.Positive("tracking")));
+            r.details.Add("采集按主机接收时间配对，保留各路年龄，未做硬件同步。法兰跨圈展开假定相邻读数变化小于 180°。连接时发送 VESC mode=1，退出时请求 mode=0。等待首个有效样本最多 3 s。");
+            if (board.IsVirtual) r.details.Add("演练使用独立虚拟板，电机模型 2.5 N·m/A，法兰与扭转角为合成值。");
+            return r;
+        }
+
+        internal void Execute(BoardActivityCoordinator.Lease lease,H723Connection b,ModernRunJournal journal,
+            Action<double,int,string> progress)
+        {
+            var token=lease.Token;
+            var settings=b.ReadParams();
+            var limits=Review(b,settings);
+            b.Capture.Event("settings",settings);
+            b.Capture.Event("limits",limits);
+            limits.Require();
+            if (b.IsVirtual) b.Simulate(v=>v.VirtualTorsionFixture=true);
+            using (var encoder=b.IsVirtual ? null : new FlangeEncoder(input.Text("port"),b.Capture))
+            {
+                try { RunLoop(lease,b,encoder,journal,progress,token); }
+                finally { lease.StopMotion(); }
+            }
+        }
+
+        void RunLoop(BoardActivityCoordinator.Lease lease,H723Connection board,FlangeEncoder encoder,
+            ModernRunJournal journal,Action<double,int,string> progress,CancellationToken token)
+        {
+            var clock=Stopwatch.StartNew();
+            double flange=0, flangeAge=0;
+            while (encoder!=null && (!encoder.TryRead(out flange,out flangeAge) || !board.Latest.HasValue))
+            {
+                token.ThrowIfCancellationRequested();
+                if (clock.Elapsed.TotalSeconds>=3) throw new IOException("3 s 内未收到法兰或板卡数据，请核对端口和编码器模式");
+                token.WaitHandle.WaitOne(10);
+            }
+            uint owner=lease.BeginRun(board);
+            ushort mv=(ushort)Math.Round(volts*1000);
+            double origin=flange, rotorZero=0, flangeZero=0, last=0, simulated=0;
+            uint? logged=null;
+            bool anchored=false;
+            int previousCycle=0;
+            clock.Restart();
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                double now=board.FastForward ? simulated : clock.Elapsed.TotalSeconds;
+                double dt=now-last;
+                last=now;
+                if (dt*1000>age) throw new IOException("控制间隔 "+dt*1000+" ms 超过设定 "+age+" ms");
+                if (now>=Duration) break;
+                if (encoder!=null && (!encoder.TryRead(out flange,out flangeAge) || flangeAge>age))
+                    throw new IOException("法兰反馈年龄 "+flangeAge+" ms 超过设定 "+age+" ms，请核对第二串口");
+                var latest=board.Latest;
+                double command=0;
+                if (!latest.HasValue && (!board.IsVirtual || now>=settle)) throw new IOException("缺少板卡反馈");
+                if (latest.HasValue)
+                {
+                    var s=latest.Value;
+                    long delay=board.FastForward ? 0 : board.ReceptionAgeMs;
+                    if (s.Fault!=BoardFault.None) throw new IOException("板卡故障 · "+s.Fault);
+                    if (s.TorqueAgeMs==BoardSample.UnknownAge || s.AngleAgeMs==BoardSample.UnknownAge ||
+                        Math.Max(s.TorqueAgeMs,s.AngleAgeMs)+delay>age)
+                        throw new IOException(string.Format("反馈过期 · 扭矩 {0} ms，轴角 {1} ms，接收后 {2} ms，允许 {3} ms。65535 表示未知。",s.TorqueAgeMs,s.AngleAgeMs,delay,age));
+                    double measured=s.TorqueMilliNm/1000.0;
+                    if (Math.Abs(measured)>=trip) throw new IOException("实测 "+measured+" N·m 达到中止幅值 "+trip+" N·m");
+                    if (Math.Abs((flange-origin)*flangeScale)>travel)
+                        throw new IOException("法兰偏转 "+(flange-origin)*flangeScale+"° 超过设定 "+travel+"°，请核对工装和倍率");
+                    if (now>=settle)
+                    {
+                        if (!anchored)
+                        {
+                            if (s.DacCommandMilliV!=mv) throw new IOException("稳压结束时 OUT1 指令 "+s.DacCommandMilliV+" mV 未达到 "+mv+" mV，请核对斜率并调整稳压时间");
+                            rotorZero=s.AngleMilliDegrees/1000.0; flangeZero=flange; anchored=true;
+                            board.Capture.Event("anchor",new {rotorZero,flangeZero,scale,flangeScale});
+                        }
+                        double time=now-settle;
+                        int cycle=(int)(time/Period)+1;
+                        double phase=time-(cycle-1)*Period;
+                        double target=SignedTorqueController.Triangle(phase,Period,Peak);
+                        command=controller.Next(target,measured,dt);
+                        string stage=input.CheckOnly ? "低载预检" : cycle<=warm ? "预加载" : "正式记录";
+                        if (cycle!=previousCycle)
+                        {
+                            previousCycle=cycle;
+                            board.Capture.Event("cycle",new {cycle,stage,time});
+                        }
+                        if (logged!=s.TickMs)
+                        {
+                            logged=s.TickMs;
+                            double output=(flange-flangeZero)*flangeScale;
+                            double rotor=(s.AngleMilliDegrees/1000.0-rotorZero)*scale;
+                            if (board.IsVirtual)
+                            {
+                                output=measured/600;
+                                rotor=output+(measured/1.2+2*Math.Tanh(measured))/60;
+                            }
+                            var point=new StiffnessPoint {cycle=cycle,formal=cycle>warm,time=time,phase=phase,
+                                target=target,measured=measured,rotor=rotor,flange=output,twist=60*(rotor-output)};
+                            Points.Add(point);
+                            board.Capture.Event("paired",new {point,flangeAge,delay,s.TickMs,s.TorqueAgeMs,s.AngleAgeMs,command});
+                            var dto=ModernRunJournal.ToSample(s,time,target,command,cycle-1,cycle);
+                            dto.stage=stage;
+                            journal.Publish(dto,true);
+                            progress(now,cycle,stage);
+                        }
+                    }
+                }
+                board.Send(owner,new H723Setpoint {Mode=H723Mode.Current,CurrentA=command,BrakeDirect=true,BrakeDirectMv=mv});
+                if (board.FastForward) simulated+=board.PeriodMs/1000.0;
+                else token.WaitHandle.WaitOne(board.PeriodMs);
+            }
+        }
+    }
+}

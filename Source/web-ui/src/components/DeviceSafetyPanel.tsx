@@ -46,6 +46,8 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
   const [debugRpm, setDebugRpm] = useState<number>(0);
   const [debugCurrentA, setDebugCurrentA] = useState<number>(1.0);
   const [debugDacV, setDebugDacV] = useState<number>(0);
+  const [allowAboveLegacyLimit,setAllowAboveLegacyLimit]=useState(false);
+  useEffect(()=>setAllowAboveLegacyLimit(false),[state.connectionId]);
   const [holdingLabel, setHoldingLabel] = useState<string>('');
   const [phaseInfo, setPhaseInfo] = useState<string>('');
 
@@ -96,6 +98,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
     setHoldingLabel(label);
     const send = (heartbeat: boolean) => {
       api.setDebug(true, payload.speedRpm, payload.currentA, payload.dacV, {
+        allowAboveLegacyLimit,
         mode: payload.mode || 'speed',
         holdMode: true,
         heartbeat,
@@ -109,7 +112,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
     holdTimerRef.current = window.setInterval(() => {
       if (holdingRef.current) send(true);
     }, 150);
-  }, [state.connected, state.running, state.calibrating, onToast, stopHold]);
+  }, [state.connected, state.running, state.calibrating, onToast, stopHold, allowAboveLegacyLimit]);
 
   const bindHold = (
     label: string,
@@ -180,7 +183,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
 
   const sendDebug = async (active: boolean, rpm = debugRpm, cur = debugCurrentA, dac = debugDacV) => {
     try {
-      const result = await api.setDebug(active, rpm, cur, dac);
+      const result = await api.setDebug(active, rpm, cur, dac,{allowAboveLegacyLimit});
       if (!active && result.stopMessage) onToast(result.stopMessage, result.stopResult === 'Unconfirmed');
     } catch (e: any) { onToast(e.message, true); }
   };
@@ -196,6 +199,10 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
   return (
     <div className="h-full overflow-y-auto p-6">
       <div className="max-w-5xl mx-auto space-y-5">
+        <label className="block text-xs">
+          <input type="checkbox" checked={allowAboveLegacyLimit} disabled={state.debugging}
+            onChange={e=>setAllowAboveLegacyLimit(e.target.checked)}/> 手动调试允许超过旧版 100 A 截断值。本次连接有效，仍受板卡和模式量程约束。直接电流可编码 −327.684 至 +327.674 A。
+        </label>
         {/* Live Telemetry Readout Ribbon for Safe Debugging */}
         <div className="grid grid-cols-3 md:grid-cols-6 gap-2 text-xs tabular">
           {[

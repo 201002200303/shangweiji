@@ -3,7 +3,7 @@ import {
   serializePlanPayload, StopOutcome, TrialGroup, TrialPlanPreview
 } from './types';
 
-async function req<T>(url: string, init?: RequestInit): Promise<T> {
+export async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) }
@@ -44,7 +44,7 @@ export const api = {
     speedRpm = 0,
     currentA = 1.0,
     dacV = 0,
-    opts?: { mode?: 'speed' | 'current' | 'position'; holdMode?: boolean; heartbeat?: boolean; positionDeltaDeg?: number }
+    opts?: { mode?: 'speed' | 'current' | 'position'; holdMode?: boolean; heartbeat?: boolean; positionDeltaDeg?: number; allowAboveLegacyLimit?: boolean }
   ) =>
     req<AppState>('/api/debug', {
       method: 'POST',

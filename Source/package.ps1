@@ -37,7 +37,7 @@ foreach ($item in (Get-ChildItem -LiteralPath $PSScriptRoot -File -Force)) {
 }
 . (Join-Path $PSScriptRoot 'sources.ps1')
 foreach ($dir in $moduleRoots) { if (Test-Path (Join-Path $PSScriptRoot $dir)) { Add-Tree "Source/$dir" "$PSScriptRoot/$dir" } }
-foreach ($dir in 'docs','board','licenses','vendor','TestRecipes','tests','gui-tests','validation/gui-acceptance','web-ui/src') {
+foreach ($dir in 'Experiments','docs','board','licenses','vendor','TestRecipes','tests','gui-tests','validation/gui-acceptance','web-ui/src') {
     Add-Tree "Source/$dir" "$PSScriptRoot/$dir"
 }
 Add-File 'Source/web-ui/dist/index.html' "$PSScriptRoot/ui.html"

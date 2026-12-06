@@ -56,7 +56,12 @@ namespace MotorWorkbench
         {
             try
             {
-                ctx.Response.Headers["Access-Control-Allow-Origin"] = "*";
+                var origin = ctx.Request.Headers["Origin"];
+                if (!string.IsNullOrEmpty(origin) && !string.Equals(origin,BaseUrl.TrimEnd('/'),StringComparison.OrdinalIgnoreCase))
+                {
+                    WriteJson(ctx,403,new {ok=false,error="请从本机 MotorWorkbench 界面访问"});
+                    return;
+                }
                 ctx.Response.Headers["Access-Control-Allow-Methods"] = "GET,POST,DELETE,OPTIONS";
                 ctx.Response.Headers["Access-Control-Allow-Headers"] = "Content-Type";
                 if (ctx.Request.HttpMethod == "OPTIONS")
@@ -91,7 +96,20 @@ namespace MotorWorkbench
                 }
 
                 object result;
-                if (path == "/api/state" && ctx.Request.HttpMethod == "GET")
+                if (path == "/api/experiments" && ctx.Request.HttpMethod == "GET")
+                    result = new {ok=true,packages=ExperimentCatalog.List(),folder=ExperimentCatalog.Folder};
+                else if (path == "/api/experiments/review" && ctx.Request.HttpMethod == "POST")
+                    result = workbench.Experiment(ReadBody(ctx),true);
+                else if (path == "/api/experiments/start" && ctx.Request.HttpMethod == "POST")
+                    result = workbench.Experiment(ReadBody(ctx),false);
+                else if (path == "/api/experiments/analyze" && ctx.Request.HttpMethod == "POST")
+                    result = workbench.Reanalyze(ReadBody(ctx));
+                else if (path == "/api/experiments/report" && ctx.Request.HttpMethod == "GET")
+                {
+                    WriteAttachment(ctx,workbench.ReadReport(),"text/html","MotorWorkbench-report.html");
+                    return;
+                }
+                else if (path == "/api/state" && ctx.Request.HttpMethod == "GET")
                     result = workbench.Snapshot();
                 else if (path == "/api/prefs" && ctx.Request.HttpMethod == "GET")
                     result = new { ok = true, prefs = ModernUiPreferences.Read() };
