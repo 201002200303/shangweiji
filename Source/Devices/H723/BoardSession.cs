@@ -27,6 +27,7 @@ namespace MotorWorkbench
         private uint runId, positionRequestRunId, stoppedPositionRunId;
         private bool starting, queueRunTelemetry, positionRun, positionRequestAborted, disposed;
         private CancellationToken positionCancellation;
+        internal volatile Action ControlLost;
         private string failure;
         private string streamRejection;
         public string StreamRejection { get { lock (gate) return streamRejection; } }
@@ -396,6 +397,8 @@ namespace MotorWorkbench
         {
             lock (gate)
             {
+                var notify=ControlLost;
+                if(notify!=null) notify();
                 if (failure == null && !disposed) failure = message;
                 Monitor.PulseAll(gate);
             }
@@ -441,6 +444,10 @@ namespace MotorWorkbench
                         if (!Enum.IsDefined(typeof(BoardStage), point.Stage) || !Enum.IsDefined(typeof(BoardFault), point.Fault) ||
                             (point.Stage == BoardStage.FaultLatched) != (point.Fault != BoardFault.None))
                             throw new IOException("板卡状态或故障码无效。");
+                    var notify=ControlLost;
+                    if(notify!=null)
+                        foreach(var point in batch.Samples)
+                            if(point.Stage==BoardStage.Complete || point.Fault!=BoardFault.None) notify();
                     latest = batch.Samples[batch.Samples.Length - 1];
                     latestRunId = batch.RunId;
                     latestSampleAt = clock.ElapsedMilliseconds;

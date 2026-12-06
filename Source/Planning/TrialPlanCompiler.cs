@@ -236,7 +236,7 @@ namespace MotorWorkbench
             return Math.Max(baseDiv, Math.Min(6000, periodicDiv));
         }
 
-        internal void Review(LimitReview review, string group, H723Connection board, BoardV2Params settings)
+        internal void Review(LimitReview review, string group, H723Connection board, BoardV2Params settings,SessionEnvelope envelope=null)
         {
             string label = group + " / " + Name + " · " + MotorMode;
             if (!board.Supports(MotorMode))
@@ -259,6 +259,17 @@ namespace MotorWorkbench
                 review.details.Add(string.Format("{0} · 正弦寻峰无独立超时，旧超时字段不生效。上位机寻峰及峰值保持超矩阈值 {1} N·m，运行阈值 {2} N·m。正向位移超过 2° 且反向扭矩超过 max(2 N·m, 峰值的 15%) 持续 150 ms 会中止。寻峰电流达到限流的 95%、转速低于 0.3 rpm、已达峰值不足目标 94% 持续 3.5 s 会中止。运行检查抱闸输出。寻峰斜率用于速度倍率，限制为 0.5–4 倍。",label,SineStall.SeekTripNm,SineStall.RunTripNm));
             double? voltage = SineStall != null || MotorMode == H723Mode.StallTorque ? (double?)stallMv/1000.0 :
                 BrakeMode == TrialBrakeMode.DirectVoltage ? (double?)Math.Max(0,brake.Max) : null;
+            if(envelope!=null)
+            {
+                double torque=SineStall!=null ? SineStall.PeakNm :
+                    MotorMode==H723Mode.Torque || MotorMode==H723Mode.StallTorque ? Math.Max(Math.Abs(motor.Min),Math.Abs(motor.Max)) : 0;
+                if(AutoLoad!=null) torque=Math.Max(torque,AutoLoad.TargetNm);
+                if(BrakeMode==TrialBrakeMode.ClosedTorque) torque=Math.Max(torque,brake.Max);
+                // Board-controlled voltage/current cannot be capped by an individual stream command.
+                double volts=voltage??(BrakeMode==TrialBrakeMode.ClosedTorque ? LimitReview.VoltageLimit(settings)/1000.0:0);
+                if(MotorMode==H723Mode.Torque || MotorMode==H723Mode.Mit) peakCurrent=settings.MotorLimitMilliA/1000.0;
+                envelope.Review(review,torque,peakCurrent,volts,settings);
+            }
             if (voltage.HasValue && H723Setpoint.Milli(voltage.Value) > LimitReview.VoltageLimit(settings))
                 review.errors.Add(label + " · 请求 OUT1 " + voltage + " V，超过板卡有效上限 " + LimitReview.VoltageLimit(settings)/1000.0 + " V。请核对电压、量程和设备与安全页的限制。");
             if (BrakeMode == TrialBrakeMode.DirectVoltage && SineStall == null && brake.Min < 0)

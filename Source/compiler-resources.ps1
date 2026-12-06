@@ -2,6 +2,9 @@
 foreach ($item in Get-ChildItem (Join-Path $PSScriptRoot 'Experiments') -Filter manifest.json -Recurse -File) {
     "/resource:$($item.FullName),MotorWorkbench.Experiments.$($item.Directory.Name).json"
 }
+foreach ($item in Get-ChildItem (Join-Path $PSScriptRoot 'Experiments') -Filter *.py -Recurse -File) {
+    "/resource:$($item.FullName),MotorWorkbench.Script.$($item.Directory.Name).$($item.Name)"
+}
 $wvRoot = Join-Path $PSScriptRoot '.deps/Microsoft.Web.WebView2.1.0.2903.40'
 foreach ($wvName in 'Microsoft.Web.WebView2.Core','Microsoft.Web.WebView2.WinForms') {
     $wvDll = Join-Path $wvRoot "lib/net462/$wvName.dll"

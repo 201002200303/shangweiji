@@ -1,9 +1,14 @@
-当前版本 v2.0.0
+当前版本 v2.1.0
 发布日期 2026-12-06
 
 MotorWorkbench 版本记录
 
 版本历史
+
+v2.1.0  2026-12-06  功能升级，开放脚本分析与会话托管
+以 b29a037 为基准。Application、Host、Runtime、Planning、Devices、Recording 和 web-ui 删除预检资格、逐次确认、100 A 旧确认与一次性凭据。保留板卡保护、显式过矩、独占、卸载和 Idle 确认。新增可选辅助测角、扣零、周期抖动容忍、稳压容差与归档丢弃统计。
+AnalysisHost、Experiments/backlash、Automation 支持本机 Python 报告、按包络连续执行和显式无头接入。外部脚本需要可信来源和 Python 3.9+。旧托管工具请改用 connect/start。示例与边界见 docs/platform.md 和 Automation/README.md。
+验证：前端类型检查与构建、离线回归、WebView2 虚拟板 16/16、CLI/MCP 虚拟托管、版本清单与打包校验。未连接实机，未修改固件。需重新打包并重启。旧同名测试包已另存。
 
 v2.0.0  2026-12-06  不兼容变更，移除经典桌面并精简试验执行
 按项目负责人确认，本次正式编号为 v2.0.0，原临时编号 v4.0.0 作废，不计入正式版本。2026-11-20 的同名测试版归档为 v2.0.0-beta。保留 v1.2.0 回退包。经典 USB-CAN、G474、热试验和旧 XML 编排不再随新版提供。

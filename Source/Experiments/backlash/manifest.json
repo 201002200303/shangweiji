@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "id": "backlash",
+  "version": "1.0.0",
+  "name": "低扭矩背隙",
+  "description": "按额定扭矩的 3% 双向加载，默认记录 10 圈。报告给出正负峰间角差，包含弹性变形。",
+  "ratedFraction": 0.03,
+  "operation": "signed-triangle",
+  "analysis": "script:analyze.py",
+  "parameters": [
+    [ "sample", "样品编号", "", "" ],
+    [ "port", "辅助编码器串口（可选）", "", "" ],
+    [ "vescMode", "辅助角度来源", "", 1 ],
+    [ "zeroOffsetMode", "扭矩零点", "", "subtractLockedZero" ],
+    [ "rated", "额定扭矩", "N·m", 12 ],
+    [ "checkPeak", "预检峰值", "N·m", 0.1 ],
+    [ "checkPeriod", "预检周期", "s", 16 ],
+    [ "period", "正式周期", "s", 6 ],
+    [ "warm", "预加载圈数", "圈", 0 ],
+    [ "count", "正式记录圈数", "圈", 10 ],
+    [ "volts", "制动器电压", "V", 6.5 ],
+    [ "current", "相电流幅值上限", "A", 8 ],
+    [ "trip", "实测扭矩中止幅值", "N·m", 16 ],
+    [ "travel", "辅助角偏转上限（0 不限）", "°", 0 ],
+    [ "age", "反馈最长允许延迟", "ms", 250 ],
+    [ "scale", "电机角折算系数", "", 1 ],
+    [ "flangeScale", "辅助角折算系数", "", 1 ],
+    [ "ff", "电流前馈系数", "A/(N·m)", 0.39 ],
+    [ "kp", "比例增益", "A/(N·m)", 0.14 ],
+    [ "ki", "积分增益", "A/(N·m·s)", 0.65 ],
+    [ "integral", "积分限幅", "A", 3.5 ],
+    [ "dead", "误差死区", "N·m", 0.005 ],
+    [ "slew", "电流变化率", "A/s", 6 ],
+    [ "settle", "加载前稳压时间", "s", 0.8 ],
+    [ "tracking", "预检跟踪误差上限", "N·m RMS", 0.5 ]
+  ],
+  "stages": [ "低载预检", "双向加载", "停止确认", "分析与出图" ],
+  "previewText": "本次低载预检 · ±{checkPeak} N·m · {checkPeriod} s × 1 圈",
+  "runText": "正式加载 · ±{peak} N·m · 每圈 {period} s · 预加载 {warm} 圈，记录 {count} 圈",
+  "sections": [
+    {
+      "title": "加载方案",
+      "keys": [ "checkPeak", "checkPeriod", "warm", "count", "settle" ],
+      "summary": "预检 ±{checkPeak} N·m · {checkPeriod} s　正式预加载 {warm} 圈、记录 {count} 圈",
+      "help": "每圈从零加载到正峰，再到负峰，最后回零。正式峰值取额定值的 3%。"
+    },
+    {
+      "title": "台架与测角",
+      "keys": [ "port", "vescMode", "zeroOffsetMode", "volts", "scale", "flangeScale" ],
+      "summary": "制动 {volts} V · 电机侧 ×{scale} · 辅助角 ×{flangeScale}",
+      "save": true,
+      "serial": "port",
+      "help": "板卡从电机读取角度，第二个编码器测输出轴实际转动。两者折算到输出侧后相减得到扭转角。若电机已给出输出侧角度，系数填 1。转子机械角按减速比折算，电角度还需考虑极对数。负号表示反向。串口留空按输出端固定计算，无法监测滑移。双端时请按所选角度来源设置倍率。扣零只影响控制与分析，过矩始终使用原始扭矩。"
+    },
+    {
+      "title": "保护与中止",
+      "keys": [ "current", "trip", "travel", "age", "tracking" ],
+      "summary": "限流 {current} A · 扭矩达到 ±{trip} N·m 中止 · 偏转 {travel}°（0 不限，仅双端） · 延迟上限 {age} ms",
+      "save": true,
+      "help": "反馈超龄中止。单次周期超时记告警，连续超时累计达到 500 ms 中止。预检供参考。板卡独立保护见运行前核对。"
+    },
+    {
+      "title": "控制器整定",
+      "keys": [ "ff", "kp", "ki", "integral", "dead", "slew" ],
+      "summary": "仅调试时修改",
+      "save": true,
+      "help": "前馈系数用目标扭矩估算电流，PI 根据扭矩传感器反馈修正。日常沿用已验证的台架设置。示例值来自小台架，换电机后请重新核对。"
+    }
+  ]
+}

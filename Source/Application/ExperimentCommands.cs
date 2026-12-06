@@ -10,12 +10,15 @@ namespace MotorWorkbench
         {
             var input=new ExperimentInput(request);
             bool simulate=ModernRequest.Bool(request,"simulate",true);
+            TrialRun run;
             switch(input.Definition.operation)
             {
-                case "plan": return new ModernTrialExecutor(RecipeExpansion.Expand(input,simulate),true);
-                case "signed-triangle": return new TorqueCycleRun(input,simulate);
+                case "plan": run=new ModernTrialExecutor(RecipeExpansion.Expand(input,simulate),true); break;
+                case "signed-triangle": run=new TorqueCycleRun(input,simulate); break;
                 default: throw new ArgumentException("不支持的试验动作 · "+input.Definition.operation);
             }
+            run.Package=input.Definition;
+            return run;
         }
     }
 }

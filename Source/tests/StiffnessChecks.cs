@@ -39,7 +39,9 @@ namespace MotorWorkbench
                 }
             }
             Console.WriteLine("PASS signed stiffness fits, formal cycle selection and spread");
+            PlatformChecks.Run();
             ExercisePackage();
+            ExercisePackage("backlash");
             ExercisePackage("load-sweep");
             // A third package is discovered from disk with a different ID and a different load sequence.
             var copy=ExperimentCatalog.List().Single(d=>d.id=="load-sweep");
@@ -53,15 +55,49 @@ namespace MotorWorkbench
             {
                 File.WriteAllText(file,new JavaScriptSerializer().Serialize(copy));
                 ExercisePackage(copy.id);
+                string script=Path.Combine(dir,"analyze.py");
+                try
+                {
+                    copy.analysis="script:analyze.py";
+                    File.WriteAllText(file,new JavaScriptSerializer().Serialize(copy));
+                    File.WriteAllText(script,@"import sys,json,pathlib
+p=lambda key:pathlib.Path(sys.argv[sys.argv.index(key)+1])
+assert p('--csv').stat().st_size and json.loads(p('--meta').read_text(encoding='utf-8-sig'))
+out=p('--out')
+(out/'metrics.json').write_text(json.dumps(dict(summary='fresh external analysis')))
+(out/'report.html').write_text('<body>fresh external report</body>')");
+                    ExercisePackage(copy.id);
+                    File.WriteAllText(script,"import sys;sys.exit('intentional failure')");
+                    ExercisePackage(copy.id,"intentional failure");
+                    copy.analysisTimeoutSeconds=1;
+                    File.WriteAllText(file,new JavaScriptSerializer().Serialize(copy));
+                    File.WriteAllText(script,"import time;time.sleep(30)");
+                    ExercisePackage(copy.id,"超时");
+                    string python=Environment.GetEnvironmentVariable("MWB_PYTHON");
+                    try
+                    {
+                        Environment.SetEnvironmentVariable("MWB_PYTHON",Path.Combine(dir,"missing.exe"));
+                        ExercisePackage(copy.id,"Win32Exception");
+                    }
+                    finally { Environment.SetEnvironmentVariable("MWB_PYTHON",python); }
+                    copy.analysis="none";
+                    File.WriteAllText(file,new JavaScriptSerializer().Serialize(copy));
+                    ExercisePackage(copy.id);
+                    copy.analysis="script:../escape.py";
+                    File.WriteAllText(file,new JavaScriptSerializer().Serialize(copy));
+                    try { ExercisePackage(copy.id); throw new Exception("path escape accepted"); }
+                    catch(InvalidDataException) {}
+                }
+                finally { File.Delete(script); }
             }
             finally { File.Delete(file); Directory.Delete(dir); }
         }
-        static void ExercisePackage(string id="stiffness")
+        static void ExercisePackage(string id="stiffness",string failure=null)
         {
             var d=ExperimentCatalog.List().Single(x=>x.id==id);
             var values=d.parameters.ToDictionary(p=>(string)p[0],p=>p[3]);
             if(id=="stiffness") { values["period"]=6; values["warm"]=1; values["slew"]=20; }
-            else { values["hold"]=.4; values["window"]=.2; if(id=="load-sweep") values["loads"]="0.5,1"; }
+            else if(d.operation=="plan") { values["hold"]=.4; values["window"]=.2; if(id=="load-sweep") values["loads"]="0.5,1"; }
             var req=new Dictionary<string,object>{{"values",values},{"id",d.id},{"digest",d.digest},{"simulate",true}};
             var json=new JavaScriptSerializer();
             using(var session=new ModernWorkbenchSession("test"))
@@ -73,6 +109,25 @@ namespace MotorWorkbench
                     var state=json.Deserialize<Dictionary<string,object>>(json.Serialize(session.Snapshot()));
                     if(!(bool)state["running"])
                     {
+                        if(d.analysis=="none" || ExternalScriptAnalyzer.IsScript(d.analysis))
+                        {
+                            string folder=(string)state["archivePath"];
+                            if(!(bool)state["stopConfirmed"] || !File.Exists(Path.Combine(folder,"measurement.csv"))) throw new Exception(json.Serialize(state));
+                            if(failure!=null)
+                            {
+                                if((bool)state["hasReport"] || !File.ReadAllText(Path.Combine(folder,"analysis-error.txt")).Contains(failure)) throw new Exception("stderr");
+                            }
+                            else if(d.analysis!="none")
+                            {
+                                string expected=id=="backlash"?"10 圈平均峰间角差":"fresh external";
+                                if(!File.Exists(Path.Combine(folder,"analysis","metrics.json")) || !(bool)state["hasReport"] ||
+                                    !System.Text.Encoding.UTF8.GetString(session.ReadReport()).Contains(expected) ||
+                                    !state["analysisStatus"].ToString().Contains(expected)) throw new Exception(json.Serialize(state));
+                            }
+                            else if((bool)state["hasReport"]) throw new Exception("none generated report");
+                            Console.WriteLine("PASS "+id+" "+d.analysis+" failure="+failure);
+                            return;
+                        }
                         if(!(bool)state["hasReport"] || !(bool)state["stopConfirmed"] || session.ReadReport().Length<1000)
                             throw new Exception("package failed "+json.Serialize(state));
                         if(d.operation=="plan" && !(state["analysisStatus"]+"").Contains(id=="load-sweep"?"共 2 点":"共 3 点"))

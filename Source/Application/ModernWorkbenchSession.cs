@@ -29,8 +29,17 @@ namespace MotorWorkbench
         string status = "就绪 · 请选择串口或虚拟 H723 板卡连接", lastError = "";
         BoardStopResult lastStop = BoardStopResult.NotStarted;
         string motionBlock = "";
-        string verifiedSetup;
-        AutomationGrant grant;
+        SessionEnvelope envelope;
+        void Revoke()
+        {
+            if(envelope!=null) envelope.Revoke();
+            if(board!=null) board.OnControlLost(null);
+            envelope=null;
+        }
+        void RefreshEnvelope()
+        {
+            if(envelope!=null && (!envelope.Valid || board==null)) Revoke();
+        }
         string runId = "";
         BoardActivityCoordinator.Lease active;
         Activity activity;
@@ -59,12 +68,13 @@ namespace MotorWorkbench
             var ports = AvailablePorts();
             lock (gate)
             {
+                RefreshEnvelope();
                 var p = trial == null ? new RunProgress() : trial.Snapshot();
                 var c = calibration.Snapshot();
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, version = "2.0.0", url, connected = board != null, transport, port = portName, ports,
+                    ok = true, envelope, version = "2.1.0", url, connected = board != null, transport, port = portName, ports,
                     connectionId = board == null ? (long?)null : connectionId,
                     bootId = board == null ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,
@@ -113,7 +123,7 @@ namespace MotorWorkbench
             lock (connectionGate)
             {
                 H723Connection previous;
-                lock (gate) { transitioning = true; previous = board; grant = null; verifiedSetup = null; }
+                lock (gate) { transitioning = true; previous = board; Revoke(); }
                 try
                 {
                     var result = coordinator.StopAndWait(previous);
@@ -164,7 +174,7 @@ namespace MotorWorkbench
             lock (connectionGate)
             {
                 H723Connection current;
-                lock (gate) { transitioning = true; current = board; grant = null; verifiedSetup = null; }
+                lock (gate) { transitioning = true; current = board; Revoke(); }
                 try
                 {
                     var result = coordinator.StopAndWait(current);
@@ -194,9 +204,7 @@ namespace MotorWorkbench
             if (!preview && motionBlock.Length != 0) throw new InvalidOperationException(motionBlock);
             var lease = Acquire(!preview, !preview);
             active = lease;
-            grant = null;
             if (kind == Activity.Trial) runId = Guid.NewGuid().ToString("N");
-            else verifiedSetup = null;
             activity = kind;
             lastError = "";
             lastStop = BoardStopResult.NotStarted;
@@ -225,8 +233,7 @@ namespace MotorWorkbench
                 if (result.Confirmed && ReferenceEquals(lease.Board, board)) motionBlock = "";
                 if (activity == Activity.Calibration && (error != null || lease.Token.IsCancellationRequested))
                     calibration.Finish(error == null ? message : message + " · " + error);
-                if (activity == Activity.Trial && result.Confirmed && error == null && !lease.Token.IsCancellationRequested && !transitioning)
-                    verifiedSetup = trial.QualifiedSetup;
+                if(result.State==BoardStopState.Unconfirmed) Revoke();
                 active = null;
                 activity = Activity.None;
                 SetStatus(message, result, error);
@@ -361,6 +368,7 @@ namespace MotorWorkbench
                 Thread.Sleep(40);
                 lock (gate)
                 {
+                    RefreshEnvelope();
                     if (board == null || activity == Activity.Trial || activity == Activity.Calibration) continue;
                     var sample = board.Latest;
                     if (sample.HasValue)
@@ -378,35 +386,51 @@ namespace MotorWorkbench
             return File.ReadAllBytes(path);
         }
 
-        void CheckConnection(Dictionary<string,object> request)
-        {
-            if (board == null || board.IsVirtual || !Request.Bool(request,"engineerConfirmed",false) ||
-                Request.Str(request,"connectionId","") != connectionId.ToString())
-                throw new InvalidOperationException("请连接实际板卡并核对样品、方向、工装和停止条件。");
-        }
-
         internal object Grant(Dictionary<string,object> request)
         {
-            lock (gate)
+            lock(gate)
             {
-                grant=null;
-                if (Request.Bool(request,"revoke",false)) return new {ok=true};
-                CheckConnection(request);
-                if (Request.Bool(request,"simulate",true)) throw new ArgumentException("仅实机需要授权");
-                var input=new ExperimentInput(request);
-                grant=new AutomationGrant(request,WithBoard((b,id)=>TrialRun.SettingsKey(b.ReadParams())));
-                return grant.Receipt(input.Fingerprint);
+                if(Request.Bool(request,"revoke",false)) Revoke();
+                else
+                {
+                    if(board==null || transitioning) throw new InvalidOperationException("请先连接板卡");
+                    var next=new SessionEnvelope(request);
+                    Revoke();
+                    board.OnControlLost(next.Revoke);
+                    envelope=next;
+                }
+                return new {ok=true,envelope};
             }
         }
 
-        internal object UseGrant(Dictionary<string,object> request)
+        internal object ConnectAutomation(Dictionary<string,object> request,SessionEnvelope startup)
         {
-            lock (gate)
+            string port=Request.Str(request,"port","").Trim();
+            if(port=="") throw new ArgumentException("请指定板卡串口或 virtual");
+            lock(connectionGate)
             {
-                if (grant==null) throw new InvalidOperationException("缺少有效授权，请在试验库重新授权。");
-                var approved=grant.Consume(Request.Str(request,"token",""));
-                grant=null;
-                return Experiment(approved,false);
+                lock(gate) if(board!=null && (board.IsVirtual?port=="virtual":portName==port)) return Snapshot();
+                if(startup!=null) startup.Require();
+                request["transport"]=port=="virtual"?"h723-virtual":"h723";
+                HandleConnect(request);
+                lock(gate)
+                {
+                    if(startup!=null) { startup.Require(); board.OnControlLost(startup.Revoke); envelope=startup; }
+                    return Snapshot();
+                }
+            }
+        }
+
+        internal object StartAutomation(Dictionary<string,object> request)
+        {
+            lock(gate)
+            {
+                RefreshEnvelope();
+                if(envelope==null) throw new InvalidOperationException("自动化托管未开启、已到期或已撤销");
+                request["simulate"]=false;
+                var run=ExperimentCommands.Compile(request);
+                run.Envelope=envelope;
+                return Submit(run);
             }
         }
 
@@ -422,16 +446,15 @@ namespace MotorWorkbench
                 using (var demo=H723Connection.OpenVirtual(5,true))
                 {
                     TrialRun.ConfigureVirtualBrake(demo,false);
-                    return new {ok=true,review=run.Review(demo,demo.ReadParams(),null)};
+                    return new {ok=true,review=run.Review(demo,demo.ReadParams())};
                 }
             }
             return WithBoard((b,id)=>{
                 var settings=b.ReadParams();
                 lock (gate)
                 {
-                    var review=run.Review(b,settings,verifiedSetup);
+                    var review=run.Review(b,settings);
                     if (motionBlock.Length!=0) review.errors.Add(motionBlock);
-                    if (package && b.IsVirtual) review.errors.Add("当前连接为虚拟板，请选择演练或连接实际板卡");
                     return new {ok=true,connectionId=id,review};
                 }
             });
@@ -440,29 +463,43 @@ namespace MotorWorkbench
         internal object Experiment(Dictionary<string,object> request,bool inspect)
         {
             var run=ExperimentCommands.Compile(request);
-            if (inspect) return Inspect(run,true);
+            if (inspect)
+            {
+                if(!run.Preview && Request.Bool(request,"automation",false))
+                {
+                    lock(gate)
+                    {
+                        RefreshEnvelope();
+                        run.Envelope=envelope;
+                    }
+                }
+                return Inspect(run,true);
+            }
             lock (gate)
             {
-                if (!run.Preview) CheckConnection(request);
-                return Submit(run,Request.Str(request,"approvedSettings",""));
+                if(!run.Preview && (board==null || board.IsVirtual ||
+                    (request.ContainsKey("connectionId") && Request.Str(request,"connectionId","")!=connectionId.ToString())))
+                    throw new InvalidOperationException("请连接所选实机板卡，或切换到离线演练");
+                return Submit(run);
             }
         }
 
         public object HandleRunStart(Dictionary<string,object> request)
         {
-            return Submit(new ModernTrialExecutor(request,false),"");
+            return Submit(new ModernTrialExecutor(request,false));
         }
 
-        object Submit(TrialRun run,string approved)
+        object Submit(TrialRun run)
         {
             lock (gate)
             {
+                if(!run.Preview && run.Package!=null)
+                    WithBoard((b,key)=>{run.Review(b,b.ReadParams()).Require(); return true;});
                 var lease=Start(Activity.Trial,"试验准备中",run.Preview);
-                string id=runId, previous=verifiedSetup;
-                verifiedSetup=null;
+                string id=runId;
                 trial=run;
                 Journal.Begin(activePreset,run.Preview ? "离线演练 · 虚拟 H723" : portName);
-                Task.Run(()=>RunWorker(lease,()=>run.Run(lease,Journal,id,previous,approved),
+                Task.Run(()=>RunWorker(lease,()=>run.Run(lease,Journal,id),
                     "试验已停止","试验异常停止",run.Release,
                     (stop,message,error)=>run.Finish(stop,message,error,lease.Token)));
                 return new {ok=true,runId=id,totalS=Math.Round(run.Snapshot().TotalS,2)};

@@ -69,6 +69,7 @@ export interface AppState extends StopOutcome {
   lastError: string;
   motionBlock?: string;
   archivePath?: string;
+  envelope?: {maxTorqueNm:number;maxCurrentA:number;maxVoltageV:number;expiresUtc:string}|null;
   analysisStatus?: string;
   hasReport?: boolean;
   latest: Sample | null;

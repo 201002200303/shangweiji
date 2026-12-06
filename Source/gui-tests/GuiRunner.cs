@@ -21,7 +21,7 @@ internal static class GuiRunner
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     static readonly List<string> Results = new List<string>();
     static readonly List<string> Shots = new List<string>();
-    const string Version = "2.0.0";
+    const string Version = "2.1.0";
     const string FirmwareVersion = "2.4.3";
     const int Port = 18921;
     static string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
@@ -166,7 +166,6 @@ internal static class GuiRunner
             Pass("T12 新版界面显示生效限制");
             page.ClickButton("试验库",false);
             page.WaitFor("(() => {const s=document.querySelector('select[aria-label=试验包]');if(!s||s.disabled||!s.querySelector('option[value=stiffness]'))return false;s.value='stiffness';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()","stiffness package");
-            page.WaitFor("document.querySelector('select[aria-label=试验阶段]')?.value==='check'", "low-load selection");
             page.WaitFor("document.querySelectorAll('[data-primary] input').length===3 && document.querySelector('[data-param=ff]').closest('details').open===false","three routine fields, tuning collapsed");
             page.Evaluate("document.querySelector('button[title=切换浅色外观]')?.click();Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='知道了')?.click();true");
             Thread.Sleep(450);
@@ -183,18 +182,24 @@ internal static class GuiRunner
             page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=运行设备]');s.value='demo';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
             page.WaitFor("!document.querySelector('[data-param=port]')","no physical port in simulation");
             Pass("T13 日常三项输入、接线设置保存与恢复，演练免填串口");
-            page.ClickButton("核对参数与限制",false);
-            page.ClickButton("启动演练",false);
+            page.ClickButton("先跑低载预检",false);
             page.WaitFor("document.body.innerText.includes('保存最近一次运行报告')", "virtual stiffness report",30000);
             Thread.Sleep(300);
             page.Capture(outDir,"08_stiffness.png","试验库 · 低载合成演练");
-            page.ClickButton("查看最近一次运行报告",false);
             page.WaitFor("document.querySelector('iframe[title=运行报告]')?.srcdoc.includes('单圈无法评价') === true","single-cycle report with no repeatability claim");
 
             page.Evaluate("document.querySelector('iframe[title=运行报告]').scrollIntoView();true");
             Thread.Sleep(350);
             page.Capture(outDir,"09_stiffness_report.png","合成演练 · 刚度报告与曲线");
             Pass("T14 双向刚度演练生成报告");
+            page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=试验包]');s.value='backlash';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+            page.WaitFor("document.querySelector('[data-param=rated]')!=null && !document.querySelector('[data-param=rated]').closest('section').parentElement.querySelector('input[type=checkbox]')","direct start without confirmation");
+            page.ClickButton("启动演练",false);
+            page.WaitFor("document.querySelector('iframe[title=运行报告]')?.srcdoc.includes('10 圈平均峰间角差')===true","Python backlash report",40000);
+            page.Evaluate("document.querySelector('iframe[title=运行报告]').scrollIntoView();true");
+            Thread.Sleep(450);
+            page.Capture(outDir,"11_backlash.png","背隙 · Python 逐圈报告");
+            Pass("外部脚本 · 无勾选、无预检直接运行十圈并显示报告");
             PostJson("/api/run/start", Json.Serialize(new {previewOnly=true,steps=new[]{
                 new {mode="sine_stall",durationS=4,sineStallPeakNm=20,sineStallPeriodS=4,stallLockV=6,stallMaxCurrentA=5}
             }}));

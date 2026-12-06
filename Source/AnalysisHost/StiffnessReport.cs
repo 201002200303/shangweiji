@@ -60,15 +60,20 @@ namespace MotorWorkbench
             return sb.Append("</svg>").ToString();
         }
 
-        internal static string Save(string folder,string source,IList<StiffnessPoint> rows,double peak,double period,out StiffnessAnalysis result)
+        internal static void WriteCsv(string folder,IList<StiffnessPoint> rows)
         {
             Directory.CreateDirectory(folder);
             using(var w=new StreamWriter(Path.Combine(folder,"measurement.csv"),false,Encoding.UTF8))
             {
-                w.WriteLine("time_s,cycle,is_formal,phase_s,target_nm,dyn200_nm,theta_i_deg,theta_o_deg,theta_g_arcmin");
+                w.WriteLine("time_s,cycle,is_formal,phase_s,target_nm,dyn200_nm,theta_i_deg,theta_o_deg,theta_g_arcmin,torque0,corrected_nm");
                 foreach(var p in rows)
-                    w.WriteLine(string.Join(",",new[]{p.time,p.cycle,p.formal?1:0,p.phase,p.target,p.measured,p.rotor,p.flange,p.twist}.Select(x=>x.ToString("R",Inv))));
+                    w.WriteLine(string.Join(",",new[]{p.time,p.cycle,p.formal?1:0,p.phase,p.target,p.raw,p.rotor,p.flange,p.twist,p.torque0,p.measured}.Select(x=>x.ToString("R",Inv))));
             }
+        }
+
+        internal static string Save(string folder,string source,IList<StiffnessPoint> rows,double peak,double period,out StiffnessAnalysis result)
+        {
+            WriteCsv(folder,rows);
             var a=StiffnessAnalysis.Compute(rows,peak,period);
             result=a;
             File.WriteAllText(Path.Combine(folder,"metrics.json"),new JavaScriptSerializer().Serialize(a),Encoding.UTF8);

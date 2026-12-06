@@ -1,14 +1,16 @@
 {
   "schema": 1,
   "id": "stiffness",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "name": "双向准静态刚度",
   "description": "测量加载时减速器两端的相对扭转，分别计算正向和负向刚度。",
   "operation": "signed-triangle",
   "analysis": "torsion-ols-v1",
   "parameters": [
     [ "sample", "样品编号", "", "" ],
-    [ "port", "输出端编码器串口", "", "" ],
+    [ "port", "辅助编码器串口（可选）", "", "" ],
+    [ "vescMode", "辅助角度来源", "", 1 ],
+    [ "zeroOffsetMode", "扭矩零点", "", "none" ],
     [ "peak", "正式峰值扭矩", "N·m", 12 ],
     [ "checkPeak", "预检峰值", "N·m", 3 ],
     [ "checkPeriod", "预检周期", "s", 16 ],
@@ -18,10 +20,10 @@
     [ "volts", "制动器电压", "V", 6.5 ],
     [ "current", "相电流幅值上限", "A", 8 ],
     [ "trip", "实测扭矩中止幅值", "N·m", 16 ],
-    [ "travel", "输出端最大偏转", "°", 1 ],
+    [ "travel", "辅助角偏转上限（0 不限）", "°", 0 ],
     [ "age", "反馈最长允许延迟", "ms", 250 ],
     [ "scale", "电机角折算系数", "", 1 ],
-    [ "flangeScale", "输出端角度系数", "", 1 ],
+    [ "flangeScale", "辅助角折算系数", "", 1 ],
     [ "ff", "电流前馈系数", "A/(N·m)", 0.39 ],
     [ "kp", "比例增益", "A/(N·m)", 0.14 ],
     [ "ki", "积分增益", "A/(N·m·s)", 0.65 ],
@@ -43,18 +45,18 @@
     },
     {
       "title": "台架与测角",
-      "keys": [ "port", "volts", "scale", "flangeScale" ],
-      "summary": "制动 {volts} V · 电机侧 ×{scale} · 输出端 ×{flangeScale}",
+      "keys": [ "port", "vescMode", "zeroOffsetMode", "volts", "scale", "flangeScale" ],
+      "summary": "制动 {volts} V · 电机侧 ×{scale} · 辅助角 ×{flangeScale}",
       "save": true,
       "serial": "port",
-      "help": "板卡从电机读取角度，第二个编码器测输出轴实际转动。两者折算到输出侧后相减得到扭转角。若电机已给出输出侧角度，系数填 1。转子机械角按减速比折算，电角度还需考虑极对数。负号表示反向。第二路采用 VESC mode=1，需确认实际接线和方向。"
+      "help": "板卡从电机读取角度，第二个编码器测输出轴实际转动。两者折算到输出侧后相减得到扭转角。若电机已给出输出侧角度，系数填 1。转子机械角按减速比折算，电角度还需考虑极对数。负号表示反向。串口留空按输出端固定计算，无法监测滑移。双端时请按所选角度来源设置倍率。扣零只影响控制与分析，过矩始终使用原始扭矩。"
     },
     {
       "title": "保护与中止",
       "keys": [ "current", "trip", "travel", "age", "tracking" ],
-      "summary": "限流 {current} A · 扭矩达到 ±{trip} N·m 或偏转超过 {travel}° 中止 · 延迟上限 {age} ms",
+      "summary": "限流 {current} A · 扭矩达到 ±{trip} N·m 中止 · 偏转 {travel}°（0 不限，仅双端） · 延迟上限 {age} ms",
       "save": true,
-      "help": "反馈或控制间隔超过设定时间也会中止。预检误差决定能否进入正式试验。板卡独立保护见运行前核对。"
+      "help": "反馈超龄中止。单次周期超时记告警，连续超时累计达到 500 ms 中止。预检供参考。板卡独立保护见运行前核对。"
     },
     {
       "title": "控制器整定",

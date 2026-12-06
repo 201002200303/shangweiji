@@ -22,9 +22,21 @@ foreach ($p in $d.parameters) { $v[$p[0]] = $p[3] }
 
 MCP 客户端选择 stdio，命令 python，参数依次为脚本绝对路径、--port、实际端口、mcp。支持 [2025-06-18 初始化](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle) 和 [工具列举与调用](https://modelcontextprotocol.io/specification/2025-06-18/server/tools)。将 encos-bench 目录交给支持 Skill 的客户端。未安装外部服务。目录中的 test_adapter.py 接受 EXE 路径，测试无窗口宿主和本机 stdio。
 
-桌面实机须由工程师核对、签发一次凭据，5 分钟内使用 start_approved。低载和正式运行分别授权。不要把凭据放到外部模型、共享日志或命令行历史。可由本地操作者直接运行命令输入。超时先查 status，停止用 stop 加本次 runId，确认 stopResult 和现场机械状态。桌面也可直接停止。
+桌面在试验库开启托管。无窗口默认离线。下例显式允许实机，启动本身不会打开串口。请按现场修改上限。示例连接 virtual，实机时替换为指定 COM 口。
 
-仅在可信本机使用。回环地址、浏览器来源检查、一次性计划授权可以减少误操作。桌面原生 HTTP 接口信任本机进程，不能隔离恶意本地程序。不要转发端口或给不可信工具通用 HTTP、Shell 或串口权限。无窗口宿主拒绝连接实机与签发授权。
+```powershell
+.\MotorWorkbench.exe --headless --port=49152 --allow-physical --max-torque=20 --max-current=15 --max-voltage=10 --ttl-minutes=60
+# 在另一个终端运行
+python Automation/mwb.py --port 49152 connect virtual
+python Automation/mwb.py --port 49152 start plan.json
+python Automation/mwb.py --port 49152 stop $runId
+```
+
+start 在当前连接执行，忽略计划中的 simulate 标志。离线请调用 simulate。review 时将 simulate 设为 false 可核对当前板卡与生效包络。checkOnly 控制低载或正式流程。status 返回 envelope、runId、stopResult、analysisStatus 和 archivePath。报告由 GET /api/experiments/report 下载。analyze 用于历史刚度 CSV，脚本包在采集封存后自动分析。
+
+无头须提供正扭矩、电流上限。电压默认 10 V，时效默认从启动起 60 分钟。托管绑定连接，断连、撤销、到期或急停后失效，无头重新授权需重启。保持宿主标准输入打开，结束试验后回车关闭。POST /api/estop 可急停并撤销。包络在下发时复核，撤销后停止后续给定。现场仍需核对 Idle 与机械状态。电流、电压同时受板卡读回限制。无法独立设置输出的板端闭环按板卡上限核对，动态寻压在发送前核对实际电压。
+
+仅供可信本机使用。桌面原生 HTTP 接口信任本地进程，包络约束 automation/start，桌面操作接口仍由工程师使用。不要转发端口。Python 脚本具有本机用户权限。
 
 ## 原始帧回放
 

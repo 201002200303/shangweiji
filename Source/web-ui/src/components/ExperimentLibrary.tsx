@@ -4,7 +4,7 @@ import {req} from '../api';
 
 type Section={title:string;keys:string[];summary:string;help?:string;save?:boolean;serial?:string};
 type Definition = {
-  previewText?:string;runText?:string;sections?:Section[];hasPrecheck:boolean;canReanalyze:boolean;
+  ratedFraction?:number; analysis:string; previewText?:string;runText?:string;sections?:Section[];hasPrecheck:boolean;canReanalyze:boolean;
   id:string; name:string; description:string; version:string; digest:string; operation:string;
   parameters:[string,string,string,number|string][]; stages:string[];
 };
@@ -18,59 +18,67 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
   const [folder,setFolder]=useState('');
   const [pkg,setPkg]=useState<Definition>();
   const [values,setValues]=useState<Record<string,string>>({});
-  const [simulate,setSimulate]=useState(true);
-  const [checkOnly,setCheck]=useState(true);
-  const [confirmed,setConfirmed]=useState(false);
-  const [previous,setPrevious]=useState<string[]>();
+  const [simulate,setSimulate]=useState(!state.connected||state.transport==='h723-virtual');
   const [review,setReview]=useState<Review>();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [history,setHistory]=useState<{folder:string;html:string}>();
   const [report,setReport]=useState<{path?:string;html:string}>();
   const [source,setSource]=useState('试验包示例');
-  const [permit,setPermit]=useState('');
-  const revoke=async()=>{await post('grant',{revoke:true});setPermit('');};
+  const [limits,setLimits]=useState({maxTorqueNm:'',maxCurrentA:'',maxVoltageV:'10',ttlMinutes:'60'});
   const active=state.running||state.debugging||state.calibrating;
-  const invalidate=()=>{
-    if(permit) void revoke().catch(e=>setError('撤销失败，请核对连接 · '+e.message));
-    setReview(undefined);setConfirmed(false);setError('');
-  };
+  const edited=()=>{setReview(undefined);setError('');};
   const choose=(d:Definition)=>{
     setPkg(d);setValues(Object.fromEntries(d.parameters.map(([key,,,v])=>[key,String(v)])));
-    setHistory(undefined);setSource('试验包示例');setCheck(d.hasPrecheck);setSimulate(true);invalidate();
+    setHistory(undefined);setSource('试验包示例');edited();
   };
   const load=()=>req<{packages:Definition[];folder:string}>('/api/experiments').then(r=>{
-    setList(r.packages);setFolder(r.folder);if(r.packages.length) choose(r.packages[0]);
+    setList(r.packages);setFolder(r.folder);if(r.packages.length) choose(r.packages.find(d=>d.id===(pkg?.id??'stiffness'))??r.packages[0]);
   }).catch(e=>setError(e.message));
   useEffect(()=>{void load();},[]);
-  useEffect(()=>{invalidate();},[state.connectionId,state.bootId]);
-  const payload={id:pkg?.id,digest:pkg?.digest,values,simulate,checkOnly,connectionId:state.connectionId,engineerConfirmed:confirmed};
+  useEffect(()=>{edited();setSimulate(!state.connected||state.transport==='h723-virtual');},[state.connectionId,state.bootId]);
+  useEffect(()=>{
+    let current=true;
+    setReport(undefined);
+    if(state.hasReport) fetch('/api/experiments/report').then(async res=>{
+      if(!res.ok)throw Error(await res.text());
+      const html=await res.text();
+      if(current)setReport({path:state.archivePath,html});
+    }).catch(e=>{if(current)setError(e.message);});
+    return ()=>{current=false;};
+  },[state.hasReport,state.archivePath]);
+  const payload={id:pkg?.id,digest:pkg?.digest,values,simulate,checkOnly:false,connectionId:state.connectionId};
   async function perform(action:()=>Promise<void>){
     setBusy(true);setError('');
     try{await action();}catch(e){setError(String(e));}finally{setBusy(false);}
   }
-  const check=()=>perform(async()=>{invalidate();setReview((await post<{review:Review}>('review',payload)).review);});
-  const start=()=>perform(async()=>{await post('start',payload);setPrevious(review?.details);invalidate();});
+  const check=()=>perform(async()=>{edited();setReview((await post<{review:Review}>('review',payload)).review);});
+  const start=(checkOnly=false)=>perform(async()=>{setReview(undefined);await post('start',{...payload,checkOnly});});
   const sections=pkg?.sections??[];
   const savedKeys=sections.filter(s=>s.save).flatMap(s=>s.keys);
   const setup=(save:boolean)=>perform(async()=>{
     const selected=Object.fromEntries(savedKeys.map(k=>[k,values[k]]));
     const data=await post<{values:Record<string,string>}>('setup',{digest:pkg!.digest,values:save?selected:undefined});
     if(!savedKeys.every(k=>typeof data.values[k]==='string'))throw Error('本机还没有保存这版试验包的台架设置。');
-    invalidate();
+    edited();
     setValues({...values,...Object.fromEntries(savedKeys.map(k=>[k,data.values[k]]))});
     setSource(save?'已保存到本机':'已载入本机设置');
   });
-  const summary=(s:string)=>s.replace(/\{(\w+)\}/g,(_,k)=>values[k]||'待填');
+  const summary=(s:string)=>s.replace(/\{(\w+)\}/g,(_,k)=>k==='peak'&&pkg?.ratedFraction?String(Number((Number(values.rated)*pkg.ratedFraction).toPrecision(6))):values[k]||'待填');
   const field=([key,label,unit,v]:Definition['parameters'][number])=>{
     const serial=sections.some(s=>s.serial===key);
     if(serial&&simulate)return null;
+    const options=key==='vescMode'?[['1','输出轴机械角'],['2','转子电角度'],['4','电机折算角']]:
+      key==='zeroOffsetMode'?[['none','使用原始扭矩'],['subtractLockedZero','扣除锁紧后零点']]:null;
+    if(options)return <label key={key}>{label}<select data-param={key} className="studio-input block w-full mt-2 p-2"
+      value={values[key]} onChange={e=>{edited();setSource('已手动修改');setValues({...values,[key]:e.target.value});}}>
+      {options.map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>;
     return <label key={key} className="block text-sm min-w-0">{label}
       <span className="ml-1 text-xs opacity-70">{unit}</span>
-      <input aria-label={label} data-param={key} list={serial?'encoder-ports':undefined} placeholder={serial?'选择或输入串口':typeof v==='string'?(simulate?'演练可留空':'请输入'):undefined}
+      <input aria-label={label} data-param={key} list={serial?'encoder-ports':undefined} placeholder={serial?'留空使用单端测角':typeof v==='string'?(simulate?'演练可留空':'请输入'):undefined}
         className="studio-input block mt-2 w-full px-3 py-2 text-base tabular-nums" value={values[key]??''}
         inputMode={typeof v==='number'?'decimal':'text'} onChange={e=>{
-          invalidate();if(savedKeys.includes(key))setSource('已手动修改');
+          edited();if(savedKeys.includes(key))setSource('已手动修改');
           setValues({...values,[key]:e.target.value});
         }}/>
     </label>;
@@ -99,7 +107,7 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
             {sections.map(s=><details key={s.title+(s.serial?String(simulate):"")} open={!!s.serial&&!simulate} className="border-t pt-3" style={{borderColor:'var(--hairline, #8884)'}}>
               <summary className="cursor-pointer leading-7"><strong className="inline-block min-w-[6em]">{s.title}</strong>
                 <span className="text-[13px] opacity-80">{summary(s.summary)}</span>
-                {s.serial&&!simulate&&<span className="ml-2 font-medium">{values[s.serial]||'请选择输出端编码器串口'}</span>}
+                {s.serial&&!simulate&&<span className="ml-2 font-medium">{values[s.serial]||'单端 · 假定输出固定'}</span>}
               </summary>
               {s.help&&<p className="my-3 text-xs leading-5 opacity-80">{s.help}</p>}
               <div className="grid sm:grid-cols-2 gap-4 mt-3">{pkg.parameters.filter(([k])=>s.keys.includes(k)).map(field)}</div>
@@ -109,7 +117,7 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
               <div className="flex flex-wrap gap-2">
                 <button className={button} onClick={()=>setup(false)}>载入本机设置</button>
                 <button className={button} title="切换实机模式后可保存接线、保护与整定值，不写板卡" onClick={()=>setup(true)}>保存台架设置</button>
-                <button className={button} onClick={()=>{invalidate();setSource('试验包示例');setValues({...values,...Object.fromEntries(pkg.parameters.filter(([k])=>savedKeys.includes(k)).map(([k,,,v])=>[k,String(v)]))});}}>恢复示例</button>
+                <button className={button} onClick={()=>{edited();setSource('试验包示例');setValues({...values,...Object.fromEntries(pkg.parameters.filter(([k])=>savedKeys.includes(k)).map(([k,,,v])=>[k,String(v)]))});}}>恢复示例</button>
               </div>
             </div>}
           </fieldset>
@@ -119,46 +127,43 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
             <h3 className="font-semibold">运行与限制</h3>
             <fieldset disabled={active||busy} className="space-y-3">
               <select aria-label="运行设备" className="studio-input p-2 w-full" value={simulate?'demo':'board'}
-                onChange={e=>{invalidate();setSimulate(e.target.value==='demo');}}>
+                onChange={e=>{edited();setSimulate(e.target.value==='demo');}}>
                 <option value="demo">离线演练 · 不向实机发送指令</option>
                 <option value="board">台架设置与实机运行 · {state.connected?state.port:'尚未连接'}</option>
               </select>
-              {pkg.hasPrecheck&&<select aria-label="试验阶段" className="studio-input p-2 w-full" value={checkOnly?'check':'full'}
-                onChange={e=>{invalidate();setCheck(e.target.value==='check');}}>
-                <option value="check">低载预检 · 单圈</option><option value="full">完整试验 · 预加载与正式记录</option>
-              </select>}
-              <p className="rounded-md border-l-4 border-teal-600 bg-teal-500/10 p-3 font-medium">{summary((checkOnly?pkg.previewText:pkg.runText)||pkg.name)}</p>
+              <p className="rounded-md border-l-4 border-teal-600 bg-teal-500/10 p-3 font-medium">{summary(pkg.runText||pkg.name)}</p>
+              {pkg.hasPrecheck&&<p className="text-xs">{values.port?.trim()?'双端测角 · 请核对辅助角的方向和倍率':'单端测角 · 假定输出端固定，无法检测滑移或执行辅助角偏转限制'}</p>}
               <p className="text-xs">{simulate?'使用虚拟板和合成数据，不占用实机。':'请核对当前样品、台架设置和板卡读回。'}</p>
-              <button className={button+' w-full py-2 font-medium'} onClick={check}>核对参数与限制</button>
+              <button className={button+' w-full py-2 font-medium'} onClick={check}>预检参数</button>
               {review&&<div className="space-y-2 text-xs">
                 {review.errors.map((s,i)=><p className="border-l-4 border-orange-500 pl-2" key={i}>{s}</p>)}
-                <p className="font-medium">{review.allowed?"已核对，见下方生效值":"请处理以上问题后重新核对"}</p>
+                <p className="font-medium">{review.allowed?"已核对，见下方生效值":"请修改以上参数"}</p>
                 {review.details.slice(0,2).map(line=><p key={line}>{line}</p>)}
                 <details open={!simulate}><summary className="cursor-pointer">全部保护及控制条件</summary>{review.details.slice(2).map((s,i)=><p key={i} className="my-2">{s}</p>)}</details>
               </div>}
-              {!simulate&&pkg.hasPrecheck&&<p className="text-xs">正式加载需同连接、同样品和同参数的低载预检通过，资格使用一次。更换实物请重新预检。</p>}
-              {!simulate&&<label className="block"><input type="checkbox" checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);if(!e.target.checked&&permit)void perform(revoke);}}/> 我已核对当前样品、通道方向、工程限值、工装及停止条件。正式加载前按本试验要求核对低载结果。当前版本的新增实机流程仍待台架验证。</label>}
-              <button className="w-full rounded-md bg-teal-700 text-white px-4 py-2 disabled:opacity-40"
-                disabled={!review?.allowed||(!simulate&&!confirmed)} onClick={start}>{simulate?'启动演练':'启动实机试验'}</button>
-              {!simulate&&<button className={button} disabled={!review?.allowed||!confirmed}
-                onClick={()=>perform(async()=>setPermit((await post<{token:string}>('grant',payload)).token))}>授权自动化执行本次计划一次</button>}
+              {pkg.analysis.startsWith('script:')&&<p className="text-xs">停机后运行本机 Python · {pkg.analysis.slice(7)}。请使用可信来源的试验包。</p>}
+              <button className="w-full rounded-md bg-teal-700 text-white px-4 py-2" onClick={()=>start()}>{simulate?'启动演练':'启动实机试验'}</button>
+              {pkg.hasPrecheck&&<div className="text-xs space-y-2">
+                <p>首次装夹建议检查方向和滑移。{summary(pkg.previewText||'')}</p>
+                <button className={button} onClick={()=>start(true)}>先跑低载预检</button>
+              </div>}
             </fieldset>
-            {permit&&<div className="break-all">一次性凭据，5 分钟内有效，使用或切换连接后失效。仅交给受信任的本机工具。
-              <code className="block">{permit}</code><button className={button} onClick={()=>perform(revoke)}>撤销</button></div>}
+            {state.envelope&&<div>托管中 · {state.envelope.maxTorqueNm} N·m / {state.envelope.maxCurrentA} A / {state.envelope.maxVoltageV} V · {new Date(state.envelope.expiresUtc).toLocaleString()} 到期
+              <button className={button} onClick={()=>perform(async()=>{await post('grant',{revoke:true});})}>撤销托管</button></div>}
+            <details><summary className="cursor-pointer">本机自动化托管</summary>
+              <p className="my-2 text-xs">允许本机工具连续启动包络内的试验。电流和电压取托管上限与板卡读回中的较小值。撤销或到期将停止正在托管的加载。</p>
+              <div className="grid grid-cols-2 gap-2">{(Object.keys(limits) as (keyof typeof limits)[]).map(k=>
+                <label key={k}>{{maxTorqueNm:'扭矩上限 N·m',maxCurrentA:'电流上限 A',maxVoltageV:'电压上限 V',ttlMinutes:'有效时间 min'}[k]}
+                  <input className="studio-input w-full p-2" value={limits[k]} onChange={e=>setLimits({...limits,[k]:e.target.value})}/></label>)}</div>
+              <button className={button} disabled={!state.connected||busy||active} onClick={()=>perform(async()=>{await post('grant',limits);})}>开启自动化托管</button>
+            </details>
           </section>
           <section style={panel} className="space-y-2 break-all">
             <h3 className="font-semibold">最近一次运行</h3>
             <p>{state.status}</p>
             {state.lastError&&<p role="alert" className="text-orange-500">{state.lastError}</p>}
-            {previous&&<details><summary className="cursor-pointer">本页上次提交前的限制快照（实际记录见对应运行目录）</summary>
-              {previous.map((s,i)=><p className="text-xs my-2" key={i}>{s}</p>)}</details>}
-            {state.running&&<p>{state.runElapsedS.toFixed(1)} / {state.runTotalS.toFixed(1)} s · 实测 {state.latest?.torque??'—'} N·m</p>}
             <p>{state.analysisStatus}</p><p className="text-xs opacity-70">{state.archivePath}</p>
-            {state.hasReport&&<button className={button} onClick={()=>perform(async()=>{
-              const res=await fetch('/api/experiments/report');
-              if(!res.ok)throw Error(await res.text());
-              setReport({path:state.archivePath,html:await res.text()});
-            })}>查看最近一次运行报告</button>}
+            {state.hasReport&&report?.path===state.archivePath&&report&&<iframe title="运行报告" sandbox="" className="w-full h-[520px] bg-white" srcDoc={report.html}/>}
             {state.hasReport&&<a className="inline-block ml-3 underline" href="/api/experiments/report" download>保存最近一次运行报告</a>}
           </section>
           {pkg.canReanalyze&&<details style={panel} className="space-y-2">
@@ -171,11 +176,10 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
           </details>}
         </div>
       </div>}
-      {state.hasReport&&report&&report.path===state.archivePath&&<iframe onLoad={e=>e.currentTarget.scrollIntoView({block:"nearest"})} title="运行报告" sandbox="" className="w-full h-[650px] bg-white" srcDoc={report.html}/>}
       {history&&<section style={panel}><p>复算结果 · {history.folder}</p>
         <iframe onLoad={e=>e.currentTarget.scrollIntoView({block:"nearest"})} title="历史复算报告" sandbox="" className="w-full h-[650px] bg-white" srcDoc={history.html}/>
       </section>}
-      <details className="text-xs break-all opacity-80"><summary className="cursor-pointer">自动化连接与试验包目录</summary>本机宿主 · {state.url}　试验包目录 · {folder} · 每个子目录放一份 manifest.json，加载时只解析已支持的声明。</details>
+      <details className="text-xs break-all opacity-80"><summary className="cursor-pointer">自动化连接与试验包目录</summary>本机宿主 · {state.url}　试验包目录 · {folder} · 每个子目录放一份 manifest.json，脚本以本机用户权限运行。</details>
     </div>
   </div>;
 }

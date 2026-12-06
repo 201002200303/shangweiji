@@ -1,7 +1,6 @@
 """MotorWorkbench local CLI and MCP stdio adapter. Python 3.9+, standard library."""
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -34,16 +33,20 @@ def invoke(port, name, args):
         return {k: state.get(k) for k in (
             "version", "connected", "port", "connectionId", "bootId", "firmware", "running",
             "runId", "status", "runElapsedS", "runTotalS", "lastError", "motionBlock",
-            "stopResult", "stopMessage", "archivePath", "analysisStatus")}
+            "stopResult", "stopMessage", "archivePath", "analysisStatus", "hasReport", "envelope")}
     if name == "packages":
         return call(port, "experiments")
     if name in ("review", "simulate"):
         plan = dict(args["plan"])
+        if name == "review":
+            plan["automation"] = True
         if name == "simulate":
             plan["simulate"] = True
         return call(port, "experiments/review" if name == "review" else "automation/simulate", plan)
-    if name == "start_approved":
-        return call(port, "automation/start", {"token": args["token"]})
+    if name == "connect":
+        return call(port, "automation/connect", {"port": args["device"]})
+    if name == "start":
+        return call(port, "automation/start", args["plan"])
     if name == "stop":
         return call(port, "automation/stop", {"runId": args["runId"]})
     if name == "analyze":
@@ -57,7 +60,8 @@ TOOLS = {
     "packages": ("List installed experiment definitions, parameter defaults and digests", {}),
     "review": ("Read-only preflight. Supply id, digest, values, checkOnly and simulate in plan", {"plan": "object"}),
     "simulate": ("Start an isolated virtual run only", {"plan": "object"}),
-    "start_approved": ("Consume one five-minute desktop permit for its exact physical plan", {"token": "string"}),
+    "connect": ("Connect the specified board serial port or virtual", {"device":"string"}),
+    "start": ("Run a package on the connected board within its active session envelope", {"plan":"object"}),
     "stop": ("Request stop of the specified running trial and return confirmation", {"runId": "string"}),
     "analyze": ("Reanalyze supplied paired CSV text without motion. Writes a new local report",
                 {"csv": "string", "peak": "number", "period": "number", "name": "string"}),
@@ -75,7 +79,7 @@ def rpc(port, request):
         supported = ("2025-06-18", "2025-03-26", "2024-11-05")
         version = params.get("protocolVersion")
         result = {"protocolVersion": version if version in supported else supported[0],
-                  "capabilities": {"tools": {}}, "serverInfo": {"name": "motorworkbench", "version": "1.0.0"}}
+                  "capabilities": {"tools": {}}, "serverInfo": {"name": "motorworkbench", "version": "2.1.0"}}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
@@ -111,9 +115,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, type=int)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("packages", "status", "mcp", "start_approved"):
+    for name in ("packages", "status", "mcp"):
         sub.add_parser(name)
-    for name in ("review", "simulate"):
+    sub.add_parser("connect").add_argument("device")
+    for name in ("review", "simulate", "start"):
         sub.add_parser(name).add_argument("file", type=Path)
     sub.add_parser("stop").add_argument("runId")
     sub.add_parser("host").add_argument("exe", type=Path)
@@ -136,12 +141,10 @@ def main():
                 proc.stdin.close()
         return
     payload = vars(args).copy()
-    if args.cmd in ("review", "simulate"):
+    if args.cmd in ("review", "simulate", "start"):
         payload["plan"] = json.loads(args.file.read_text(encoding="utf-8-sig"))
     elif args.cmd == "analyze":
         payload.update(csv=args.file.read_text(encoding="utf-8-sig"), name=args.file.name)
-    elif args.cmd == "start_approved":
-        payload["token"] = os.environ.pop("MWB_ONCE", "") or input("One-time desktop permit: ").strip()
     print(json.dumps(invoke(args.port, args.cmd, payload), ensure_ascii=False, indent=2))
 
 

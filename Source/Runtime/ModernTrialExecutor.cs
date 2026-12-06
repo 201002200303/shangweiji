@@ -16,7 +16,7 @@ namespace MotorWorkbench
             Preview = plan.PreviewOnly;
             if (package)
             {
-                analysis = "segments";
+
                 object value;
                 request.TryGetValue("stability",out value);
                 criteria = value as Dictionary<string,object>;
@@ -32,9 +32,9 @@ namespace MotorWorkbench
 
         string RunningMessage { get { return Preview ? "离线演练运行中" : "实机闭环试验运行中"; } }
 
-        internal override LimitReview Review(H723Connection board, BoardV2Params settings, string previous)
+        internal override LimitReview Review(H723Connection board, BoardV2Params settings)
         {
-            return LimitReview.Inspect(plan, board, settings);
+            return LimitReview.Inspect(plan, board, settings,Envelope);
         }
 
         protected override string Analyze(string directory)

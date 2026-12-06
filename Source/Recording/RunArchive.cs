@@ -21,7 +21,10 @@ namespace MotorWorkbench
             public object value;
         }
 
-        readonly BlockingCollection<Entry> pending = new BlockingCollection<Entry>(8192);
+        readonly BlockingCollection<Entry> pending = new BlockingCollection<Entry>();
+        readonly int rawCapacity;
+        int dropped,jitter;
+        public string Statistics { get { return "周期抖动 "+jitter+" 次 · "+(dropped==0?"原始帧无丢弃":"原始帧存在丢弃 "+dropped+" 条"); } }
         readonly Thread writer;
         readonly long origin = Stopwatch.GetTimestamp();
         readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
@@ -33,8 +36,9 @@ namespace MotorWorkbench
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MotorWorkbench", "Runs"); }
         }
 
-        public RunArchive(string root, object plan, H723Connection board)
+        public RunArchive(string root, object plan, H723Connection board,int capacity=8192)
         {
+            rawCapacity=capacity;
             Folder = Path.Combine(root, DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
                 + "-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Folder);
@@ -73,8 +77,14 @@ namespace MotorWorkbench
             var entry = new Entry { ticks = Stopwatch.GetTimestamp() - origin, kind = kind, value = value };
             try
             {
-                if (!pending.TryAdd(entry))
-                    Interlocked.CompareExchange(ref failure, "原始记录积压达到 8192 条，采集不完整。请检查磁盘空间和写入速度。", null);
+                // Keep measurements, limits and stop evidence even under raw frame pressure.
+                if ((value is BoardFrame || kind=="flange" || kind=="debug") && pending.Count>=rawCapacity)
+                {
+                    Interlocked.Increment(ref dropped);
+                    return;
+                }
+                if(kind=="jitter") Interlocked.Increment(ref jitter);
+                pending.Add(entry);
             }
             catch (InvalidOperationException) { /* A detached reader may finish an in-flight notification. */ }
         }
@@ -91,7 +101,7 @@ namespace MotorWorkbench
             Check();
             string target = Path.Combine(Folder, "result.json");
             File.WriteAllText(target + ".tmp", json.Serialize(new {
-                stop = stop.State.ToString(), stopMessage = stop.Message, message, error
+                stop = stop.State.ToString(), stopMessage = stop.Message, message, error, droppedArchiveEvents=dropped, jitterCount=jitter, statistics=Statistics
             }), Encoding.UTF8);
             File.Move(target + ".tmp", target);
         }

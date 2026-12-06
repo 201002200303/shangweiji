@@ -17,6 +17,9 @@ namespace MotorWorkbench
         public string name { get; set; }
         public string description { get; set; }
         public string operation { get; set; }
+        internal string DirectoryPath;
+        public double ratedFraction {get;set;}
+        public int analysisTimeoutSeconds {get;set;}
         public string analysis { get; set; }
         public object[][] parameters { get; set; }
         public string[] stages { get; set; }
@@ -36,15 +39,18 @@ namespace MotorWorkbench
             using (var hash = SHA256.Create())
                 return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-","");
         }
-        static ExperimentDefinition Parse(string text)
+        static ExperimentDefinition Parse(string text,string directory=null)
         {
             var d = new JavaScriptSerializer().Deserialize<ExperimentDefinition>(text);
             if (d.schema != 1 || string.IsNullOrWhiteSpace(d.id) || string.IsNullOrWhiteSpace(d.version) ||
                 d.parameters == null || d.stages == null || d.parameters.Any(p => p.Length != 4) ||
                 d.parameters.Select(p => (string)p[0]).Distinct().Count() != d.parameters.Length ||
-                !(d.operation == "signed-triangle" && d.analysis == "torsion-ols-v1" ||
-                  d.operation == "plan" && d.analysis == "segments" && d.recipe != null))
+                !(d.operation=="signed-triangle" || d.operation=="plan" && d.recipe!=null) ||
+                !(d.analysis=="none" || ExternalScriptAnalyzer.IsScript(d.analysis) ||
+                  d.operation=="signed-triangle" && d.analysis=="torsion-ols-v1" ||
+                  d.operation=="plan" && d.analysis=="segments"))
                 throw new InvalidDataException("试验包格式、参数或能力不受支持 · " + d.id);
+            d.DirectoryPath=directory;
             d.digest = Hash(text);
             return d;
         }
@@ -59,7 +65,7 @@ namespace MotorWorkbench
                 foreach (var sub in Directory.GetDirectories(Folder))
                 {
                     var file = Path.Combine(sub,"manifest.json");
-                    if (File.Exists(file)) result.Add(Parse(File.ReadAllText(file,Encoding.UTF8)));
+                    if (File.Exists(file)) result.Add(Parse(File.ReadAllText(file,Encoding.UTF8),sub));
                 }
             if (result.GroupBy(x=>x.id).Any(g=>g.Count()>1)) throw new InvalidDataException("试验包 ID 重复，请检查 " + Folder);
             return result.OrderBy(x=>x.id).ToArray();
@@ -77,7 +83,14 @@ namespace MotorWorkbench
             Definition = ExperimentCatalog.List().SingleOrDefault(x=>x.id==ModernRequest.Str(request,"id",""));
             if (Definition == null || Definition.digest != ModernRequest.Str(request,"digest",""))
                 throw new ArgumentException("试验包不存在或已变更，请刷新并重新核对。");
+            if(Definition.DirectoryPath!=null && ExternalScriptAnalyzer.IsScript(Definition.analysis)) ExternalScriptAnalyzer.Resolve(Definition);
             Values = request["values"] as Dictionary<string,object>;
+            if(Values!=null && Definition.operation=="signed-triangle")
+                foreach(var p in Definition.parameters)
+                {
+                    string key=(string)p[0];
+                    if(!Values.ContainsKey(key) && (key=="port" || key=="vescMode" || key=="zeroOffsetMode")) Values[key]=p[3];
+                }
             if (Values == null || Values.Count != Definition.parameters.Length ||
                 Definition.parameters.Any(p=>!Values.ContainsKey((string)p[0]))) throw new ArgumentException("试验参数与包定义不一致");
             CheckOnly = ModernRequest.Bool(request,"checkOnly",false);

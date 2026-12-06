@@ -67,6 +67,12 @@ namespace MotorWorkbench
         public BoardSample? Latest { get { return session.Latest; } }
         internal BoardSample? Snapshot(uint owner,out bool matches,out long age) { return session.Snapshot(owner,out matches,out age); }
         internal long ReceptionAgeMs { get { return session.LatestSampleAgeMs; } }
+        internal Action<H723Setpoint,BoardSample?> ValidateCommand;
+        internal void OnControlLost(Action notify)
+        {
+            session.ControlLost=notify;
+            if(notify!=null && session.Failure!=null) notify();
+        }
         internal ICapture Capture { get { return session.Capture; } set { session.Capture = value; } }
 
         private H723Connection(IBoardStreamLink link)
@@ -164,6 +170,8 @@ namespace MotorWorkbench
                 if (owner.HasValue && owner.Value != runId) throw new OperationCanceledException("试验会话已结束。");
                 Check();
                 if (!Supports(point.Mode)) throw new ArgumentException("板卡未声明此模式 · " + point.Mode);
+                var validate=ValidateCommand;
+                if(validate!=null) validate(point,Latest);
                 session.SendStream(runId, point);
                 AdvanceVirtual();
                 Check();

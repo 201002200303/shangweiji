@@ -59,5 +59,56 @@ def test(exe):
             host.wait(timeout=15)
 
 
+def envelope(exe):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    with subprocess.Popen([str(exe), "--headless", f"--port={port}", "--allow-physical",
+                           "--max-torque=2", "--max-current=9"], stdin=subprocess.PIPE) as host:
+        try:
+            for _ in range(100):
+                try:
+                    state = mwb.invoke(port, "status", {})
+                    break
+                except OSError:
+                    time.sleep(.1)
+            assert not state["connected"]
+            state = mwb.invoke(port, "connect", {"device":"virtual"})
+            assert state["envelope"]["maxVoltageV"] == 10
+            d = next(x for x in mwb.invoke(port,"packages",{})["packages"] if x["id"]=="backlash")
+            values = {p[0]:p[3] for p in d["parameters"]}
+            values.update(period=2, checkPeriod=2, count=1)
+            plan = dict(id=d["id"], digest=d["digest"], values=values, simulate=False)
+            def reject(word):
+                try:
+                    mwb.invoke(port,"start",{"plan":plan})
+                except ValueError as exc:
+                    assert word in str(exc), exc
+                else:
+                    raise AssertionError(word)
+            for key, high, word in [("rated",100,"扭矩"),("current",10,"电流"),("volts",11,"电压")]:
+                old,values[key] = values[key],high
+                reject(word)
+                values[key] = old
+            for check in (True,False,False):
+                values["kp"] += .01
+                plan["checkOnly"] = check
+                run = mwb.invoke(port,"start",{"plan":plan})
+                for _ in range(200):
+                    state = mwb.invoke(port,"status",{})
+                    if not state["running"]:
+                        break
+                    time.sleep(.1)
+                assert state["runId"]==run["runId"] and state["stopResult"]=="Confirmed" and state["hasReport"],state
+            mwb.call(port,"estop",{})
+            reject("托管")
+            print("PASS explicit headless envelope, virtual connect, bounds, precheck, repeated changed plans, estop revoke")
+        finally:
+            host.stdin.close()
+            host.wait(timeout=15)
+
+
 if __name__ == "__main__":
-    test(Path(sys.argv[1]).resolve())
+    exe = Path(sys.argv[1]).resolve() if len(sys.argv)>1 else Path(__file__).resolve().parents[1]/"MotorWorkbench.exe"
+    test(exe)
+    envelope(exe)

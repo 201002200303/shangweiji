@@ -45,8 +45,6 @@ namespace MotorWorkbench
             }
             double requestedSpeed = DebugRange(Request.Dbl(req,"speedRpm",0),-500,500,"转速 rpm");
             double requestedCurrent = Request.Dbl(req,"currentA",1);
-            if (Math.Abs(requestedCurrent)>100 && !Request.Bool(req,"allowAboveLegacyLimit",false))
-                throw new ArgumentException("手动调试请求 "+requestedCurrent+" A。旧版会截到 100 A。请在设备与安全页核对后明确允许超过旧值，或修改请求。");
             requestedCurrent = mode == "current" ? DebugRange(requestedCurrent,-327.684,327.674,"ENCOS 直接电流 A") :
                 DebugRange(requestedCurrent,mode == "position" ? .2 : .1,mode == "position" ? 409.5 : 6553.5,"限流 A");
             double requestedVoltage = DebugRange(Request.Dbl(req,"dacV",0),0,10,"OUT1 V");

@@ -9,8 +9,6 @@ description: 使用本地 MotorWorkbench 试验库核对因克斯关节模组台
 
 从包的 parameters 逐项构造 values，四列依次为键、名称、单位、样例值。计划包含 id、digest、values、simulate、checkOnly。先 review。样例值不能充当实机设置。simulate 工具强制离线。拒绝时向工程师列出请求、有效范围、来源与可调整位置。
 
-实机只能通过 start_approved 消费工程师在桌面签发的单次授权。区分低载和正式计划，凭据不写入报告或日志。不得自动重试运动、代替工程师确认、改 Flash、扩大限值或直接写串口。请求超时先查状态。停止使用本次 runId，核对 stopResult，未确认时提示工程师核对现场。机械静止另行确认。
+connect 指定已获工程师许可的设备，virtual 用于虚拟板。status 检查 envelope 和到期时间。start 在当前连接执行，忽略 simulate 字段。包络内可复测和调参。checkOnly 为真时只跑低载。不得自行扩大授权。超时先查状态，stop 使用本次 runId，核对 stopResult 和现场停机状态。
 
-刚度试验应核对角度来源、方向、倍率、跨圈与时间误差。已折算 CAN 角不能再除减速比。VESC mode=1 的物理来源须按样品核验。参考 Source/Experiments/stiffness/method.md。仅用正式加载区间拟合，分别报告两个方向。5% 为极差相对均值的研发建议。外推宽度不能直接认定为纯几何齿隙。
-
-结论分开写执行结果、停机证据、测量质量和产品判定。标明实测、历史复算或合成演练。无产品限值时只报告数据。扫点缺样和未稳定点需列出，不能据此宣称效率。
+背隙包输入 rated，正式峰值为 3%，默认十圈。单端测量假设输出锁死。原始扭矩用于过矩中止。读取 analysisStatus、archivePath 和 result.json，核对丢帧、抖动及停机。analyze 复算历史刚度 CSV。脚本包自动出图，失败查看 analysis-error.txt。演练数据不能用于验收。

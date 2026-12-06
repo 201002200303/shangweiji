@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Threading;
-using System.Web.Script.Serialization;
 
 namespace MotorWorkbench
 {
@@ -21,23 +20,19 @@ namespace MotorWorkbench
         protected RunProgress progress = new RunProgress();
         protected ModernRunJournal journal;
         protected object inputRecord;
-        protected string analysis;
+        internal ExperimentDefinition Package;
+        internal SessionEnvelope Envelope;
+        protected virtual void SaveMeasurement() { File.WriteAllBytes(Path.Combine(Folder,"measurement.csv"),journal.Csv()); }
         H723Connection source;
         RunArchive archive;
         internal bool Preview, Accelerate;
         internal volatile string Folder = "", Report = "", Summary = "";
-        internal string QualifiedSetup;
         internal RunProgress Snapshot() { lock (gate) return progress.Copy(); }
-        internal abstract LimitReview Review(H723Connection board, BoardV2Params settings, string previous);
+        internal abstract LimitReview Review(H723Connection board, BoardV2Params settings);
         protected abstract string Execute(BoardActivityCoordinator.Lease lease, H723Connection board, BoardV2Params settings);
         protected abstract string Analyze(string directory);
 
-        internal static string SettingsKey(BoardV2Params settings)
-        {
-            return ExperimentCatalog.Hash(new JavaScriptSerializer().Serialize(settings));
-        }
-
-        internal string Run(BoardActivityCoordinator.Lease lease, ModernRunJournal log, string id, string previous, string approved)
+        internal string Run(BoardActivityCoordinator.Lease lease, ModernRunJournal log, string id)
         {
             journal = log;
             lease.Token.ThrowIfCancellationRequested();
@@ -49,9 +44,8 @@ namespace MotorWorkbench
             archive.Event("run", new {runId=id});
             var settings = source.ReadParams();
             archive.Event("settings", settings);
-            var limits = Review(source, settings, previous);
-            if (approved.Length != 0 && approved != SettingsKey(settings))
-                limits.errors.Add("授权后板卡参数已变化，请重新预检和授权。");
+            if(Envelope!=null) source.ValidateCommand=Envelope.Check;
+            var limits = Review(source, settings);
             archive.Event("limits", limits);
             limits.Require();
             return Execute(lease, source, settings);
@@ -60,6 +54,7 @@ namespace MotorWorkbench
         internal void Release()
         {
             if (source == null) return;
+            source.ValidateCommand=null;
             source.Capture = null;
             if (Preview) source.Dispose();
         }
@@ -68,17 +63,32 @@ namespace MotorWorkbench
         {
             if (archive == null) return;
             archive.Finish(stop, message, error);
-            if (analysis == null || !stop.Confirmed || error != null || token.IsCancellationRequested) return;
-            string directory = Path.Combine(Folder,"results",analysis);
+            if (Package == null || !stop.Confirmed || error != null || token.IsCancellationRequested) return;
             try
             {
-                Summary = Analyze(directory);
-                Report = Path.Combine(directory,"report.html");
+                string analysis=Package.analysis;
+                bool script=ExternalScriptAnalyzer.IsScript(analysis);
+                string directory=script ? Path.Combine(Folder,"analysis") : Path.Combine(Folder,"results",analysis);
+                string summary;
+                if(script || analysis=="none")
+                {
+                    SaveMeasurement();
+                    summary=script ? ExternalScriptAnalyzer.Run(Package,Folder,directory) : "仅保存测量数据";
+                }
+                else summary=Analyze(directory);
+                string report=Path.Combine(directory,"report.html");
+                if(File.Exists(report))
+                {
+                    string html=File.ReadAllText(report);
+                    int body=html.IndexOf("<body>",StringComparison.OrdinalIgnoreCase);
+                    File.WriteAllText(report,html.Insert(body<0?html.Length:body+6,"<p>"+archive.Statistics+"</p>"));
+                    Report=report;
+                }
+                Summary=summary+" · "+archive.Statistics;
             }
             catch (Exception ex)
             {
-                QualifiedSetup = null;
-                Summary = "分析失败，保留原始记录 · " + ex.Message;
+                Summary = "分析失败，保留原始记录 · " + ex.Message+" · "+archive.Statistics;
                 File.WriteAllText(Path.Combine(Folder,"analysis-error.txt"),ex.ToString());
             }
         }

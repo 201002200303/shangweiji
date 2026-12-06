@@ -23,9 +23,11 @@ namespace MotorWorkbench
         public string BaseUrl { get { return "http://127.0.0.1:" + Port + "/"; } }
 
         readonly bool headless;
-        public ModernBridge(int preferredPort = 0,bool headless = false)
+        readonly SessionEnvelope startup;
+        public ModernBridge(int preferredPort = 0,bool headless = false,SessionEnvelope startup=null)
         {
             this.headless = headless;
+            this.startup=startup;
             Port = preferredPort > 0 ? preferredPort : FindFreePort();
             listener.Prefixes.Add(BaseUrl);
             listener.Start();
@@ -76,8 +78,8 @@ namespace MotorWorkbench
                 string path = ctx.Request.Url.AbsolutePath;
                 if (headless && path!="/api/state" && path!="/api/experiments" && path!="/api/experiments/report" &&
                     path!="/api/experiments/analyze" && path!="/api/automation/simulate" && path!="/api/automation/stop" &&
-                    path!="/api/experiments/review")
-                    throw new InvalidOperationException("无窗口宿主仅提供离线演练、复算、状态和停止。实机操作请连接桌面宿主。");
+                    path!="/api/experiments/review" && !(startup!=null && (path=="/api/automation/connect" || path=="/api/automation/start" || path=="/api/estop" || path=="/api/disconnect")))
+                    throw new InvalidOperationException("无窗口宿主未开放此接口。实机需 --allow-physical 和显式包络，通过 automation 接口执行。");
                 if (path == "/" || path == "/index.html")
                 {
                     ServeUiHtml(ctx);
@@ -116,8 +118,10 @@ namespace MotorWorkbench
                 }
                 else if (path == "/api/experiments/grant" && ctx.Request.HttpMethod == "POST")
                     result = workbench.Grant(ReadBody(ctx));
+                else if(path=="/api/automation/connect" && ctx.Request.HttpMethod=="POST")
+                    result=workbench.ConnectAutomation(ReadBody(ctx),startup);
                 else if (path == "/api/automation/start" && ctx.Request.HttpMethod == "POST")
-                    result = workbench.UseGrant(ReadBody(ctx));
+                    result = workbench.StartAutomation(ReadBody(ctx));
                 else if (path == "/api/automation/simulate" && ctx.Request.HttpMethod == "POST")
                 {
                     var request=ReadBody(ctx);

@@ -44,7 +44,7 @@ export const api = {
     speedRpm = 0,
     currentA = 1.0,
     dacV = 0,
-    opts?: { mode?: 'speed' | 'current' | 'position'; holdMode?: boolean; heartbeat?: boolean; positionDeltaDeg?: number; allowAboveLegacyLimit?: boolean }
+    opts?: { mode?: 'speed' | 'current' | 'position'; holdMode?: boolean; heartbeat?: boolean; positionDeltaDeg?: number }
   ) =>
     req<AppState>('/api/debug', {
       method: 'POST',

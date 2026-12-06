@@ -9,6 +9,7 @@ namespace MotorWorkbench
 {
     internal sealed class StiffnessPoint
     {
+        public double torque0,raw;
         public int cycle;
         public bool formal;
         public double time, phase, target, measured, twist, rotor, flange;
@@ -58,7 +59,8 @@ namespace MotorWorkbench
                         throw new InvalidDataException("周期号或正式标记无效");
                     rows.Add(new StiffnessPoint {
                         cycle = checked((int)cycle), formal = formal == 1, time = number("time_s"),
-                        phase = number("phase_s"), target = number("target_nm"), measured = number("dyn200_nm"),
+                        phase = number("phase_s"), target = number("target_nm"), measured = number(index.ContainsKey("corrected_nm")?"corrected_nm":"dyn200_nm"),
+                        raw=number("dyn200_nm"), torque0=index.ContainsKey("torque0")?number("torque0"):0,
                         twist = number("theta_g_arcmin"), rotor = number("theta_i_deg"), flange = number("theta_o_deg")
                     });
                 }

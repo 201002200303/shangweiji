@@ -125,7 +125,10 @@ namespace MotorWorkbench
                 var coordinator = new BoardActivityCoordinator();
                 var lease = coordinator.Acquire(connection);
                 uint owner = Drive(lease);
+                var envelope=SessionEnvelope.Parse(new[]{"--allow-physical","--max-torque=20","--max-current=15"});
+                connection.OnControlLost(envelope.Revoke);
                 connection.Simulate(b => b.PressK2());
+                Assert(!envelope.Valid,"K2 撤销托管");
                 Assert(board.Stage == BoardStage.Complete && board.CurrentLimitMilliA == 0 &&
                     connection.Latest.Value.DacCommandMilliV == 0, "K2 在板端立即卸载");
                 bool stopped = false;

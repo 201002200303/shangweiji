@@ -38,17 +38,18 @@ namespace MotorWorkbench
         internal void Feed(byte[] bytes, int count, Action<int, double> accept)
         {
             for (int i = 0; i < count; i++) buffer.Add(bytes[i]);
-            while (buffer.Count >= 10)
+            int start=0;
+            while (buffer.Count-start >= 10)
             {
-                if (buffer[0] != 2 || buffer[1] != 5 || buffer[2] != 22) { buffer.RemoveAt(0); continue; }
-                var p = buffer.GetRange(0, 10).ToArray();
+                if (buffer[start+0] != 2 || buffer[start+1] != 5 || buffer[start+2] != 22) { start++; continue; }
+                var p = buffer.GetRange(start, 10).ToArray();
                 if (p[9] != 3 || Crc(p, 2, 5) != (p[7] << 8 | p[8]))
                 {
                     BadFrames++;
-                    buffer.RemoveAt(0);
+                    start++;
                     continue;
                 }
-                buffer.RemoveRange(0, 10);
+                start+=10;
                 int raw = p[3] << 24 | p[4] << 16 | p[5] << 8 | p[6];
                 double angle = raw / 100000.0;
                 double delta = angle - last.GetValueOrDefault(angle);
@@ -58,6 +59,7 @@ namespace MotorWorkbench
                 last = angle;
                 accept(raw, position);
             }
+            if(start>0) buffer.RemoveRange(0,start);
         }
     }
 
@@ -72,12 +74,12 @@ namespace MotorWorkbench
         long stamp, sequence;
         double degrees;
 
-        public FlangeEncoder(string name, ICapture capture)
+        public FlangeEncoder(string name, byte mode, ICapture capture)
         {
             this.capture = capture;
             port = new SerialPort(name, 115200) { ReadTimeout = 100, WriteTimeout = 300, DtrEnable = true, RtsEnable = true };
             reader = new Thread(Read) { IsBackground = true, Name = "MWB-Flange" };
-            try { port.Open(); port.DiscardInBuffer(); Mode(1); reader.Start(); }
+            try { port.Open(); port.DiscardInBuffer(); Mode(mode); reader.Start(); }
             catch { port.Dispose(); throw; }
         }
 

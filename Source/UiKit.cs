@@ -55,7 +55,8 @@ namespace MotorWorkbench
             if (headless)
             {
                 if (port <= 0) throw new ArgumentException("--headless requires --port");
-                using (var bridge = new ModernBridge(port,true)) Console.ReadLine();
+                using (var bridge = new ModernBridge(port,true,SessionEnvelope.Parse(args)))
+                using(var input=new System.IO.StreamReader(Console.OpenStandardInput())) input.ReadLine();
             }
             else Application.Run(new ModernWorkbenchForm(port));
         }

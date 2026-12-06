@@ -46,8 +46,6 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
   const [debugRpm, setDebugRpm] = useState<number>(0);
   const [debugCurrentA, setDebugCurrentA] = useState<number>(1.0);
   const [debugDacV, setDebugDacV] = useState<number>(0);
-  const [allowAboveLegacyLimit,setAllowAboveLegacyLimit]=useState(false);
-  useEffect(()=>setAllowAboveLegacyLimit(false),[state.connectionId]);
   const [holdingLabel, setHoldingLabel] = useState<string>('');
   const [phaseInfo, setPhaseInfo] = useState<string>('');
 
@@ -98,7 +96,6 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
     setHoldingLabel(label);
     const send = (heartbeat: boolean) => {
       api.setDebug(true, payload.speedRpm, payload.currentA, payload.dacV, {
-        allowAboveLegacyLimit,
         mode: payload.mode || 'speed',
         holdMode: true,
         heartbeat,
@@ -112,7 +109,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
     holdTimerRef.current = window.setInterval(() => {
       if (holdingRef.current) send(true);
     }, 150);
-  }, [state.connected, state.running, state.calibrating, onToast, stopHold, allowAboveLegacyLimit]);
+  }, [state.connected, state.running, state.calibrating, onToast, stopHold]);
 
   const bindHold = (
     label: string,
@@ -183,7 +180,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
 
   const sendDebug = async (active: boolean, rpm = debugRpm, cur = debugCurrentA, dac = debugDacV) => {
     try {
-      const result = await api.setDebug(active, rpm, cur, dac,{allowAboveLegacyLimit});
+      const result = await api.setDebug(active, rpm, cur, dac);
       if (!active && result.stopMessage) onToast(result.stopMessage, result.stopResult === 'Unconfirmed');
     } catch (e: any) { onToast(e.message, true); }
   };
@@ -199,10 +196,6 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
   return (
     <div className="h-full overflow-y-auto p-6">
       <div className="max-w-5xl mx-auto space-y-5">
-        <label className="block text-xs">
-          <input type="checkbox" checked={allowAboveLegacyLimit} disabled={state.debugging}
-            onChange={e=>setAllowAboveLegacyLimit(e.target.checked)}/> 手动调试允许超过旧版 100 A 截断值。本次连接有效，仍受板卡和模式量程约束。直接电流可编码 −327.684 至 +327.674 A。
-        </label>
         {/* Live Telemetry Readout Ribbon for Safe Debugging */}
         <div className="grid grid-cols-3 md:grid-cols-6 gap-2 text-xs tabular">
           {[
@@ -227,7 +220,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
               <div>
                 <h3 className="text-[13.5px] font-semibold">手动调试与鼠标长按点动</h3>
                 <p className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
-                  长按运行、松开即停（内置 450 ms 看门狗自动停机保护）
+                  长按运行、松开即停（心跳超时 450 ms）。电流受板卡读回和协议共同限制。速度限流最高 6553.5 A，位置最高 409.5 A，直接电流 −327.684 至 +327.674 A。
                 </p>
               </div>
               <span
@@ -273,7 +266,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                   </label>
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>限流上限 (A)</span>
-                    <NumericInput step={0.5} min={0.2} max={400} value={jogCurrentA} onChange={(v) => setJogCurrentA(Math.max(0.2, v))}
+                    <NumericInput step={0.5} min={0.2} value={jogCurrentA} onChange={(v) => setJogCurrentA(Math.max(0.2, v))}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <label className="space-y-1">
@@ -416,7 +409,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                 <div className="grid grid-cols-2 gap-2 items-end">
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>试探相电流幅值 (A)</span>
-                    <NumericInput step={0.2} min={0.1} max={400} value={effortA} onChange={(v) => setEffortA(Math.max(0.1, Math.abs(v)))}
+                    <NumericInput step={0.2} min={0.1} value={effortA} onChange={(v) => setEffortA(Math.max(0.1, Math.abs(v)))}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <button
@@ -490,7 +483,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                   </label>
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>相电流上限 (A)</span>
-                    <NumericInput step={0.2} min={0.1} max={400} value={debugCurrentA}
+                    <NumericInput step={0.2} min={0.1} value={debugCurrentA}
                       onChange={(v) => { setDebugCurrentA(v); if (state.debugging) sendDebug(true, debugRpm, v, debugDacV); }}
                       className="w-full h-[30px] px-2.5 studio-input tabular" />
                   </label>
