@@ -39,12 +39,14 @@ namespace MotorWorkbench
             }
             Console.WriteLine("PASS signed stiffness fits, formal cycle selection and spread");
             ExercisePackage();
+            ExercisePackage("load-sweep");
         }
-        static void ExercisePackage()
+        static void ExercisePackage(string id="stiffness")
         {
-            var d=ExperimentCatalog.List().Single(x=>x.id=="stiffness");
+            var d=ExperimentCatalog.List().Single(x=>x.id==id);
             var values=d.parameters.ToDictionary(p=>(string)p[0],p=>p[3]);
-            values["period"]=6; values["warm"]=1; values["slew"]=20;
+            if(id=="stiffness") { values["period"]=6; values["warm"]=1; values["slew"]=20; }
+            else { values["hold"]=.4; values["window"]=.2; values["loads"]="0.5,1"; }
             var req=new Dictionary<string,object>{{"values",values},{"id",d.id},{"digest",d.digest},{"simulate",true}};
             var json=new JavaScriptSerializer();
             using(var session=new ModernWorkbenchSession("test"))
@@ -58,7 +60,9 @@ namespace MotorWorkbench
                     {
                         if(!(bool)state["hasReport"] || !(bool)state["stopConfirmed"] || session.ReadReport().Length<1000)
                             throw new Exception("package failed "+json.Serialize(state));
-                        Console.WriteLine("PASS virtual torque cycles, confirmed stop and stiffness report");
+                        if(id=="load-sweep" && !(state["analysisStatus"]+"").Contains("共 2 点"))
+                            throw new Exception("missing sweep statistics");
+                        Console.WriteLine("PASS virtual "+id+", confirmed stop and report");
                         return;
                     }
                     Thread.Sleep(50);

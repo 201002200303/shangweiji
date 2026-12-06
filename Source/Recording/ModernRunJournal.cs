@@ -39,6 +39,7 @@ namespace MotorWorkbench
 
         public ModernSampleDto Latest { get { lock (gate) return latest; } }
         public int Count { get { lock (gate) return history.Count; } }
+        internal ModernSampleDto[] Recorded() { return Capture().Samples; }
 
         int globalRound = 1;
         public void SetGlobalRound(int value) { lock (gate) globalRound = value; }

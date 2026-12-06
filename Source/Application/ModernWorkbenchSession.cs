@@ -465,7 +465,7 @@ namespace MotorWorkbench
             });
         }
 
-        public object HandleRunStart(Dictionary<string, object> req)
+        public object HandleRunStart(Dictionary<string, object> req, bool package = false)
         {
             var plan = TrialPlanCompiler.Compile(req);
             BoardActivityCoordinator.Lease lease;
@@ -503,6 +503,22 @@ namespace MotorWorkbench
                     if (simulation != null) simulation.Dispose();
                 }, (stop, message, error) => {
                     if (archive != null) archive.Finish(stop, message, error);
+                    if (package && archive != null && stop.Confirmed && error == null && !lease.Token.IsCancellationRequested)
+                    {
+                        string folder=Path.Combine(archive.Folder,"results","segments");
+                        try
+                        {
+                            object criteria;
+                            req.TryGetValue("stability",out criteria);
+                            string summary=SegmentAnalysis.Save(folder,Journal,plan,criteria as Dictionary<string,object>);
+                            lock(gate) { reportFile=Path.Combine(folder,"report.html"); analysisStatus=summary; }
+                        }
+                        catch(Exception ex)
+                        {
+                            lock(gate) analysisStatus="分段分析失败 · "+ex.Message;
+                            File.WriteAllText(Path.Combine(archive.Folder,"analysis-error.txt"),ex.ToString());
+                        }
+                    }
                 });
             });
             return new { ok = true, totalS = Math.Round(plan.TotalS, 2) };

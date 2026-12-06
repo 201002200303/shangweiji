@@ -43,6 +43,26 @@ namespace MotorWorkbench
         {
             var input=new ExperimentInput(request);
             bool simulate=ModernRequest.Bool(request,"simulate",true);
+            if (input.Definition.operation=="plan")
+            {
+                var expanded=RecipeExpansion.Expand(input,simulate);
+                if(inspect && simulate)
+                {
+                    using(var demo=H723Connection.OpenVirtual(5,true))
+                    {
+                        ConfigureVirtualBrake(demo,false);
+                        return new {ok=true,review=LimitReview.Inspect(TrialPlanCompiler.Compile(expanded),demo,demo.ReadParams())};
+                    }
+                }
+                if(inspect) return ReviewPlan(expanded);
+                lock(gate)
+                {
+                    if(!simulate && (board==null || board.IsVirtual || !ModernRequest.Bool(request,"engineerConfirmed",false) ||
+                        ModernRequest.Str(request,"connectionId","")!=connectionId.ToString()))
+                        throw new InvalidOperationException("请核对实际连接并确认工程限值，虚拟运行请选择离线演练。");
+                    return HandleRunStart(expanded,true);
+                }
+            }
             var run=new TorqueCycleRun(input);
             if (inspect)
             {

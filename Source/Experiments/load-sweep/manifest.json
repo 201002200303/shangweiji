@@ -1,0 +1,20 @@
+{
+  "schema":1,"id":"load-sweep","version":"1.0.0","name":"恒速负载扫点",
+  "description":"固定转速，依次切换各个负载目标。每个点保持指定时长，在末段窗口检查转速与扭矩，未稳定的点单独标记。仅统计运行工况，不计算效率。",
+  "operation":"plan","analysis":"segments",
+  "parameters":[
+    ["speed","电机转速","rpm",30],
+    ["current","电机限流","A",2],
+    ["loads","负载点","N·m，用逗号分隔","0.5,1,1.5"],
+    ["hold","每点保持时长","s",3],
+    ["window","末段稳定窗口","s",0.5],
+    ["speedTolerance","允许转速误差","rpm",2],
+    ["torqueTolerance","允许扭矩幅值误差","N·m",0.15],
+    ["gap","窗口最大采样间隔","s",0.15]
+  ],
+  "stages":["展开负载点","逐段恒速运行","确认停止","检查每点稳定性"],
+  "recipe":{
+    "steps":[{"forEach":"loads","name":"恒速带载","motorMode":"speed","motorStart":"$speed","motorCurrentA":"$current","durationS":"$hold","brakeMode":"closed_nm","brakeStart":"$item"}],
+    "stability":{"window":"$window","speedTolerance":"$speedTolerance","torqueTolerance":"$torqueTolerance","gap":"$gap"}
+  }
+}
