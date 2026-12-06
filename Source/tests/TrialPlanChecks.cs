@@ -24,6 +24,19 @@ namespace MotorWorkbench
             if (Math.Abs(target-10)>1e-8 || a<=0 || speed<=0) throw new Exception("positive sine tracking");
             double b=map.Next(sine,3,.005,null,out target,out speed);
             if (Math.Abs(a+b)>1e-8 || target>=0) throw new Exception("negative sine tracking");
+            var pos=new PeakSearch(sine,0,5,null);
+            var neg=new PeakSearch(sine,0,5,pos);
+            foreach(var side in new[]{pos,neg})
+            {
+                double sign=Math.Sign(side.Target);
+                if(side.Observe(0,0,sign,3*sign,1,2) || !side.Observe(1,0,3*sign,10*sign,1,2) ||
+                    Math.Abs(side.Stiffness-3.5)>1e-9) throw new Exception("signed peak slope");
+            }
+            var stalled=new PeakSearch(sine,0,5,null);
+            stalled.Observe(0,0,0,1,5,0);
+            bool tripped=false;
+            try { stalled.Observe(3.6,0,0,1,5,0); } catch(InvalidOperationException) { tripped=true; }
+            if(!tripped) throw new Exception("saturated seek did not stop");
             var window=new AutoLoadController(1,100);
             var sample=new BoardSample {SpeedMilliRpm=4000,TorqueMilliNm=1000,DacCommandMilliV=500};
             window.Observe(sample,0,false);

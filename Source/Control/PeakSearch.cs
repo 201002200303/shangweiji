@@ -1,0 +1,117 @@
+using System;
+using System.Collections.Generic;
+
+namespace MotorWorkbench
+{
+    // Torque and travel along the search direction are positive. Stored angles stay in shaft coordinates.
+    internal sealed class PeakSearch
+    {
+        readonly TrialSineStallPlan plan;
+        readonly double anchor, currentLimit, scale, freeRate, fallback;
+        readonly List<KeyValuePair<double,double>> curve = new List<KeyValuePair<double,double>>();
+        readonly int sign;
+        double best, referenceTorque, referenceAngle, lowTorque, lowAngle, localSlope, peakTorque;
+        double saturatedSince = -1, reversedSince = -1;
+        bool crossed;
+        internal double Stiffness, PeakAngle;
+
+        internal PeakSearch(TrialSineStallPlan plan, double anchor, double currentLimit, PeakSearch positive)
+        {
+            this.plan=plan;
+            this.anchor=anchor;
+            this.currentLimit=currentLimit;
+            sign=positive==null ? 1 : -1;
+            crossed=sign>0;
+            scale=Clamp(plan.RampAps/1.5,.5,4);
+            Stiffness=positive==null ? 10 : positive.Stiffness;
+            fallback=positive==null ? Math.Max(1,plan.PeakNm/25) : positive.Stiffness;
+            freeRate=positive==null ? Clamp(18*scale,12,90) :
+                Clamp(Math.Max(24,(positive.PeakAngle-anchor)*.9)*scale,18,90);
+        }
+
+        static double Clamp(double x,double min,double max) { return Math.Max(min,Math.Min(max,x)); }
+        internal double Target { get { return sign*plan.PeakNm; } }
+        internal double Contact
+        {
+            get { return curve.Count==0 ? PeakAngle-sign*peakTorque/Stiffness :
+                curve[0].Value-sign*curve[0].Key/Stiffness; }
+        }
+
+        internal void Table(double contact,out double[] torque,out double[] angle)
+        {
+            SineStallCalibration.BuildMonotoneCurve(curve,sign>0,contact,peakTorque,PeakAngle,out torque,out angle);
+        }
+
+        internal void RecordPeak(double angle,double torque)
+        {
+            PeakAngle=angle;
+            peakTorque=sign*torque;
+            double travel=sign*(angle-lowAngle);
+            if (lowTorque>0 && travel>.12) Stiffness=Clamp((peakTorque-lowTorque)/travel,.3,200);
+        }
+
+        internal bool Observe(double now,double command,double? measuredAngle,double torque,double amps,double rpm)
+        {
+            double t=sign*torque, peak=plan.PeakNm, angle=measuredAngle??command;
+            if (Math.Abs(torque)>plan.SeekTripNm)
+                throw new InvalidOperationException("寻峰实测 "+torque+" N·m 超过 "+plan.SeekTripNm+" N·m");
+            if (sign>0 && command-anchor>2 && torque < -Math.Max(2,.15*peak))
+            {
+                if (reversedSince<0) reversedSince=now;
+                if (now-reversedSince>=.15)
+                    throw new InvalidOperationException("正向加载时实测 "+torque+" N·m，方向相反，请核对接线及 DYN-200 方向设置");
+            }
+            else reversedSince=-1;
+            if (t>=0) crossed=true;
+            if (t>best+Math.Max(.4,peak*.008)) saturatedSince=-1;
+            best=Math.Max(t,best);
+            if (crossed && Math.Abs(amps)>=currentLimit*.95 && Math.Abs(rpm)<.3 && best<peak*.94)
+            {
+                if (saturatedSince<0) saturatedSince=now;
+                if (now-saturatedSince>=3.5)
+                    throw new InvalidOperationException("寻峰受限 · 电流持续接近 "+currentLimit+" A，达到 "+sign*best+" N·m，目标 "+Target+" N·m。请核对负载、限流和台架额定值。");
+            }
+            else saturatedSince=-1;
+
+            if (measuredAngle.HasValue && t>0)
+            {
+                double travel=sign*(angle-referenceAngle);
+                if (referenceTorque==0 && t>=peak*.04)
+                {
+                    referenceTorque=t;
+                    referenceAngle=angle;
+                }
+                else if (referenceTorque>0 && travel>=.35 && t-referenceTorque>=Math.Max(.3,peak*.02))
+                {
+                    double slope=Clamp((t-referenceTorque)/travel,.3,200);
+                    localSlope=localSlope<=0 ? slope : localSlope+.35*(slope-localSlope);
+                    referenceTorque=t;
+                    referenceAngle=angle;
+                }
+                double last=curve.Count==0 ? 0 : curve[curve.Count-1].Key;
+                if (t>=last+Math.Max(.15,peak*.015)) curve.Add(new KeyValuePair<double,double>(t,angle));
+            }
+            if (lowTorque==0 && t>=peak*.25) { lowTorque=t; lowAngle=angle; }
+            if (t<peak*.96) return false;
+            if (localSlope>0) Stiffness=localSlope;
+            RecordPeak(angle,torque);
+            return true;
+        }
+
+        internal double Advance(double command,double? measuredAngle,double torque,double dt,out double speed)
+        {
+            double t=sign*torque, rate=freeRate;
+            if (t>=plan.PeakNm*.06)
+            {
+                double remaining=Clamp(1-t/plan.PeakNm,.08,1);
+                double ramp=plan.PeakNm*Clamp(.55*remaining,.12,.55)*scale;
+                rate=Clamp(ramp/(localSlope>.2 ? localSlope : fallback),.5,90);
+            }
+            speed=Clamp(rate/6*2.5+4,4,60);
+            command+=sign*rate*Clamp(dt,.002,.05);
+            if (!measuredAngle.HasValue) return command;
+            double lead=Clamp(rate*.28+1.8,2,15);
+            return Clamp(command,measuredAngle.Value-lead,measuredAngle.Value+lead);
+        }
+    }
+}
