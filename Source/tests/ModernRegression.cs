@@ -10,6 +10,9 @@ namespace MotorWorkbench
             {
                 ExperimentCatalog.Folder=System.IO.Path.Combine(args[0],"test-packages");
                 Bootstrap.Initialize();
+                Environment.SetEnvironmentVariable("MWB_TEST_DATA",args[0]);
+                TransmissionChecks.Run();
+                ControlAudit.Run();
                 BoardProtocolChecks.Run(args[1]);
                 VirtualBoardChecks.Run();
                 H723Checks.Run();

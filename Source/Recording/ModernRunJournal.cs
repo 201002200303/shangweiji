@@ -220,7 +220,7 @@ namespace MotorWorkbench
 
             var sb = new StringBuilder(32768);
             sb.AppendLine("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>");
-            sb.AppendLine("<title>MotorWorkbench v2.1.0 台架试验报告</title>");
+            sb.AppendLine("<title>MotorWorkbench v2.2.0 台架试验报告</title>");
             sb.AppendLine("<style>");
             sb.AppendLine(":root{--bg:#f8fafc;--card:#ffffff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#0284c7}");
             sb.AppendLine("*{box-sizing:border-box}body{font-family:'Microsoft YaHei UI','PingFang SC',sans-serif;background:var(--bg);color:var(--ink);margin:0;padding:28px 24px;line-height:1.5}");
@@ -240,7 +240,7 @@ namespace MotorWorkbench
             sb.AppendLine("</style></head><body><div class='wrap'>");
 
             sb.AppendFormat(inv,
-                "<div class='head'><div><h1>MotorWorkbench v2.1.0 · 台架试验分析报告</h1>" +
+                "<div class='head'><div><h1>MotorWorkbench v2.2.0 · 台架试验分析报告</h1>" +
                 "<div class='meta'>生成时间：{0} &nbsp;|&nbsp; 台架预设：{1} &nbsp;|&nbsp; 连接通道：{2}</div></div>" +
                 "<div class='badge'>采样 {3} 帧 · {4:0.2} s</div></div>",
                 DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", inv),

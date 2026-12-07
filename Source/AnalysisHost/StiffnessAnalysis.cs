@@ -12,6 +12,7 @@ namespace MotorWorkbench
         public double torque0,raw;
         public int cycle;
         public bool formal;
+        public double? pair,torqueAge,angleAge,flangeAge; public bool? dual;
         public double time, phase, target, measured, twist, rotor, flange;
     }
 
@@ -57,7 +58,10 @@ namespace MotorWorkbench
                     double cycle = number("cycle"), formal = number("is_formal");
                     if (cycle < 1 || cycle != Math.Truncate(cycle) || (formal != 0 && formal != 1))
                         throw new InvalidDataException("周期号或正式标记无效");
+                    Func<string,double?> opt=k=>index.ContainsKey(k)&&index[k]<fields.Length&&fields[index[k]]!=""?(double?)number(k):null;
                     rows.Add(new StiffnessPoint {
+                        pair=opt("pair_delta_ms"),torqueAge=opt("torque_age_ms"),angleAge=opt("angle_age_ms"),flangeAge=opt("flange_age_ms"),
+                        dual=opt("dual_angle").HasValue?(bool?)(number("dual_angle")==1):null,
                         cycle = checked((int)cycle), formal = formal == 1, time = number("time_s"),
                         phase = number("phase_s"), target = number("target_nm"), measured = number(index.ContainsKey("corrected_nm")?"corrected_nm":"dyn200_nm"),
                         raw=number("dyn200_nm"), torque0=index.ContainsKey("torque0")?number("torque0"):0,

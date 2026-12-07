@@ -1,4 +1,4 @@
-MotorWorkbench v2.1.0 uses Microsoft WebView2 (SDK notices in Source/.deps) and the following bundled front-end libraries. AntdUI and ScottPlot notices in historical releases refer to the retired desktop.
+MotorWorkbench v2.2.0 uses Microsoft WebView2 (SDK notices in Source/.deps) and the following bundled front-end libraries. AntdUI and ScottPlot notices in historical releases refer to the retired desktop.
 
 react
 MIT License

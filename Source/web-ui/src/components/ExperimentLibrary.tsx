@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {Bench,resolve,label} from './Bench';
 import {AppState} from '../types';
 import {req} from '../api';
 
@@ -28,15 +29,27 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
   const [limits,setLimits]=useState({maxTorqueNm:'',maxCurrentA:'',maxVoltageV:'10',ttlMinutes:'60'});
   const active=state.running||state.debugging||state.calibrating;
   const edited=()=>{setReview(undefined);setError('');};
+  const drafts=React.useRef<Record<string,{values:Record<string,string>,bench?:Bench,source:string}>>({});
+  const [bench,bind]=useState<Bench>();
+  const suggest=async(keep=false)=>{
+    if(!pkg)return;
+    const b=await resolve({period:Number(values.period||120),fraction:pkg.ratedFraction||1,...(keep?{context:bench?.context,frozen:bench,peak:Number(values.peak??Number(values.rated)*Number(pkg.ratedFraction))}:{})});
+    const next={...values};
+    for(const [key,n] of Object.entries(b.suggested))if(n!=null&&key in next&&(!keep||['kp','ki','ff','integral','slew'].includes(key)))next[key]=typeof n==="string"?n:String(Number(n.toPrecision(10)));
+    edited();bind(b);setValues(next);setSource(label(b));
+  };
   const choose=(d:Definition)=>{
-    setPkg(d);setValues(Object.fromEntries(d.parameters.map(([key,,,v])=>[key,String(v)])));
-    setHistory(undefined);setSource('试验包示例');edited();
+    if(pkg)drafts.current[pkg.digest]={values,bench,source};
+    const old=drafts.current[d.digest];
+    setPkg(d);bind(old?.bench);setValues(old?.values??Object.fromEntries(d.parameters.map(([key,,,v])=>[key,String(v)])));
+    setHistory(undefined);setSource(old?.source??'试验包示例');edited();
   };
   const load=()=>req<{packages:Definition[];folder:string}>('/api/experiments').then(r=>{
     setList(r.packages);setFolder(r.folder);if(r.packages.length) choose(r.packages.find(d=>d.id===(pkg?.id??'stiffness'))??r.packages[0]);
   }).catch(e=>setError(e.message));
   useEffect(()=>{void load();},[]);
   useEffect(()=>{edited();setSimulate(!state.connected||state.transport==='h723-virtual');},[state.connectionId,state.bootId]);
+  useEffect(()=>{setReview(undefined)},[state.auxEncoder?.port,state.auxEncoder?.mode,state.auxEncoder?.connected]);
   useEffect(()=>{
     let current=true;
     setReport(undefined);
@@ -47,7 +60,8 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
     }).catch(e=>{if(current)setError(e.message);});
     return ()=>{current=false;};
   },[state.hasReport,state.archivePath]);
-  const payload={id:pkg?.id,digest:pkg?.digest,values,simulate,checkOnly:false,connectionId:state.connectionId};
+  const demand=Number(values.peak??Number(values.rated)*Number(pkg?.ratedFraction));
+  const payload={id:pkg?.id,digest:pkg?.digest,bench,values,simulate,checkOnly:false,connectionId:state.connectionId};
   async function perform(action:()=>Promise<void>){
     setBusy(true);setError('');
     try{await action();}catch(e){setError(String(e));}finally{setBusy(false);}
@@ -99,6 +113,15 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
         <section key={pkg.digest} style={panel} className="space-y-5">
           <div><h3 className="text-lg font-semibold">{pkg.name}</h3>
             <p className="mt-1 leading-6 opacity-75">{pkg.description}</p></div>
+          <button className={button} disabled={active||busy} onClick={()=>perform(()=>suggest())}>按当前台架填入建议参数</button>
+          {bench&&<div className="text-xs space-y-2">导入自 {label(bench)} · 扭矩按传感器端填写，折算至待测输出乘 {bench.transmission.outputFactor}。{values.loads!=null?"扫点按传感器端额定的 10%、20%、30% 填入，可修改。":""}仅填同名参数，电流、跳闸和电压保持原值。
+          {values.ff!=null&&<p>{bench.suggested.ff==null?"缺少扭矩常数，控制参数保留原值。":"修改峰值或周期后可重新计算。"}<button disabled={active||busy} className={button} onClick={()=>perform(()=>suggest(true))}>按草稿峰值与周期重算增益</button></p>}</div>}
+          {Number.isFinite(demand)&&values.ff!=null&&<p className="text-xs">
+            正式峰值前馈约 {Number((demand*Number(values.ff)).toPrecision(5))} A · 电流限幅 {values.current} A · 实测中止 {values.trip} N·m
+            {demand*Number(values.ff)>Number(values.current)&&" · 预计触及限流，请核对"}
+            {demand>=Number(values.trip)&&" · 目标达到中止值，请核对"}
+          </p>}
+          {!simulate&&state.auxEncoder&&<p>优先使用常驻 {state.auxEncoder.port} · 模式 {state.auxEncoder.mode}</p>}
           <fieldset disabled={active||busy} className="space-y-4">
             <div data-primary className="grid sm:grid-cols-3 gap-4">
               {pkg.parameters.filter(([k])=>!sections.some(s=>s.keys.includes(k))).map(field)}
@@ -107,7 +130,7 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
             {sections.map(s=><details key={s.title+(s.serial?String(simulate):"")} open={!!s.serial&&!simulate} className="border-t pt-3" style={{borderColor:'var(--hairline, #8884)'}}>
               <summary className="cursor-pointer leading-7"><strong className="inline-block min-w-[6em]">{s.title}</strong>
                 <span className="text-[13px] opacity-80">{summary(s.summary)}</span>
-                {s.serial&&!simulate&&<span className="ml-2 font-medium">{values[s.serial]||'单端 · 假定输出固定'}</span>}
+                {s.serial&&!simulate&&<span className="ml-2 font-medium">{(!simulate&&state.auxEncoder?.port)||values[s.serial]||'单端 · 假定输出固定'}</span>}
               </summary>
               {s.help&&<p className="my-3 text-xs leading-5 opacity-80">{s.help}</p>}
               <div className="grid sm:grid-cols-2 gap-4 mt-3">{pkg.parameters.filter(([k])=>s.keys.includes(k)).map(field)}</div>
@@ -117,7 +140,7 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
               <div className="flex flex-wrap gap-2">
                 <button className={button} onClick={()=>setup(false)}>载入本机设置</button>
                 <button className={button} title="切换实机模式后可保存接线、保护与整定值，不写板卡" onClick={()=>setup(true)}>保存台架设置</button>
-                <button className={button} onClick={()=>{edited();setSource('试验包示例');setValues({...values,...Object.fromEntries(pkg.parameters.filter(([k])=>savedKeys.includes(k)).map(([k,,,v])=>[k,String(v)]))});}}>恢复示例</button>
+                <button className={button} onClick={()=>{edited();bind(undefined);setSource('试验包示例');setValues({...values,...Object.fromEntries(pkg.parameters.filter(([k])=>savedKeys.includes(k)).map(([k,,,v])=>[k,String(v)]))});}}>恢复示例</button>
               </div>
             </div>}
           </fieldset>
@@ -125,14 +148,14 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
         <div className="space-y-4">
           <section style={panel} className="space-y-3">
             <h3 className="font-semibold">运行与限制</h3>
-            <fieldset disabled={active||busy} className="space-y-3">
+          <fieldset disabled={active||busy} className="space-y-3">
               <select aria-label="运行设备" className="studio-input p-2 w-full" value={simulate?'demo':'board'}
                 onChange={e=>{edited();setSimulate(e.target.value==='demo');}}>
                 <option value="demo">离线演练 · 不向实机发送指令</option>
                 <option value="board">台架设置与实机运行 · {state.connected?state.port:'尚未连接'}</option>
               </select>
               <p className="rounded-md border-l-4 border-teal-600 bg-teal-500/10 p-3 font-medium">{summary(pkg.runText||pkg.name)}</p>
-              {pkg.hasPrecheck&&<p className="text-xs">{values.port?.trim()?'双端测角 · 请核对辅助角的方向和倍率':'单端测角 · 假定输出端固定，无法检测滑移或执行辅助角偏转限制'}</p>}
+              {pkg.hasPrecheck&&<p className="text-xs">{(!simulate&&state.auxEncoder)||values.port?.trim()?'双端测角 · 请核对辅助角的方向和倍率':'单端测角 · 假定输出端固定，无法检测滑移或执行辅助角偏转限制'}</p>}
               <p className="text-xs">{simulate?'使用虚拟板和合成数据，不占用实机。':'请核对当前样品、台架设置和板卡读回。'}</p>
               <button className={button+' w-full py-2 font-medium'} onClick={check}>预检参数</button>
               {review&&<div className="space-y-2 text-xs">

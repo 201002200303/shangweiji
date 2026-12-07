@@ -9,6 +9,7 @@ namespace MotorWorkbench
 {
     internal sealed class BenchPreset
     {
+        public string CalibratedAt="", CalibrationSource="历史存档";
         public string Name = "";
         public string Note = "";
         public byte DynDecimals = 3;
@@ -25,7 +26,7 @@ namespace MotorWorkbench
         {
             return new BenchPreset
             {
-                Name = Name,
+                CalibratedAt=CalibratedAt, CalibrationSource=CalibrationSource, Name = Name,
                 Note = Note,
                 DynDecimals = DynDecimals,
                 MaxTorqueNm = MaxTorqueNm,
@@ -44,8 +45,7 @@ namespace MotorWorkbench
     {
         static readonly object Gate = new object();
         static readonly string StorePath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "MotorWorkbench", "bench_presets.xml");
+            JointModuleProfile.Root, "bench_presets.xml");
 
         public static List<BenchPreset> BuiltIns()
         {
@@ -116,6 +116,7 @@ namespace MotorWorkbench
                         }
                         list.Add(new BenchPreset
                         {
+                            CalibratedAt=(string)el.Attribute("CalibratedAt") ?? "", CalibrationSource=(string)el.Attribute("CalibrationSource") ?? "历史存档",
                             Name = (string)el.Attribute("name") ?? "未命名台架",
                             Note = (string)el.Attribute("note") ?? "",
                             DynDecimals = byte.Parse((string)el.Attribute("dynDecimals") ?? "3", inv),
@@ -174,6 +175,7 @@ namespace MotorWorkbench
             var inv = CultureInfo.InvariantCulture;
             var root = new XElement("presets",
                 list.Select(p => new XElement("preset",
+                    new XAttribute("CalibratedAt",p.CalibratedAt),new XAttribute("CalibrationSource",p.CalibrationSource),
                     new XAttribute("name", p.Name ?? ""),
                     new XAttribute("note", p.Note ?? ""),
                     new XAttribute("dynDecimals", p.DynDecimals.ToString(inv)),

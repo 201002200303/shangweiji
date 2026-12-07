@@ -28,6 +28,8 @@ def call(port, path, body=None):
 
 
 def invoke(port, name, args):
+    if name in ("modules","bench"):
+        return call(port,name)
     if name == "status":
         state = call(port, "state")
         return {k: state.get(k) for k in (
@@ -56,6 +58,8 @@ def invoke(port, name, args):
 
 
 TOOLS = {
+    "modules": ("List joint modules and sources", {}),
+    "bench": ("Read fixture, recommendations and encoder", {}),
     "status": ("Read run identity, progress, stop outcome and archive location", {}),
     "packages": ("List installed experiment definitions, parameter defaults and digests", {}),
     "review": ("Read-only preflight. Supply id, digest, values, checkOnly and simulate in plan", {"plan": "object"}),
@@ -79,7 +83,7 @@ def rpc(port, request):
         supported = ("2025-06-18", "2025-03-26", "2024-11-05")
         version = params.get("protocolVersion")
         result = {"protocolVersion": version if version in supported else supported[0],
-                  "capabilities": {"tools": {}}, "serverInfo": {"name": "motorworkbench", "version": "2.1.0"}}
+                  "capabilities": {"tools": {}}, "serverInfo": {"name": "motorworkbench", "version": "2.2.0"}}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
@@ -115,7 +119,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", required=True, type=int)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("packages", "status", "mcp"):
+    for name in ("packages", "status", "modules", "bench", "mcp"):
         sub.add_parser(name)
     sub.add_parser("connect").add_argument("device")
     for name in ("review", "simulate", "start"):

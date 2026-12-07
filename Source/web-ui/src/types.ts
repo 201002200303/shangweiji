@@ -53,6 +53,8 @@ export interface AppState extends StopOutcome {
   transport: string;
   port: string;
   ports: string[];
+  channels?:Record<string,Reading>;
+  auxEncoder?:{port:string;mode:number;connected:boolean;reading:Reading;relativeDeg:number|null;badFrames:number;gaps:number;lastError:string};
   firmware: string;
   modeMask: number;
   periodMs: number;
@@ -89,7 +91,7 @@ export interface AppState extends StopOutcome {
   historyCount: number;
   calMessage: string;
   calProgress: number;
-  calPoints: CalPoint[];
+  scannedAt?:string; scanCurve?:FeedforwardPt[]; calPoints: CalPoint[];
   calVerify: CalVerifyResult | null;
 }
 
@@ -99,6 +101,7 @@ export interface FeedforwardPt {
 }
 
 export interface BenchPreset {
+  calibratedAt?:string; calibrationSource?:string;
   name: string;
   note: string;
   dynDecimals: number;
@@ -142,7 +145,7 @@ export interface BoardIdentity {
 }
 
 export type SafetyParamsPatch = Partial<Pick<
-  BoardParams, 'protectMask' | 'tripNm' | 'motorLimitMa' | 'dacLimitMv' | 'dacMismatchMv' | 'ntcTripC'
+  BoardParams, 'dynSign' | 'protectMask' | 'tripNm' | 'motorLimitMa' | 'dacLimitMv' | 'dacMismatchMv' | 'ntcTripC'
 >>;
 
 export interface PreviewGroupSummary {
@@ -487,3 +490,5 @@ export function serializePlanPayload(
     ...(focusGroupId ? { focusGroupId } : {})
   };
 }
+
+export type Reading={value:number|null;updateHz:number;ageMs:number|null};

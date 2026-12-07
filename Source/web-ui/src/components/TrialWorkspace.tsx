@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { NumericInput } from './NumericInput';
 import {
-  AppState, BenchPreset, BoardParams, BrakeMode, formatDuration, GlobalPlanConfig, LOCK_LOAD_DEFAULTS, makeGroup, makeStep, MotorMode,
+  AppState, BrakeMode, formatDuration, GlobalPlanConfig, LOCK_LOAD_DEFAULTS, makeGroup, makeStep, MotorMode,
   REPEAT_POLICY_LABELS, RepeatPolicy, Sample, TIME_UNIT_LABELS, TimeUnit, toSeconds,
   TRIAL_TEMPLATES, TrialGroup, TrialStep, WaveShape
 } from '../types';
@@ -26,11 +26,6 @@ interface Props {
   onChangeScopePrefs: (next: ScopePrefs) => void;
   onStart: (onlyChecked: boolean, previewOnly: boolean) => void;
   onStop: () => void;
-  presets: BenchPreset[];
-  params: BoardParams | null;
-  onApplyPreset: (name: string) => Promise<void> | void;
-  onRefreshParams: () => void;
-  onOpenCalibration: () => void;
 }
 
 const MOTOR_MODE_LABELS: Record<MotorMode, { label: string; unit: string }> = {
@@ -102,15 +97,14 @@ type Selection = { kind: 'group'; groupId: string } | { kind: 'step'; groupId: s
 
 export const TrialWorkspace: React.FC<Props> = ({
   state, samples, groups, setGroups, globalPlan, setGlobalPlan, canUndo, onUndo, dark, scopePrefs, onChangeScopePrefs,
-  onStart, onStop, presets, params, onApplyPreset, onRefreshParams, onOpenCalibration
+  onStart, onStop
 }) => {
   const [sel, setSel] = useState<Selection>(() =>
     groups[0]?.steps[0]
       ? { kind: 'step', groupId: groups[0].id, stepId: groups[0].steps[0].id }
       : { kind: 'group', groupId: groups[0]?.id || '' }
   );
-  const [sideTab, setSideTab] = useState<'tree' | 'templates' | 'flash'>('tree');
-  const [applyingPreset, setApplyingPreset] = useState<string>('');
+  const [sideTab, setSideTab] = useState<'tree' | 'templates' >('tree');
   const [viewMode, setViewMode] = useState<'auto' | 'preview' | 'scope'>('auto');
   const [scopeFullscreen, setScopeFullscreen] = useState<boolean>(false);
 
@@ -366,41 +360,6 @@ export const TrialWorkspace: React.FC<Props> = ({
       <div className="flex-1 min-h-0 flex">
         {!scopeFullscreen && (
           <aside className="w-[348px] shrink-0 hairline-r flex flex-col min-h-0" style={{ background: 'var(--chrome)' }}>
-            {/* Always-Visible Active Flash Strategy Banner */}
-            <div
-              className="shrink-0 px-3 py-1.5 hairline-b flex items-center justify-between gap-2 text-[11px]"
-              style={{ background: 'var(--surface)' }}
-            >
-              <button
-                onClick={() => setSideTab(sideTab === 'flash' ? 'tree' : 'flash')}
-                className="flex items-center gap-1.5 min-w-0 text-left hover:opacity-90"
-                title="点击在首页直接切换或查看当前板卡 Flash 标定策略"
-              >
-                <Cpu className="w-3.5 h-3.5 shrink-0 text-sky-400" />
-                <span className="truncate font-semibold" style={{ color: 'var(--ink)' }}>
-                  {state.activePreset || '默认策略'}
-                </span>
-                {params && (
-                  <span
-                    className="tabular text-[10px] px-1 py-0.2 rounded hairline shrink-0"
-                    style={{
-                      color: params.loadedFromFlash ? '#10b981' : '#f59e0b',
-                      borderColor: params.loadedFromFlash ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.4)'
-                    }}
-                  >
-                    {params.loadedFromFlash ? 'Flash' : 'RAM'} · {params.dynDecimals}位 · {params.dynSign < 0 ? '-1' : '+1'}
-                  </span>
-                )}
-              </button>
-              <button
-                onClick={() => setSideTab(sideTab === 'flash' ? 'tree' : 'flash')}
-                className="shrink-0 px-1.5 py-0.5 rounded text-[10.5px] studio-btn"
-              >
-                {sideTab === 'flash' ? '返回编排' : '切换策略'}
-              </button>
-            </div>
-
-            {/* Top Tab Switcher: 组合编排 | 快捷模板 | Flash 策略 */}
             <div className="h-[36px] shrink-0 px-3 hairline-b flex items-center justify-between gap-1.5 text-xs">
               <div className="inline-flex rounded-md p-0.5 hairline" style={{ background: 'var(--surface-2)' }}>
                 <button
@@ -425,18 +384,6 @@ export const TrialWorkspace: React.FC<Props> = ({
                 >
                   快捷模板
                 </button>
-                <button
-                  onClick={() => setSideTab('flash')}
-                  className="px-2 py-0.5 rounded text-[11px]"
-                  style={{
-                    background: sideTab === 'flash' ? 'var(--elevated)' : 'transparent',
-                    color: sideTab === 'flash' ? 'var(--ink)' : 'var(--muted)',
-                    fontWeight: sideTab === 'flash' ? 600 : 400
-                  }}
-                >
-                  Flash 策略
-                </button>
-              </div>
               <button
                 onClick={onUndo}
                 disabled={!canUndo || state.running}
@@ -447,126 +394,8 @@ export const TrialWorkspace: React.FC<Props> = ({
               </button>
             </div>
 
-            {sideTab === 'flash' ? (
-              <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
-                {/* Live Board Flash Summary */}
-                <div className="p-2.5 rounded-lg hairline space-y-2" style={{ background: 'var(--surface)' }}>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11.5px] font-semibold flex items-center gap-1.5">
-                      <Cpu className="w-3.5 h-3.5 text-sky-400" /> 当前板卡 Flash 实读
-                    </span>
-                    <button
-                      onClick={onRefreshParams}
-                      disabled={!state.connected || state.running}
-                      className="h-[22px] px-1.5 studio-btn text-[10.5px] flex items-center gap-1"
-                    >
-                      <RefreshCw className="w-3 h-3" /> 刷新
-                    </button>
-                  </div>
-                  {params ? (
-                    <div className="grid grid-cols-2 gap-1.5 text-[11px] tabular">
-                      <div className="p-1.5 rounded hairline" style={{ background: 'var(--surface-2)' }}>
-                        <div style={{ color: 'var(--muted)' }}>存储来源</div>
-                        <div className="font-semibold" style={{ color: params.loadedFromFlash ? '#10b981' : '#f59e0b' }}>
-                          {params.loadedFromFlash ? 'Flash 持久生效' : 'RAM 临时参数'}
-                        </div>
-                      </div>
-                      <div className="p-1.5 rounded hairline" style={{ background: 'var(--surface-2)' }}>
-                        <div style={{ color: 'var(--muted)' }}>DYN-200 协议</div>
-                        <div className="font-semibold">
-                          {params.dynDecimals} 位小数 · {params.dynSign < 0 ? '反向 (-1)' : '正向 (+1)'}
-                        </div>
-                      </div>
-                      <div className="p-1.5 rounded hairline" style={{ background: 'var(--surface-2)' }}>
-                        <div style={{ color: 'var(--muted)' }}>制动器前馈表</div>
-                        <div className="font-semibold">
-                          {params.feedforward.length} 点
-                          {params.feedforward.length > 0 && ` · ${(params.feedforward[params.feedforward.length - 1].torqueMnm / 1000).toFixed(1)} N·m`}
-                        </div>
-                      </div>
-                      <div className="p-1.5 rounded hairline" style={{ background: 'var(--surface-2)' }}>
-                        <div style={{ color: 'var(--muted)' }}>相电流 / OUT1 上限</div>
-                        <div className="font-semibold">
-                          {(params.motorLimitMa / 1000).toFixed(1)} A · {params.dacLimitMv > 0 ? `${(params.dacLimitMv / 1000).toFixed(1)} V` : '10.0 V'}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                      {state.connected ? '正在读取板卡 Flash 参数…' : '未连接板卡：切换策略将预设保存，连机后点击即可写入 Flash。'}
-                    </div>
-                  )}
-                </div>
-
-                {/* Saved Flash Strategy List */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold" style={{ color: 'var(--ink-2)' }}>
-                      可选台架 Flash 策略 ({presets.length})
-                    </span>
-                    <button
-                      onClick={onOpenCalibration}
-                      className="text-[11px] text-sky-400 hover:underline flex items-center gap-1"
-                    >
-                      <Compass className="w-3 h-3" /> 新建/标定 →
-                    </button>
-                  </div>
-                  {state.connected&&<p className="text-xs leading-5">写入会更新制动参数和标定表。若预设电流更高，板卡相电流上限也会提高至该值。</p>}
-                  {presets.map((p) => {
-                    const isActive = state.activePreset === p.name;
-                    const busy = applyingPreset === p.name;
-                    const maxFfNm = p.feedforward.length > 0 ? p.feedforward[p.feedforward.length - 1].torqueMnm / 1000 : p.maxTorqueNm;
-                    return (
-                      <div
-                        key={p.name}
-                        className="p-2.5 rounded-lg hairline space-y-1.5"
-                        style={{
-                          background: isActive ? 'var(--elevated)' : 'var(--surface)',
-                          borderColor: isActive ? 'rgba(56,189,248,0.55)' : 'var(--hairline)'
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-[12px] font-semibold truncate flex items-center gap-1.5">
-                              <span>{p.name}</span>
-                              {isActive && (
-                                <span className="text-[10px] px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-400 font-medium shrink-0">
-                                  当前
-                                </span>
-                              )}
-                            </div>
-                            {p.note && <div className="text-[10.5px] truncate mt-0.5" style={{ color: 'var(--muted)' }}>{p.note}</div>}
-                          </div>
-                          <button
-                            disabled={state.running || state.calibrating || state.debugging || busy}
-                            onClick={async () => {
-                              setApplyingPreset(p.name);
-                              try { await onApplyPreset(p.name); } finally { setApplyingPreset(''); }
-                            }}
-                            className={`shrink-0 h-[26px] px-2.5 text-[11px] rounded-md flex items-center gap-1 ${
-                              isActive ? 'studio-btn' : 'studio-btn-primary'
-                            }`}
-                          >
-                            <Check className="w-3 h-3" />
-                            {busy ? '写入中…' : (state.connected ? (isActive ? '重写 Flash' : '写入 Flash') : '选用')}
-                          </button>
-                        </div>
-                        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] tabular" style={{ color: 'var(--muted)' }}>
-                          <span>DYN {p.dynDecimals} 位</span>
-                          <span>前馈 {p.feedforward.length} 点 ({maxFfNm.toFixed(1)} N·m)</span>
-                          <span>OUT1 {p.dacLimitMv > 0 ? `${(p.dacLimitMv / 1000).toFixed(1)} V` : '10 V'}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {presets.length === 0 && (
-                    <div className="p-4 text-center rounded-lg hairline text-[11.5px]" style={{ color: 'var(--muted)' }}>
-                      暂无已保存策略，请前往「标定向导」新建。
-                    </div>
-                  )}
-                </div>
               </div>
-            ) : sideTab === 'templates' ? (
+            {sideTab === 'templates' ? (
               <div className="flex-1 overflow-y-auto p-3 space-y-2">
                 {TRIAL_TEMPLATES.map((tpl, idx) => (
                   <button

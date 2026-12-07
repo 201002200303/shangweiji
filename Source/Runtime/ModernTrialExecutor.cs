@@ -220,6 +220,7 @@ namespace MotorWorkbench
                         var voltage=window.Observe(sample,elapsed,gap);
                         if (voltage.HasValue) return voltage.Value;
                     }
+                    else window.ResetWindow();
                 }
             }
 

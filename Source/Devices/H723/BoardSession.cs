@@ -54,11 +54,19 @@ namespace MotorWorkbench
         public string Failure { get { lock (gate) return failure; } }
         public BoardSample? Latest { get { lock (gate) return latest; } }
         // Read the sample, its owner and receive time under one lock.
-        internal BoardSample? Snapshot(uint owner, out bool matches, out long age)
+        long received;
+        readonly ChannelReading angle=new ChannelReading(),torque=new ChannelReading(),current=new ChannelReading(),voltage=new ChannelReading();
+        internal object Channels(){lock(gate)return new {angle=angle.View(),torque=torque.View(),current=current.View(),voltage=voltage.View()};}
+        internal void PollAngle(){
+            var p=ReadAngle();
+            lock(gate)angle.Add(Stopwatch.GetTimestamp(),unchecked(p.TickMs-p.AgeMs),p.AngleMilliDegrees/1000d,p.AgeMs);
+        }
+        internal BoardSample? Snapshot(uint owner,out bool matches,out long age){long t;return Snapshot(owner,out matches,out age,out t);}
+        internal BoardSample? Snapshot(uint owner, out bool matches, out long age,out long stamp)
         {
             lock (gate)
             {
-                matches = latestRunId == owner && latest.HasValue;
+                stamp=received; matches = latestRunId == owner && latest.HasValue;
                 age = latest.HasValue ? clock.ElapsedMilliseconds - latestSampleAt : long.MaxValue;
                 return latest;
             }
@@ -448,6 +456,13 @@ namespace MotorWorkbench
                     if(notify!=null)
                         foreach(var point in batch.Samples)
                             if(point.Stage==BoardStage.Complete || point.Fault!=BoardFault.None) notify();
+                    received=Stopwatch.GetTimestamp();
+                    foreach(var s in batch.Samples){
+                        angle.Add(received,unchecked(s.TickMs-s.AngleAgeMs),s.AngleMilliDegrees/1000d,s.AngleAgeMs);
+                        torque.Add(received,unchecked(s.TickMs-s.TorqueAgeMs),s.TorqueMilliNm/1000d,s.TorqueAgeMs);
+                        current.Add(received,unchecked(s.TickMs-s.MotorAgeMs),s.MotorCurrentMilliA/1000d,s.MotorAgeMs);
+                        voltage.Add(received,unchecked(s.TickMs-s.DacAgeMs),s.DacMeasuredMilliV/1000d,s.DacAgeMs);
+                    }
                     latest = batch.Samples[batch.Samples.Length - 1];
                     latestRunId = batch.RunId;
                     latestSampleAt = clock.ElapsedMilliseconds;

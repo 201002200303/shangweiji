@@ -66,6 +66,9 @@ namespace MotorWorkbench
         public bool FastForward { get { return virtualLink != null && virtualLink.ManualClock; } }
         public BoardSample? Latest { get { return session.Latest; } }
         internal BoardSample? Snapshot(uint owner,out bool matches,out long age) { return session.Snapshot(owner,out matches,out age); }
+        internal object Channels(){return session.Channels();}
+        internal void PollAngle(){session.PollAngle();}
+        internal BoardSample? Snapshot(uint owner,out bool matches,out long age,out long stamp){return session.Snapshot(owner,out matches,out age,out stamp);}
         internal long ReceptionAgeMs { get { return session.LatestSampleAgeMs; } }
         internal Action<H723Setpoint,BoardSample?> ValidateCommand;
         internal void OnControlLost(Action notify)

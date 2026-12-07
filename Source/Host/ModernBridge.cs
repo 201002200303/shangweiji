@@ -76,7 +76,7 @@ namespace MotorWorkbench
                 }
 
                 string path = ctx.Request.Url.AbsolutePath;
-                if (headless && path!="/api/state" && path!="/api/experiments" && path!="/api/experiments/report" &&
+                if (headless && !(ctx.Request.HttpMethod=="GET"&&(path=="/api/modules"||path=="/api/bench")) && path!="/api/state" && path!="/api/experiments" && path!="/api/experiments/report" &&
                     path!="/api/experiments/analyze" && path!="/api/automation/simulate" && path!="/api/automation/stop" &&
                     path!="/api/experiments/review" && !(startup!=null && (path=="/api/automation/connect" || path=="/api/automation/start" || path=="/api/estop" || path=="/api/disconnect")))
                     throw new InvalidOperationException("无窗口宿主未开放此接口。实机需 --allow-physical 和显式包络，通过 automation 接口执行。");
@@ -141,6 +141,11 @@ namespace MotorWorkbench
                     WriteAttachment(ctx,workbench.ReadReport(),"text/html","MotorWorkbench-report.html");
                     return;
                 }
+                else if(path=="/api/modules"&&ctx.Request.HttpMethod=="GET")result=new {ok=true,modules=JointModuleProfile.Load()};
+                else if(path=="/api/bench"&&ctx.Request.HttpMethod=="GET")result=workbench.Bench(null);
+                else if(path=="/api/bench"&&ctx.Request.HttpMethod=="POST")result=workbench.Bench(ReadBody(ctx));
+                else if(path=="/api/monitor" && ctx.Request.HttpMethod=="GET"){workbench.Monitor();result=new {ok=true};}
+                else if(path.StartsWith("/api/aux-encoder/") && ctx.Request.HttpMethod=="POST")result=workbench.Auxiliary(path.Substring("/api/aux-encoder/".Length),ReadBody(ctx));
                 else if (path == "/api/state" && ctx.Request.HttpMethod == "GET")
                     result = workbench.Snapshot();
                 else if (path == "/api/prefs" && ctx.Request.HttpMethod == "GET")

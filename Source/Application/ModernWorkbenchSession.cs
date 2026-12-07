@@ -63,6 +63,38 @@ namespace MotorWorkbench
             catch { return new string[0]; }
         }
 
+        internal object Bench(Dictionary<string,object> req){
+            lock(gate){
+                var t=Transmission.Load();
+                if(req!=null&&req.ContainsKey("context"))t=JointModuleProfile.Json.ConvertToType<Transmission>(req["context"]);
+                if(req!=null&&Request.Bool(req,"measure",false)){
+                    var value=req["measured"];
+                    JointModuleProfile.Measure(Request.Str(req,"measureId",t.moduleId),value==null?(double?)null:Convert.ToDouble(value));
+                }
+                var result=t.Resolve(req==null?120:Request.Dbl(req,"period",120),req==null?1:Request.Dbl(req,"fraction",1),
+                    req!=null&&req.ContainsKey("peak")?(double?)Request.Dbl(req,"peak",0):null,
+                    req!=null&&req.ContainsKey("frozen")?JointModuleProfile.Json.ConvertToType<Transmission.Imported>(req["frozen"]):null);
+                if(req!=null&&Request.Bool(req,"save",false))t.Save();
+                return new {ok=true,bench=result,auxEncoder=aux==null?null:aux.View()};
+            }
+        }
+        FlangeEncoder aux;
+        internal Func<string,byte,FlangeEncoder> OpenEncoder=(name,mode)=>new FlangeEncoder(name,mode,null);
+        DateTime monitorUntil, nextAngle;
+        public void Monitor(){lock(gate)monitorUntil=DateTime.UtcNow.AddSeconds(3);}
+        public object Auxiliary(string action,Dictionary<string,object> req){
+            lock(gate){
+                if(action=="zero"){if(aux==null)throw new IOException("辅助编码器未连接");aux.Zero();}
+                else if(action=="connect"||action=="disconnect"){
+                    string name=Request.Str(req,"port","").Trim();
+                    int mode=action!="connect"?1:(int)Request.Encoded(req,"vescMode",1,4);
+                    if(action=="connect"&&(name==""||name.Equals(portName,StringComparison.OrdinalIgnoreCase)||!(mode==1||mode==2||mode==4)))throw new ArgumentException("请选择独立串口及模式 1、2 或 4");
+                    var old=aux;aux=null;if(old!=null)old.Dispose();
+                    if(action=="connect")aux=OpenEncoder(name,(byte)mode);
+                }else throw new ArgumentException("未知辅助通道操作");
+                return new {ok=true};
+            }
+        }
         public object Snapshot()
         {
             var ports = AvailablePorts();
@@ -74,14 +106,14 @@ namespace MotorWorkbench
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, envelope, version = "2.1.0", url, connected = board != null, transport, port = portName, ports,
+                    ok = true, envelope, version = "2.2.0", url, connected = board != null, transport, port = portName, ports,
                     connectionId = board == null ? (long?)null : connectionId,
                     bootId = board == null ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,
                     modeMask = board == null ? 0 : (int)board.Features.ModeMask,
                     periodMs = board == null ? 5 : board.PeriodMs,
                     supportsStall = board != null && board.Supports(H723Mode.StallTorque),
-                    activePreset, running, previewMode = trial != null && trial.Preview,
+                    auxEncoder=aux==null?null:aux.View(),channels=board==null?null:board.Channels(),activePreset, running, previewMode = trial != null && trial.Preview,
                     analysisStatus = trial == null ? "" : trial.Summary, hasReport = trial != null && trial.Report.Length != 0,
                     calibrating = activity == Activity.Calibration, debugging = activity == Activity.Debug,
                     debugSpeedRpm=manual.Speed, debugCurrentA=manual.Current, debugDacMv=(int)manual.Voltage,
@@ -93,7 +125,7 @@ namespace MotorWorkbench
                     lockStage = running ? p.LockStage : null, lockedBrakeV = running ? p.LockedV : null,
                     lockedTargetNm = running ? p.TargetNm : null, lockElapsedS = running ? Math.Round(p.LockElapsedS, 2) : 0,
                     lockTimeoutS = running ? p.LockTimeoutS : null,
-                    calMessage = c.Message, calProgress = c.Progress, calPoints = c.Points, calVerify = c.Verification
+                    scannedAt=c.ScannedAt, scanCurve=c.Curve, calMessage = c.Message, calProgress = c.Progress, calPoints = c.Points, calVerify = c.Verification
                 };
             }
         }
@@ -370,6 +402,10 @@ namespace MotorWorkbench
                 {
                     RefreshEnvelope();
                     if (board == null || activity == Activity.Trial || activity == Activity.Calibration) continue;
+                    if(activity==Activity.None && board.Supports(H723Mode.Position) && DateTime.UtcNow<monitorUntil && DateTime.UtcNow>=nextAngle){
+                        nextAngle=DateTime.UtcNow.AddMilliseconds(200);
+                        try{WithBoard((b,id)=>{b.PollAngle();return true;});}catch(Exception ex){status="空闲测角 · "+ex.Message;}
+                    }
                     var sample = board.Latest;
                     if (sample.HasValue)
                         Journal.Publish(ModernRunJournal.ToSample(sample.Value, clock.Elapsed.TotalSeconds, 0,
@@ -421,6 +457,18 @@ namespace MotorWorkbench
             }
         }
 
+        internal TrialRun CompileExperiment(Dictionary<string,object> request)
+        {
+            var run=ExperimentCommands.Compile(request);
+            object snapshot;
+            if(request.TryGetValue("bench",out snapshot))run.Bench=snapshot as Dictionary<string,object>;
+            lock(gate){
+                var cycle=run as TorqueCycleRun;
+                if(cycle!=null&&!run.Preview&&board!=null&&!board.IsVirtual&&aux!=null)cycle.Use(aux);
+            }
+            return run;
+        }
+
         internal object StartAutomation(Dictionary<string,object> request)
         {
             lock(gate)
@@ -428,7 +476,7 @@ namespace MotorWorkbench
                 RefreshEnvelope();
                 if(envelope==null) throw new InvalidOperationException("自动化托管未开启、已到期或已撤销");
                 request["simulate"]=false;
-                var run=ExperimentCommands.Compile(request);
+                var run=CompileExperiment(request);
                 run.Envelope=envelope;
                 return Submit(run);
             }
@@ -462,7 +510,7 @@ namespace MotorWorkbench
 
         internal object Experiment(Dictionary<string,object> request,bool inspect)
         {
-            var run=ExperimentCommands.Compile(request);
+            var run=CompileExperiment(request);
             if (inspect)
             {
                 if(!run.Preview && Request.Bool(request,"automation",false))
@@ -557,7 +605,7 @@ namespace MotorWorkbench
         {
             var preset = new BenchPreset
             {
-                Name = Request.Str(req, "name", "未命名台架"), Note = Request.Str(req, "note", ""),
+                CalibratedAt=Request.Str(req,"calibratedAt",""), CalibrationSource=Request.Str(req,"calibrationSource","未知"), Name = Request.Str(req, "name", "未命名台架"), Note = Request.Str(req, "note", ""),
                 DynDecimals = req.ContainsKey("dynDecimals") ? (byte)Request.Encoded(req,"dynDecimals",0,3) : (byte)3,
                 MaxTorqueNm = Request.Dbl(req, "maxTorqueNm", 2.8), MaxCurrentA = Request.Dbl(req, "maxCurrentA", 1),
                 DacLimitMilliV = req.ContainsKey("dacLimitMv") ? (ushort)Request.Encoded(req,"dacLimitMv",0,10000) : (ushort)0,
@@ -566,12 +614,11 @@ namespace MotorWorkbench
                 KdX100 = req.ContainsKey("kdX100") ? (uint)Request.Encoded(req,"kdX100",0,int.MaxValue) : (uint)50,
                 Feedforward = Request.ParseFeedforward(req.ContainsKey("feedforward") ? req["feedforward"] : null) ?? new FeedforwardPoint[0]
             };
-            return WithBoard((b, id) =>
-            {
-                if (b != null && Request.Bool(req, "applyToBoard", false)) ApplyPresetToBoard(b, preset);
-                var all = WorkbenchPresets.SaveOrUpdate(preset);
-                lock (gate) { activePreset = preset.Name; return new { ok = true, presets = SerializePresets(all), activePreset }; }
-            }, false);
+            lock(gate){
+                var all=WorkbenchPresets.SaveOrUpdate(preset);
+                activePreset=preset.Name;
+                return new {ok=true,presets=SerializePresets(all),activePreset};
+            }
         }
 
         public object HandleApplyPreset(Dictionary<string, object> req)
@@ -579,16 +626,11 @@ namespace MotorWorkbench
             string name = Request.Str(req, "name", "");
             var preset = WorkbenchPresets.LoadAll().FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
             if (preset == null) throw new ArgumentException("未找到台架预设：" + name);
-            return WithBoard((b, id) =>
-            {
-                if (b != null) ApplyPresetToBoard(b, preset);
-                lock (gate)
-                {
-                    activePreset = preset.Name;
-                    status = b != null ? "已切换预设并写入 Flash · " + preset.Name : "已选中预设 · " + preset.Name;
-                    return new { ok = true, activePreset, preset = SerializePreset(preset) };
-                }
-            }, false);
+            lock(gate){
+                activePreset=preset.Name;
+                status="本机草稿 · "+preset.Name;
+                return new {ok=true,activePreset,preset=SerializePreset(preset)};
+            }
         }
 
         public object HandleDeletePreset(string name)
@@ -607,25 +649,7 @@ namespace MotorWorkbench
             disposed = true;
             try { TransitionBoard(null, "none", ""); }
             catch (IOException) { }
-            telemetryThread.Join(250);
-        }
-
-        static void ApplyPresetToBoard(H723Connection b, BenchPreset preset)
-        {
-            var p = b.ReadParams().Clone();
-            p.DynDecimals = preset.DynDecimals;
-            p.DacLimitMilliV = preset.DacLimitMilliV;
-            p.KpX100 = preset.KpX100;
-            p.KiX100 = preset.KiX100;
-            p.KdX100 = preset.KdX100;
-            p.Feedforward = preset.Feedforward ?? new FeedforwardPoint[0];
-            if (preset.MaxCurrentA > 0)
-            {
-                uint presetLimitMa = (uint)Math.Max(100, Math.Round(preset.MaxCurrentA * 1000.0));
-                if (presetLimitMa > p.MotorLimitMilliA)
-                    p.MotorLimitMilliA = presetLimitMa;
-            }
-            b.ApplyParams(p, true);
+            telemetryThread.Join(250); if(aux!=null)aux.Dispose();
         }
 
         static object[] SerializePresets(List<BenchPreset> list) { return list.Select(SerializePreset).ToArray(); }
@@ -634,7 +658,7 @@ namespace MotorWorkbench
         {
             return new Dictionary<string, object>
             {
-                { "name", p.Name },
+                { "calibratedAt", p.CalibratedAt }, { "calibrationSource", p.CalibrationSource }, { "name", p.Name },
                 { "note", p.Note },
                 { "dynDecimals", (int)p.DynDecimals },
                 { "maxTorqueNm", p.MaxTorqueNm },

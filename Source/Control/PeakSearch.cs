@@ -10,7 +10,7 @@ namespace MotorWorkbench
         readonly double anchor, currentLimit, scale, freeRate, fallback;
         readonly List<KeyValuePair<double,double>> curve = new List<KeyValuePair<double,double>>();
         readonly int sign;
-        double best, referenceTorque, referenceAngle, lowTorque, lowAngle, localSlope, peakTorque;
+        double progressTorque,best, referenceTorque, referenceAngle, lowTorque, lowAngle, localSlope, peakTorque;
         double saturatedSince = -1, reversedSince = -1;
         bool crossed;
         internal double Stiffness, PeakAngle;
@@ -23,10 +23,10 @@ namespace MotorWorkbench
             sign=positive==null ? 1 : -1;
             crossed=sign>0;
             scale=Clamp(plan.RampAps/1.5,.5,4);
-            Stiffness=positive==null ? 10 : positive.Stiffness;
-            fallback=positive==null ? Math.Max(1,plan.PeakNm/25) : positive.Stiffness;
-            freeRate=positive==null ? Clamp(18*scale,12,90) :
-                Clamp(Math.Max(24,(positive.PeakAngle-anchor)*.9)*scale,18,90);
+            // Until contact is identified allow 10% of peak per 50 ms at 200 Nm/deg.
+            fallback=200;
+            Stiffness=positive==null?fallback:positive.Stiffness;
+            freeRate=Math.Min(90,plan.PeakNm*.01);
         }
 
         static double Clamp(double x,double min,double max) { return Math.Max(min,Math.Min(max,x)); }
@@ -47,7 +47,7 @@ namespace MotorWorkbench
             PeakAngle=angle;
             peakTorque=sign*torque;
             double travel=sign*(angle-lowAngle);
-            if (lowTorque>0 && travel>.12) Stiffness=Clamp((peakTorque-lowTorque)/travel,.3,200);
+            if (lowTorque>0 && travel>=.002) Stiffness=Clamp((peakTorque-lowTorque)/travel,.3,200);
         }
 
         internal bool Observe(double now,double command,double? measuredAngle,double torque,double amps,double rpm)
@@ -63,9 +63,9 @@ namespace MotorWorkbench
             }
             else reversedSince=-1;
             if (t>=0) crossed=true;
-            if (t>best+Math.Max(.4,peak*.008)) saturatedSince=-1;
+            if (t>progressTorque+Math.Max(.001,peak*.008)){progressTorque=t;saturatedSince=-1;}
             best=Math.Max(t,best);
-            if (crossed && Math.Abs(amps)>=currentLimit*.95 && Math.Abs(rpm)<.3 && best<peak*.94)
+            if (crossed && Math.Abs(amps)>=currentLimit*.95 && Math.Abs(rpm)<.3 && t<peak*.96)
             {
                 if (saturatedSince<0) saturatedSince=now;
                 if (now-saturatedSince>=3.5)
@@ -76,12 +76,12 @@ namespace MotorWorkbench
             if (measuredAngle.HasValue && t>0)
             {
                 double travel=sign*(angle-referenceAngle);
-                if (referenceTorque==0 && t>=peak*.04)
+                if (referenceTorque==0 && t>=peak*.005)
                 {
                     referenceTorque=t;
                     referenceAngle=angle;
                 }
-                else if (referenceTorque>0 && travel>=.35 && t-referenceTorque>=Math.Max(.3,peak*.02))
+                else if (referenceTorque>0 && travel>=.002 && t-referenceTorque>=Math.Max(.001,peak*.01))
                 {
                     double slope=Clamp((t-referenceTorque)/travel,.3,200);
                     localSlope=localSlope<=0 ? slope : localSlope+.35*(slope-localSlope);
@@ -89,7 +89,7 @@ namespace MotorWorkbench
                     referenceAngle=angle;
                 }
                 double last=curve.Count==0 ? 0 : curve[curve.Count-1].Key;
-                if (t>=last+Math.Max(.15,peak*.015)) curve.Add(new KeyValuePair<double,double>(t,angle));
+                if (t>=last+Math.Max(.001,peak*.015)) curve.Add(new KeyValuePair<double,double>(t,angle));
             }
             if (lowTorque==0 && t>=peak*.25) { lowTorque=t; lowAngle=angle; }
             if (t<peak*.96) return false;
@@ -101,16 +101,17 @@ namespace MotorWorkbench
         internal double Advance(double command,double? measuredAngle,double torque,double dt,out double speed)
         {
             double t=sign*torque, rate=freeRate;
-            if (t>=plan.PeakNm*.06)
+            if(sign<0&&t<-.06*plan.PeakNm)rate=Math.Min(90,Math.Max(freeRate,-t/Stiffness));
+            if (localSlope>0 || t>=plan.PeakNm*.06)
             {
                 double remaining=Clamp(1-t/plan.PeakNm,.08,1);
                 double ramp=plan.PeakNm*Clamp(.55*remaining,.12,.55)*scale;
-                rate=Clamp(ramp/(localSlope>.2 ? localSlope : fallback),.5,90);
+                rate=Clamp(ramp/(localSlope>.2 ? localSlope : fallback),.0001,90);
             }
             speed=Clamp(rate/6*2.5+4,4,60);
             command+=sign*rate*Clamp(dt,.002,.05);
             if (!measuredAngle.HasValue) return command;
-            double lead=Clamp(rate*.28+1.8,2,15);
+            double lead=Clamp(rate*.10,.002,15);
             return Clamp(command,measuredAngle.Value-lead,measuredAngle.Value+lead);
         }
     }

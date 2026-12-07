@@ -256,7 +256,7 @@ namespace MotorWorkbench
             if (H723Setpoint.Milli(peakCurrent) > settings.MotorLimitMilliA)
                 review.errors.Add(string.Format("{0} · 请求电流或限流 {1} A，超过板卡当前相电流上限 {2} A。请调整段参数或在设备与安全核对板卡设置。",label,peakCurrent,settings.MotorLimitMilliA/1000.0));
             if (SineStall != null)
-                review.details.Add(string.Format("{0} · 正弦寻峰无独立超时，旧超时字段不生效。上位机寻峰及峰值保持超矩阈值 {1} N·m，运行阈值 {2} N·m。正向位移超过 2° 且反向扭矩超过 max(2 N·m, 峰值的 15%) 持续 150 ms 会中止。寻峰电流达到限流的 95%、转速低于 0.3 rpm、已达峰值不足目标 94% 持续 3.5 s 会中止。运行检查抱闸输出。寻峰斜率用于速度倍率，限制为 0.5–4 倍。",label,SineStall.SeekTripNm,SineStall.RunTripNm));
+                review.details.Add(string.Format("{0} · 正弦寻峰无独立超时，旧超时字段不生效。上位机寻峰及峰值保持超矩阈值 {1} N·m，运行阈值 {2} N·m。正向位移超过 2° 且反向扭矩超过 max(2 N·m, 峰值的 15%) 持续 150 ms 会中止。寻峰电流达到限流的 95%、转速低于 0.3 rpm、实测不足目标 96% 且无明显进展持续 3.5 s 会中止。接触前按 200 N·m/° 估算慢进，峰顶修正限各侧行程 25%。运行检查抱闸输出。寻峰斜率用于速度倍率，限制为 0.5–4 倍。",label,SineStall.SeekTripNm,SineStall.RunTripNm));
             double? voltage = SineStall != null || MotorMode == H723Mode.StallTorque ? (double?)stallMv/1000.0 :
                 BrakeMode == TrialBrakeMode.DirectVoltage ? (double?)Math.Max(0,brake.Max) : null;
             if(envelope!=null)

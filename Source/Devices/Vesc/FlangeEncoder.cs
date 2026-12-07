@@ -67,16 +67,36 @@ namespace MotorWorkbench
     {
         readonly SerialPort port;
         readonly Thread reader;
-        readonly ICapture capture;
+        ICapture capture;
+        internal readonly byte EncoderMode;
+        internal string PortName {get{return port==null?"replay":port.PortName;}}
+        readonly FlangeDecoder decoder=new FlangeDecoder();
+        readonly ChannelReading channel=new ChannelReading();
+        double zero;
+        int gaps;
+        internal void Attach(ICapture sink){lock(gate)capture=sink;}
+        internal void Zero(){lock(gate){if(sequence==0)throw new IOException("尚未收到有效角度");zero=degrees;}}
+        internal object View(){lock(gate){var reading=channel.View();return new {angleDeg=reading.value,reading.updateHz,reading.ageMs,connected=!closing&&failure==null,port=PortName,mode=EncoderMode,
+            reading,relativeDeg=sequence==0?(double?)null:degrees-zero,badFrames=decoder.BadFrames,gaps,lastError=failure};}}
         readonly object gate = new object();
         volatile bool closing;
         string failure;
         long stamp, sequence;
         double degrees;
 
+        internal FlangeEncoder(byte mode){EncoderMode=mode;}
+        internal void Receive(byte[] bytes,int count,long received){
+            decoder.Feed(bytes,count,(raw,angle)=>{
+                lock(gate){
+                    if(sequence>0&&received-stamp>Stopwatch.Frequency)gaps++;
+                    degrees=angle;stamp=received;sequence++;channel.Add(received,sequence,angle,0);
+                    if(capture!=null)capture.Event("flange",new {sequence,raw,angle,received,badFrames=decoder.BadFrames});
+                }
+            });
+        }
         public FlangeEncoder(string name, byte mode, ICapture capture)
         {
-            this.capture = capture;
+            EncoderMode=mode; this.capture = capture;
             port = new SerialPort(name, 115200) { ReadTimeout = 100, WriteTimeout = 300, DtrEnable = true, RtsEnable = true };
             reader = new Thread(Read) { IsBackground = true, Name = "MWB-Flange" };
             try { port.Open(); port.DiscardInBuffer(); Mode(mode); reader.Start(); }
@@ -91,7 +111,7 @@ namespace MotorWorkbench
 
         void Read()
         {
-            var decoder = new FlangeDecoder();
+
             var bytes = new byte[512];
             while (!closing)
             {
@@ -99,21 +119,19 @@ namespace MotorWorkbench
                 {
                     int count = port.Read(bytes, 0, bytes.Length);
                     long received = Stopwatch.GetTimestamp();
-                    decoder.Feed(bytes, count, (raw, angle) => {
-                        lock (gate) { degrees = angle; stamp = received; sequence++; }
-                        capture.Event("flange", new { sequence, raw, angle, received, badFrames = decoder.BadFrames });
-                    });
+                    Receive(bytes,count,received);
                 }
                 catch (TimeoutException) { }
                 catch (Exception ex) { lock (gate) failure = ex.Message; return; }
             }
         }
 
-        public bool TryRead(out double angle, out double ageMs)
+        public bool TryRead(out double angle,out double ageMs){long t;return TryRead(out angle,out ageMs,out t);}
+        public bool TryRead(out double angle, out double ageMs,out long received)
         {
             lock (gate)
             {
-                if (failure != null) throw new IOException("法兰编码器断流 · " + failure);
+                received=stamp;if(closing)throw new IOException("辅助编码器已断开");if (failure != null) throw new IOException("法兰编码器断流 · " + failure);
                 angle = degrees;
                 ageMs = (Stopwatch.GetTimestamp() - stamp) * 1000.0 / Stopwatch.Frequency;
                 return sequence != 0;
@@ -122,7 +140,7 @@ namespace MotorWorkbench
 
         public void Dispose()
         {
-            closing = true;
+            closing = true;if(port==null)return;
             try { reader.Join(500); Mode(0); }
             finally { port.Dispose(); }
         }

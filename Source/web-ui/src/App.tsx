@@ -5,6 +5,7 @@ import {
   TRIAL_TEMPLATES, TrialGroup
 } from './types';
 import { TrialWorkspace } from './components/TrialWorkspace';
+import {BenchButton} from './components/Bench';
 import { ExperimentLibrary } from './components/ExperimentLibrary';
 import { defaultScopePrefs, ScopePrefs } from './components/UPlotOscilloscope';
 import { CalibrationWizard } from './components/CalibrationWizard';
@@ -14,7 +15,7 @@ import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw } from 'l
 type TabKey = 'trial' | 'calibration' | 'device' | 'limits' | 'experiments';
 
 const INITIAL_STATE: AppState = {
-  version: '2.1.0',
+  version: '2.2.0',
   url: '',
   connected: false,
   bootId: null,
@@ -207,7 +208,10 @@ export default function App() {
     };
   }, [board]);
 
-  useEffect(() => { void refreshParams(); }, [board, refreshParams]);
+  const completedScan=state.calibrating?undefined:state.scannedAt;
+  useEffect(()=>{void refreshParams()},[board,refreshParams]);
+  useEffect(()=>{if(completedScan)void refreshParams()},[completedScan,refreshParams]);
+  useEffect(()=>{if(!state.running&&!state.calibrating&&!state.debugging&&currentLookup?.error?.includes("板卡活动进行中"))void refreshParams()},[state.running,state.calibrating,state.debugging,currentLookup?.error,refreshParams]);
 
   const saveSafety = async (patch: SafetyParamsPatch) => {
     if (!board || !params || board !== boardRef.current || savingSafetyFor === board) return;
@@ -290,15 +294,6 @@ export default function App() {
     try {
       const result = await api.estop();
       showToast(result.stopMessage || '急停请求已处理', result.stopResult === 'Unconfirmed');
-    } catch (e: any) { showToast(e.message, true); }
-  };
-
-  const handleApplyPreset = async (name: string) => {
-    try {
-      const r = await api.applyPreset(name);
-      await refreshPresets();
-      if (boardRef.current) await refreshParams();
-      showToast(state.connected ? `已切换 Flash 策略「${r.activePreset}」并写入板卡` : `已选中台架策略「${r.activePreset}」`);
     } catch (e: any) { showToast(e.message, true); }
   };
 
@@ -398,7 +393,7 @@ export default function App() {
               {state.ports.map((p) => (
                 <option key={p} value={p} style={{ background: 'var(--chrome)', color: 'var(--ink)' }}>{p} · 实机 H723</option>
               ))}
-            </select>
+            </select><BenchButton/>
             {!state.connected && (
               <button onClick={handleRefreshPorts} className="p-0.5 opacity-60 hover:opacity-100" title="刷新串口">
                 <RefreshCw className="w-3 h-3" />
@@ -489,11 +484,6 @@ export default function App() {
             onChangeScopePrefs={setScopePrefs}
             onStart={handleStartRun}
             onStop={handleStopRun}
-            presets={presets}
-            params={params}
-            onApplyPreset={handleApplyPreset}
-            onRefreshParams={refreshParams}
-            onOpenCalibration={() => switchTab('calibration')}
           />
         )}
         {tab === 'calibration' && (
@@ -535,7 +525,7 @@ export default function App() {
         </div>
         <div className="flex items-center gap-4 shrink-0 tabular">
           {state.archivePath && <button title={state.archivePath} onClick={() => window.prompt('本次试验原始记录目录（可复制）', state.archivePath)}>记录目录</button>}
-          <span>预设：{state.activePreset}</span>
+          <span>本机存档 · {state.activePreset}</span>
           <span>样本：{samples.length}</span>
         </div>
       </footer>

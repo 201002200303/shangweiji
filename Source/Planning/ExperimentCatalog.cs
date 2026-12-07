@@ -54,7 +54,7 @@ namespace MotorWorkbench
             d.digest = Hash(text);
             return d;
         }
-        internal static string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"MotorWorkbench","Experiments");
+        internal static string Folder = Path.Combine(JointModuleProfile.Root,"Experiments");
         internal static ExperimentDefinition[] List()
         {
             var result = new List<ExperimentDefinition>();

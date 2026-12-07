@@ -65,9 +65,9 @@ namespace MotorWorkbench
             Directory.CreateDirectory(folder);
             using(var w=new StreamWriter(Path.Combine(folder,"measurement.csv"),false,Encoding.UTF8))
             {
-                w.WriteLine("time_s,cycle,is_formal,phase_s,target_nm,dyn200_nm,theta_i_deg,theta_o_deg,theta_g_arcmin,torque0,corrected_nm");
+                w.WriteLine("time_s,cycle,is_formal,phase_s,target_nm,dyn200_nm,theta_i_deg,theta_o_deg,theta_g_arcmin,torque0,corrected_nm,pair_delta_ms,torque_age_ms,angle_age_ms,flange_age_ms,dual_angle");
                 foreach(var p in rows)
-                    w.WriteLine(string.Join(",",new[]{p.time,p.cycle,p.formal?1:0,p.phase,p.target,p.raw,p.rotor,p.flange,p.twist,p.torque0,p.measured}.Select(x=>x.ToString("R",Inv))));
+                    w.WriteLine(string.Join(",",new[]{p.time,p.cycle,p.formal?1:0,p.phase,p.target,p.raw,p.rotor,p.flange,p.twist,p.torque0,p.measured}.Select(x=>x.ToString("R",Inv)))+","+string.Join(",",new[]{p.pair,p.torqueAge,p.angleAge,p.flangeAge}.Select(x=>x.HasValue?x.Value.ToString("R",Inv):""))+","+(p.dual.HasValue?(p.dual.Value?"1":"0"):""));
             }
         }
 
@@ -79,6 +79,10 @@ namespace MotorWorkbench
             File.WriteAllText(Path.Combine(folder,"metrics.json"),new JavaScriptSerializer().Serialize(a),Encoding.UTF8);
             var html=new StringBuilder("<!doctype html><html lang='zh-CN'><meta charset='utf-8'><title>双向刚度报告</title><style>body{max-width:940px;margin:28px auto;padding:0 22px;font:15px/1.7 system-ui;color:#183342;background:white}h1{font-size:24px}h2{font-size:19px;margin-top:30px}table{border-collapse:collapse;width:100%}td,th{padding:7px;border-bottom:1px solid #ccd8dc;text-align:right}svg{display:block;width:100%;break-inside:avoid}small{color:#526776}</style><body>");
             html.Append("<h1>双向准静态刚度</h1><p>"+H(source)+"</p><small>"+a.method+" · "+rows.Count+" 点 · ±"+F(peak)+" N·m · "+F(period)+" s/圈 · 角度对实测扭矩线性拟合，刚度取斜率倒数</small>");
+            var offsets=rows.Where(p=>p.pair.HasValue).Select(p=>p.pair.Value).OrderBy(x=>x).ToArray();
+            int n=offsets.Length;
+            html.Append("<p>"+(rows.All(p=>p.dual==true)?"双端直接测角":rows.All(p=>p.dual==false)?"单端测角（不满足双端规范，仅供研发参考）":"历史测角方式未确认")+
+                " · 板卡减辅助接收时差 "+(n==0?"无配对时间":("中位数 "+F((offsets[(n-1)/2]+offsets[n/2])/2)+" ms · P95 "+F(offsets[(int)Math.Ceiling(.95*n)-1])+" ms"))+"</p>");
             html.AppendFormat(Inv,"<h2>正向 {0}　负向 {1} N·m/角分</h2><p>重复性 {2} / {3}　正式记录跟踪 RMS {4} N·m</p>",F(a.positive),F(a.negative),Spread(a.positiveSpreadPct),Spread(a.negativeSpreadPct),F(a.rmsNm));
             html.Append("<p>"+H(a.repeatability)+" "+H(a.product)+"</p>");
             if(a.positiveSpreadPct>5 || a.negativeSpreadPct>5) html.Append("<strong>至少一个方向超过研发建议值，请复核。</strong>");

@@ -114,7 +114,7 @@ namespace MotorWorkbench
             else if (tqs.Count > 1)
             {
                 tqs[tqs.Count - 1] = Math.Max(peakTq, tqs[tqs.Count - 2] + 1e-3);
-                angs[angs.Count - 1] = peakDeg;
+                angs[angs.Count - 1] = positiveSide?Math.Max(peakDeg,angs[angs.Count-2]):Math.Min(peakDeg,angs[angs.Count-2]);
             }
             tqOut = tqs.ToArray();
             angOut = angs.ToArray();
@@ -141,10 +141,10 @@ namespace MotorWorkbench
             double blendW = sp.PeakNm * 0.06;
             double cmdAngleDeg = CmdAngleDeg;
 
-            double posStrokeDeg = Math.Max(0.5, LookupPosAngle(sp.PeakNm) - posContact);
-            double negStrokeDeg = Math.Max(0.5, negContact - LookupNegAngle(sp.PeakNm));
+            double posStrokeDeg = Math.Max(.001, LookupPosAngle(sp.PeakNm) - posContact);
+            double negStrokeDeg = Math.Max(.001, negContact - LookupNegAngle(sp.PeakNm));
             double maxTravelDeg = Math.Max(posStrokeDeg, negStrokeDeg);
-            double maxTrimDeg = Math.Max(5.0, maxTravelDeg * 0.25);
+            double posTrimLimit=posStrokeDeg*.25,negTrimLimit=negStrokeDeg*.25;
 
             double flankPeakDegS = maxTravelDeg * omega;
             double flankSpeedRpm = Clamp(flankPeakDegS / 6.0 * 2.5 + 4.0, 6.0, 80.0);
@@ -159,9 +159,9 @@ namespace MotorWorkbench
                 double tq=measured.Value;
                 double err = refAligned - tq;
                 if (refAligned >= sp.PeakNm * 0.70 && tq > sp.PeakNm * 0.30)
-                    trimPos = Clamp(trimPos + (1.2 / kPos) * err * dt, -maxTrimDeg, maxTrimDeg);
+                    trimPos = Clamp(trimPos + (1.2 / kPos) * err * dt, -posTrimLimit, posTrimLimit);
                 else if (refAligned <= -sp.PeakNm * 0.70 && tq < -sp.PeakNm * 0.30)
-                    trimNeg = Clamp(trimNeg + (1.2 / kNeg) * err * dt, -maxTrimDeg, maxTrimDeg);
+                    trimNeg = Clamp(trimNeg + (1.2 / kNeg) * err * dt, -negTrimLimit, negTrimLimit);
             }
 
             if (leadTargetNm >= blendW)

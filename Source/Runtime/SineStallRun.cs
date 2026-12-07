@@ -31,7 +31,7 @@ namespace MotorWorkbench
             Stopwatch clock, double start, double baseTime, bool addToTotal, int stepIndex, int round, CancellationToken token)
         {
             double startingTotal;
-            double maxA = Math.Max(0.2, Math.Min(Math.Min(sp.MaxCurrentA, 409.5), settings.MotorLimitMilliA / 1000.0));
+            double maxA = Math.Min(sp.MaxCurrentA,settings.MotorLimitMilliA/1000.0);
             const double PreLockS = 0.60;
             const double HoldConfirmS = 0.25;
             double anchorDeg = board.InitialAngleDegrees();
@@ -155,7 +155,7 @@ namespace MotorWorkbench
 
             double retStart = clock.Elapsed.TotalSeconds;
             double returnDist = Math.Abs(centerDeg - returnStartDeg);
-            double centerGlideS = SineStallCalibration.Clamp(returnDist / 40.0, 0.55, 2.5);
+            double centerGlideS = Math.Max(.55,returnDist/40.0);
             double centerSpeedRpm = SineStallCalibration.Clamp(returnDist / centerGlideS / 6.0 * 2.2 + 4.0, 6.0, 45.0);
             foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {
@@ -199,7 +199,7 @@ namespace MotorWorkbench
         {
             double start = clock.Elapsed.TotalSeconds;
             double lastLoopT = start;
-            double maxA = Math.Max(0.2, Math.Min(Math.Min(sp.MaxCurrentA, 409.5), settings.MotorLimitMilliA / 1000.0));
+            double maxA = Math.Min(sp.MaxCurrentA,settings.MotorLimitMilliA/1000.0);
             double tripNm = sp.RunTripNm;
             foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {

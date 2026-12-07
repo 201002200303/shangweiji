@@ -14,11 +14,11 @@ namespace MotorWorkbench
         readonly List<Dictionary<string, object>> calPoints = new List<Dictionary<string, object>>();
         Dictionary<string, object> calVerifyResult;
         string calMessage = "";
-        double calProgress;
+        double calProgress; string scannedAt; object curve;
 
         internal sealed class CalibrationStatus
         {
-            public string Message;
+            public string Message, ScannedAt; public object Curve;
             public double Progress;
             public Dictionary<string, object>[] Points;
             public Dictionary<string, object> Verification;
@@ -28,7 +28,7 @@ namespace MotorWorkbench
         {
             lock (gate) return new CalibrationStatus
             {
-                Message = calMessage, Progress = calProgress, Points = calPoints.ToArray(), Verification = calVerifyResult
+                ScannedAt=scannedAt, Curve=curve, Message = calMessage, Progress = calProgress, Points = calPoints.ToArray(), Verification = calVerifyResult
             };
         }
 
@@ -147,15 +147,12 @@ namespace MotorWorkbench
             var stop = lease.StopMotion();
             if (!stop.Confirmed) throw new IOException(stop.Message);
             token.ThrowIfCancellationRequested();
-            var prm = b.ReadParams().Clone();
-            prm.Feedforward = ff.ToArray();
-            token.ThrowIfCancellationRequested();
-            b.ApplyParams(prm, true);
-
             lock (gate)
             {
+                scannedAt=DateTimeOffset.Now.ToString("o");
+                curve=ff.ConvertAll(p=>new {torqueMnm=p.TorqueMilliNm,mv=p.MilliV});
                 calProgress = 1.0;
-                calMessage = string.Format("标定完成！已采集 {0} 个单调有效点并写入 Flash（最大 {1:0.###} N·m @ {2:0.##} V）",
+                calMessage = string.Format("标定完成！已采集 {0} 个单调有效点，尚未写板，自检使用板卡当前表（最大 {1:0.###} N·m @ {2:0.##} V）",
                     ff.Count, ff[ff.Count - 1].TorqueMilliNm / 1000.0, ff[ff.Count - 1].MilliV / 1000.0);
                 return calMessage;
             }
@@ -171,7 +168,7 @@ namespace MotorWorkbench
             double boardLimitA = settings.MotorLimitMilliA / 1000.0;
             if (currentA > boardLimitA + 1e-6)
                 throw new InvalidOperationException(string.Format(
-                    "自检相电流上限 ({0:0.##} A) 超过当前板卡 Flash 保护上限 ({1:0.##} A)，请先在「标定向导」或「设备与安全」提高相电流上限并写入 Flash。",
+                    "自检相电流上限 ({0:0.##} A) 超过当前板卡 Flash 保护上限 ({1:0.##} A)，请先在「标定向导」或「设备与安全」核对相电流上限。",
                     currentA, boardLimitA));
             uint owner = lease.BeginRun();
             var sw = Stopwatch.StartNew();

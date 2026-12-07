@@ -21,7 +21,7 @@ internal static class GuiRunner
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     static readonly List<string> Results = new List<string>();
     static readonly List<string> Shots = new List<string>();
-    const string Version = "2.1.0";
+    const string Version = "2.2.0";
     const string FirmwareVersion = "2.4.3";
     const int Port = 18921;
     static string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
@@ -192,6 +192,10 @@ internal static class GuiRunner
             Thread.Sleep(350);
             page.Capture(outDir,"09_stiffness_report.png","合成演练 · 刚度报告与曲线");
             Pass("T14 双向刚度演练生成报告");
+            page.ClickButton("按当前台架填入建议参数",false);
+            page.WaitFor("Math.abs(Number(document.querySelector('[data-param=ff]').value)-1/1.4)<1e-8","import direct");
+            page.ClickButton("按草稿峰值与周期重算增益",false);
+            page.WaitFor("!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('按当前台架填入')).disabled && !document.querySelector('[role=alert]')","recompute draft");
             page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=试验包]');s.value='backlash';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
             page.WaitFor("document.querySelector('[data-param=rated]')!=null && !document.querySelector('[data-param=rated]').closest('section').parentElement.querySelector('input[type=checkbox]')","direct start without confirmation");
             page.ClickButton("启动演练",false);
@@ -199,7 +203,9 @@ internal static class GuiRunner
             page.Evaluate("document.querySelector('iframe[title=运行报告]').scrollIntoView();true");
             Thread.Sleep(450);
             page.Capture(outDir,"11_backlash.png","背隙 · Python 逐圈报告");
-            Pass("外部脚本 · 无勾选、无预检直接运行十圈并显示报告");
+            page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=试验包]');s.value='stiffness';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+            page.WaitFor("document.querySelector('[data-param=peak]')?.value==='10' && document.body.innerText.includes('导入自')","draft retained");
+            Pass("外部脚本十圈报告、显式导入、按草稿重算及跨包保留");
             PostJson("/api/run/start", Json.Serialize(new {previewOnly=true,steps=new[]{
                 new {mode="sine_stall",durationS=4,sineStallPeakNm=20,sineStallPeriodS=4,stallLockV=6,stallMaxCurrentA=5}
             }}));
@@ -216,7 +222,7 @@ internal static class GuiRunner
         }
         catch (Exception ex)
         {
-            Console.WriteLine("GUI_ACCEPTANCE_FAIL: " + ex.Message);
+            Console.WriteLine("GUI_ACCEPTANCE_FAIL: " + ex);
             WriteReport(Path.Combine(outDir, "report.html"), false, ex.Message);
             return 1;
         }
@@ -379,6 +385,16 @@ internal static class GuiRunner
     {
         var previous = GetJson("/api/params");
         page.ClickButton("设备与安全", false);
+        page.WaitFor("document.body.innerText.includes('测量通道') && document.body.innerText.includes('回采 · OUT1')","five channel monitor");
+        page.Capture(outDir,"12_channels.png","五路测量通道 · 虚拟板");
+        page.ClickButton("台架装夹",true);
+        page.WaitFor("document.querySelector('[data-bench-preview]')?.innerText.includes('前馈 0.714286')","direct FF");
+        page.Evaluate("(()=>{const s=document.querySelectorAll('aside select')[1];s.value='series_gearbox';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+        page.WaitFor("document.querySelector('[data-bench-preview]')?.innerText.includes('前馈 0.793651')","series efficiency");
+        page.Evaluate("(()=>{const s=document.querySelectorAll('aside select')[2];s.value='ec-a5020-p2-17h-b';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+        page.WaitFor("document.querySelector('[data-bench-preview]')?.innerText.includes('前馈 0.0466853')","series ratio");
+        page.Capture(outDir,"13_fixture.png","串联模组与传感器端换算");
+        page.ClickButton("关闭",false);
         page.Evaluate("window.mwbTestFetch = window.fetch; window.fetch = (url, init) => {" +
             " if (url === '/api/params' && init.method === 'POST') window.mwbSafetyPatch = JSON.parse(init.body);" +
             " if (url === '/api/params' && init.method !== 'POST' && window.mwbFailParamRead)" +
@@ -388,7 +404,7 @@ internal static class GuiRunner
         {
             PostJson("/api/disconnect", "{}");
             var connected = PostJson("/api/connect", "{\"transport\":\"h723-virtual\"}");
-            string flashDisabled = "Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === '写入 Flash' && b.disabled)";
+            string flashDisabled = "Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === '写入板卡 Flash' && b.disabled)";
             page.WaitFor("document.body.innerText.includes('验收模拟读回失败') && " + flashDisabled, "Flash disabled without board readback");
             page.Capture(outDir, "06_safety_readback_gate.png", "设备保护 · 读回失败时禁止写入");
             RejectPost("/api/params", SafetyWrite(connected, new { ntcTripC = 70 }), "请读取当前板卡");
@@ -414,7 +430,7 @@ internal static class GuiRunner
             RejectPost("/api/params", SafetyWrite(wrongBoot, new { ntcTripC = updated }), "板卡连接已变化");
             Assert(object.Equals(page.Evaluate(flashDisabled), true), "clean readback should have no changes to submit");
             page.SetNumber("NTC 过温 (°C)", updated.ToString(CultureInfo.InvariantCulture));
-            page.ClickButton("写入 Flash", false);
+            page.ClickButton("写入板卡 Flash", false);
             page.WaitFor("document.body.innerText.includes('安全参数已写入 Flash 并校验通过')", "safety patch written and verified");
             string[] fields = (page.Evaluate("Object.keys(window.mwbSafetyPatch).sort().join(',')") as string).Split(',');
             Assert(fields.SequenceEqual(new[] { "bootId", "connectionId", "ntcTripC", "persist" }), "only edited NTC value and identities posted");
@@ -425,12 +441,29 @@ internal static class GuiRunner
             PostJson("/api/params", SafetyWrite(baseline, new { ntcTripC = oldThreshold }));
             page.ClickButton("标定向导", false);
             page.ClickButton("2 位 (0.01)", false);
+            page.ClickButton("将小数位与方向写入板卡 Flash",false);
             page.WaitFor("document.body.innerText.includes('DYN-200 小数位已设为 2 位并写入 Flash')", "calibration parameter uses the same board identity guard");
             var calibrationParams = (Dictionary<string, object>)GetJson("/api/params")["params"];
             Assert(SampleNumber(calibrationParams, "dynDecimals") == 2, "calibration wizard retained parameter write");
             page.ClickButton("3 位 (0.001)", false);
+            page.ClickButton("将小数位与方向写入板卡 Flash",false);
             page.WaitFor("document.body.innerText.includes('DYN-200 小数位已设为 3 位并写入 Flash')", "virtual torque decimals restored");
-            Pass("T9 电流、电压、标定点越界拒绝且读回不变，保护参数读回门控、只提交改动字段、旧连接和旧 BOOT_ID 拦截、标定参数写回");
+            var codec=new JavaScriptSerializer();
+            string oldCurve=codec.Serialize(((Dictionary<string,object>)GetJson("/api/params")["params"])["feedforward"]);
+            PostJson("/api/calibrate/start",codec.Serialize(new {maxMv=4000,stepMv=1000,settleMs=350,sampleMs=200,currentA=2}));
+            page.WaitFor("document.body.innerText.includes('标定完成')","fresh scan",15000);
+            page.ClickButton("3 · 自检保存",true);
+            page.ClickButton("保存到本机",true);
+            page.WaitFor("document.body.innerText.includes('已保存到本机')","local save");
+            Func<object,string> points=table=>string.Join(",",((System.Collections.IEnumerable)table).Cast<Dictionary<string,object>>()
+                .Select(p=>p["mv"]+"/"+p["torqueMnm"]));
+            string scan=points(GetJson("/api/state")["scanCurve"]);
+            var savedTables=GetJson("/api/presets");
+            var local=((System.Collections.IEnumerable)savedTables["presets"]).Cast<Dictionary<string,object>>().Single(p=>Equals(p["name"],savedTables["activePreset"]));
+            Assert(scan!=points(codec.DeserializeObject(oldCurve))&&points(local["feedforward"])==scan,"saved fresh scan");
+            page.Capture(outDir,"14_calibration.png","本次扫描、本机存档和板卡实读");
+            Assert(oldCurve==codec.Serialize(((Dictionary<string,object>)GetJson("/api/params")["params"])["feedforward"]),"board curve unchanged");
+            Pass("T9 五通道、直连及串联前馈、保存新扫描且板卡未变，电流、电压、标定点越界拒绝且读回不变，保护参数读回门控、只提交改动字段、旧连接和旧 BOOT_ID 拦截、标定参数写回");
         }
         finally { page.Evaluate("window.fetch = window.mwbTestFetch"); }
     }
@@ -752,7 +785,9 @@ internal static class GuiRunner
         public void Capture(string directory, string filename, string caption)
         {
             var screenshot = Command("Page.captureScreenshot", new { format = "png" });
-            File.WriteAllBytes(Path.Combine(directory, filename), Convert.FromBase64String((string)screenshot["data"]));
+            string path=Path.Combine(directory,filename),temp=path+"."+Guid.NewGuid().ToString("N");
+            File.WriteAllBytes(temp,Convert.FromBase64String((string)screenshot["data"]));
+            if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
             Shots.Add(filename + "|" + caption);
         }
 

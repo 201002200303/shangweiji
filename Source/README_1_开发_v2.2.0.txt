@@ -1,11 +1,11 @@
 MotorWorkbench 开发交接
-最后更新 2026-12-06
+最后更新 2026-12-07
 
 1 项目概览
 
 MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Windows 上位机，用于双通道试验编排、自动化磁粉制动器标定、实时波形监测、工程调试与实验报告导出。
 
-当前正式发布版本为 v2.1.0（2026-12-06），程序集及文件版本 2.1.0.0。Windows 10/11 x64、.NET Framework 4.8、WebView2。配套 H723 固件仍为 v2.4.3，现场版本以握手为准。2026-11-30 同名测试版另存 Archive/legacy-v2.1.0。
+当前正式发布版本为 v2.2.0（2026-12-07），程序集及文件版本 2.2.0.0。Windows 10/11 x64、.NET Framework 4.8、WebView2。配套 H723 固件仍为 v2.4.3，现场版本以握手为准。2026-11-30 同名测试版另存 Archive/legacy-v2.2.0。
 
 2 功能清单
 
@@ -13,7 +13,7 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 
 2.1 试验编排与三模式双通道控制
 - 「组合 + 段」树形编排：支持新建、折叠、复制、上移/下移、删除、勾选参与运行（运行勾选 / 运行全部）及撤销栈。新建段自动继承当前选中段/末段的模式、抱死电压、相电流上限及电机/制动参数；斜坡段自动顺延上一段终点值。
-- 首页 Flash 策略直达：首页左侧栏顶部常驻当前 Flash 策略与回读状态条，并新增「Flash 策略」标签页，无需跳转标定向导即可查看板卡当前标定/小数量程与一键切换烧录台架预设（切至大台架预设时同步提高板卡 `motor_limit_ma` 下限，避免大电流拒收）。
+- 顶栏装夹独立于标定。各试验包显式导入。标定三来源分开，切换存档不写板。设备页监视五路有效更新。
 - 全局与组合执行策略：顶部「全局执行」支持按各组顺序运行 1 遍、整体重复指定轮数、整体循环指定时长或无限循环；单组支持运行一次、重复指定次数、循环指定时长、无限循环。当组合时长小于勾选段总和时提供琥珀色软提示与一键「改为运行一次 / 同步组时长」按钮。
 - 转动带载与自动定压：电机支持转速、电流、位置（多圈相对零点锚定）、MIT 混控、纯力矩与 Rest，提供恒值、线性斜坡、四分之一正弦弧、正弦、三角、脉冲 6 种波形；制动器支持关闭、固定电压、动态扭矩闭环（低斜率大台架归一化 PID）及「目标扭矩自动定压」（恒速寻压收敛后锁定 OUT1 电压，欠速防死锁且超调立即卸荷，同目标相邻段与连续轮次复用锁压；目标扭矩与限流范围已放宽至 500 N·m / 400 A）。
 - 堵转模式（固件级联伺服）：输入抱死电压与相电流上限（上限放宽至 400 A），固件以 200 Hz 扭矩外环驱动 20 kHz ENCOS 位置内环，结合双精度角度积分、实时局部刚度、Smith 预测在途阻尼与安全超前限幅跟踪任意目标堵转波形。
@@ -41,11 +41,15 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 
 4 文件清单
 
+Profiles/joint-modules.json 提供默认库。Planning/JointModuleProfile.cs 合并本机同 ID 覆盖项，Transmission.cs 统一换算。web-ui/src/components/Bench.tsx 编辑装夹。Devices/Vesc 管辅助帧，ChannelReading 统计最近一秒有效更新。详见 docs/control-audit-v2.2.0.md。
+
 v2.1.0 入口补充：Application/SessionEnvelope.cs、AnalysisHost/ExternalScriptAnalyzer.cs、Experiments/backlash/、tests/PlatformChecks.cs、Automation/test_adapter.py。移除 AutomationGrant.cs。
 
 按问题查 Source/docs/platform.md。源码编译清单见 sources.ps1。入口 UiKit.cs，窗口与桥接 Host，页面 web-ui/src，计划 Planning，协议 Devices，运行 Runtime，计算 Control，记录 Recording，分析 AnalysisHost，包定义 Experiments，本机工具 Automation。ui.html 由前端生成。tests 和 gui-tests 分别对应离线和真实窗口验收。
 
 5 开发日志
+
+- 2026-12-07，v2.2.0。修复扫描保存，分离持久化，加入常驻辅助口、装夹导入、配对时差和跨量级回归。
 
 - 2026-12-06，v2.1.0。取消低载资格、逐次勾选和手动 100 A 确认。新增单端测角、可选扣零、丢帧与抖动统计。SessionEnvelope 管托管范围。ExternalScriptAnalyzer 在停机封存后运行包内 Python，示例见 Experiments/backlash，扩展契约见 docs/platform.md。
 
@@ -57,7 +61,7 @@ v2.1.0 入口补充：Application/SessionEnvelope.cs、AnalysisHost/ExternalScri
 - 2026-12-03，v1.1.1（大扭矩/大行程台架正弦堵转寻峰与相电流上限修复）。移除「正弦堵转」双向寻峰超时限制与低速硬顶（原 `3.5 °/s` 与 `15 s` 超时导致 `±280 N·m / ±60°` 负寻峰被截断），升级为在线局部刚度自适应控速 + 实测非线性 `θ(τ)` 双向查找表插值 + 60° 停滞真打滑与电流饱和保护 + 按行程自适应回中与峰顶微调；修复大电流标定自检触发 `UnsafePlan` 问题，标定向导新增板卡 Flash 相电流上限实时提示与一键提高写入 Flash 按钮，全站扭矩/电流上限放宽至 `500 N·m / 400 A`，切换台架预设时自动同步提高 `motor_limit_ma`。
 - 2026-12-02，v1.1.0（功能升级与全模式控制重构）。新增「正弦堵转」双侧物理角刚度前馈闭环模式（实机 COM13 ±20 N·m 0.1–0.5 Hz 与 60 s 连续 18 周期烤机全过）；升级「堵转」固件 200 Hz 扭矩->20 kHz 位置级联伺服；修复「转动带载」多圈相对位置锚点及大台架磁粉制动器 PID 归一化与自动定载低速死锁问题；首页新增 Flash 策略状态条与一键切策略标签页；「设备与安全」新增 4 模式工程调试台；修复长时高频计划预览欠采样混叠 Bug（≥24 点/周期）。
 - 2026-12-01，v1.0.0（正式版）。正式交付里程碑版本：补齐滚轮缩放/框选/平移交互、计划预览双图/单图切换、参数独立勾选与峰谷水平虚线标线、实时示波器全局 Y/局部 Y 切换与最新值水平虚线读数游标、高审美矢量 SVG HTML 报告及时间戳防缓存。
-- 2026-11-10 至 2026-12-01，v0.2.0-beta 至 v2.4.0-beta。历史研发测试迭代（详见 `README_2_版本记录_v2.1.0.txt` 附录）。
+- 2026-11-10 至 2026-12-01，v0.2.0-beta 至 v2.4.0-beta。历史研发测试迭代（详见 `README_2_版本记录_v2.2.0.txt` 附录）。
 
 6 接手须知
 
@@ -72,6 +76,8 @@ v2.1.0 入口补充：Application/SessionEnvelope.cs、AnalysisHost/ExternalScri
 - 硬件联机要点：V1 控制口为 USB1 原生 CDC（本机实测 COM13），握手使用 GET_CAPS / GET_FEATURES；CAN1 接 CN1，扭矩传感器接 CN5，制动器模拟给定用 U11。连接大电机/大制动器台架首次运行时，可在标定向导或「设备与安全」中将板卡 Flash「相电流上限 (A)」设至电机安全工作电流并写入 Flash。
 
 7 已知限制与待办
+
+本机根目录为 %LocalAppData%/MotorWorkbench。bench_context.json 保存装夹，Profiles/joint-modules.json 保存扩展与实测值。实机未验证，读取频率受板卡上报与 USB 合包影响。
 
 经典 USB-CAN、G474、旧热试验窗口及旧 XML 工作流已退出当前版本，需要时使用 v1.2.0 快照。新增流程待实机对时、反馈极性、卸载和故障验收。回放使用 Automation/replay.ps1。包可组合已支持动作并自带 Python 分析。脚本按本机用户权限运行。下列历史说明以本次交接为准。
 

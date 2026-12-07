@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { NumericInput } from './NumericInput';
-import { api } from '../api';
+import { api,req } from '../api';
 import { AppState, BoardParams, SafetyParamsPatch } from '../types';
 import { RefreshCw, Zap, Check, RotateCcw, RotateCw, Crosshair, Gauge } from 'lucide-react';
 
@@ -32,11 +32,15 @@ const SAFETY_FIELDS = [
   { key: 'ntcTripC', label: 'NTC 过温 (°C)', step: 5 }
 ] as const;
 
-type SafetyValues = Record<typeof SAFETY_FIELDS[number]['key'] | 'protectMask', number>;
+type SafetyValues = Record<typeof SAFETY_FIELDS[number]['key'] | 'protectMask' | 'dynSign', number>;
 
 export const DeviceSafetyPanel: React.FC<Props> = ({
   state, params, paramsLoading, paramsError, savingSafety, onRefreshParams, onSaveSafety, onToast
 }) => {
+  const [port,setPort]=useState(""),[mode,setMode]=useState(1);
+  const aux=state.auxEncoder, channels=state.channels;
+  useEffect(()=>{const poll=()=>req("/api/monitor").catch(()=>{});poll();const t=setInterval(poll,1500);return ()=>clearInterval(t)},[]);
+  const act=(action:string)=>req("/api/aux-encoder/"+action,{method:"POST",body:JSON.stringify({port,vescMode:mode})}).catch(e=>onToast(e.message,true));
   const [debugTab, setDebugTab] = useState<'jog' | 'position' | 'effort' | 'continuous'>('jog');
   const [jogRpm, setJogRpm] = useState<number>(15);
   const [jogCurrentA, setJogCurrentA] = useState<number>(2.0);
@@ -146,7 +150,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
 
   const [edits, setEdits] = useState<{ source: BoardParams; values: Partial<SafetyValues> }>();
   const safetyValues = params && {
-    protectMask: params.protectMask,
+    dynSign:params.dynSign,protectMask: params.protectMask,
     tripNm: params.tripNm,
     dacLimitV: params.dacLimitMv / 1000,
     dacMismatchMv: params.dacMismatchMv,
@@ -158,7 +162,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
   const patch: SafetyParamsPatch = {};
   if (params && safetyValues) {
     const proposed: Required<SafetyParamsPatch> = {
-      protectMask: safetyValues.protectMask,
+      dynSign:safetyValues.dynSign,protectMask: safetyValues.protectMask,
       tripNm: safetyValues.tripNm,
       motorLimitMa: Math.round(safetyValues.motorLimitA * 1000),
       dacLimitMv: Math.round(safetyValues.dacLimitV * 1000),
@@ -195,6 +199,21 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
 
   return (
     <div className="h-full overflow-y-auto p-6">
+      <section className="mx-auto max-w-5xl mb-5 p-4 hairline rounded-lg text-sm space-y-3">
+        <h2>测量通道 · 最近一秒有效更新</h2>
+        <table className="w-full text-left tabular-nums"><thead><tr><th>来源</th><th>读数</th><th>Hz</th><th>数据年龄</th></tr></thead><tbody>
+        {([["电机角 · CAN1","°",channels?.angle],["输出端 · "+(aux?aux.port+" 模式 "+aux.mode:"未连接"),"°",aux?.reading],
+          ["扭矩 · DYN-200","N·m",channels?.torque],["相电流 · CAN1","A",channels?.current],["回采 · OUT1","V",channels?.voltage]] as const).map(([name,u,r])=>
+          <tr key={name}><td>{name}</td><td>{r?.value==null?"—":r.value.toFixed(4)+" "+u}</td><td>{r?.updateHz??"—"}</td>
+          <td style={{color:r?.ageMs==null?"inherit":r.ageMs>1000?"#d97706":"#099987"}}>● {r?.ageMs==null?"无有效帧":r.ageMs+" ms"}</td></tr>)}</tbody></table>
+        <p className="text-xs">空闲测角按需轮询，显示上位机可见更新。超过一秒显示橙色。模式 2 为电角度，换算需核对极对数。</p>
+        <div className="flex flex-wrap gap-3"><select className="studio-input" value={port} onChange={e=>setPort(e.target.value)}><option value="">辅助串口</option>{state.ports.filter(p=>p!==state.port).map(p=><option key={p}>{p}</option>)}</select>
+        <select className="studio-input" value={mode} onChange={e=>setMode(+e.target.value)}><option value={1}>1 输出轴机械角</option><option value={2}>2 转子电角度</option><option value={4}>4 电机折算角</option></select>
+        <button className="studio-btn" disabled={!port} onClick={()=>act("connect")}>连接辅助口 / 切换</button>
+        <button disabled={!aux} onClick={()=>act("disconnect")}>断开辅助口</button>
+        <button disabled={!aux?.connected} onClick={()=>act("zero")}>相对归零</button></div>
+        {aux&&<p>相对角 {aux.relativeDeg?.toFixed(4)??"—"}° · 坏帧 {aux.badFrames} · 超过一秒后恢复 {aux.gaps} 次 {aux.lastError} · 断开正在使用的通道会中止试验</p>}
+      </section>
       <div className="max-w-5xl mx-auto space-y-5">
         {/* Live Telemetry Readout Ribbon for Safe Debugging */}
         <div className="grid grid-cols-3 md:grid-cols-6 gap-2 text-xs tabular">
@@ -572,7 +591,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
             </div>
             <button onClick={() => onSaveSafety(patch)} disabled={safetyLocked || !hasChanges}
               className="h-[32px] px-4 studio-btn-primary text-xs flex items-center gap-1.5">
-              <Check className="w-3.5 h-3.5" /> {savingSafety ? '正在写入…' : '写入 Flash'}
+              <Check className="w-3.5 h-3.5" /> {savingSafety ? '正在写入…' : '写入板卡 Flash'}
             </button>
           </div>
 
@@ -631,26 +650,19 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
             <div>
               <span className="font-medium">DYN-200 扭矩方向</span>
               <span className="ml-2 text-[11px]" style={{ color: 'var(--muted)' }}>
-                切换后立即写入 Flash；堵转闭环前请确认正电流产生正扭矩
+                选择后点击写入板卡 Flash 生效。堵转前核对正电流对应正扭矩。
               </span>
             </div>
             <div className="inline-flex rounded-md p-0.5 hairline" style={{ background: 'var(--surface-2)' }}>
               {([{ s: 1, label: '正向 (+1)' }, { s: -1, label: '反向 (-1)' }] as const).map((item) => {
-                const cur = params ? (params.dynSign < 0 ? -1 : 1) : 1;
+                const cur = safetyValues?.dynSign;
                 const active = !!params && cur === item.s;
                 return (
                   <button
                     key={item.s}
                     type="button"
                     disabled={safetyLocked || state.bootId == null || state.connectionId == null}
-                    onClick={async () => {
-                      if (state.bootId == null || state.connectionId == null) return;
-                      try {
-                        await api.writeParams({ bootId: state.bootId, connectionId: state.connectionId }, { dynSign: item.s });
-                        onRefreshParams();
-                        onToast(`DYN-200 扭矩方向已设为 ${item.label} 并写入 Flash`);
-                      } catch (e: any) { onToast(e.message, true); }
-                    }}
+                    onClick={()=>editSafety('dynSign',item.s)}
                     className="px-2.5 py-1 rounded text-[11.5px]"
                     style={{
                       background: active ? 'var(--elevated)' : 'transparent',

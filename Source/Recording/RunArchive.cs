@@ -33,16 +33,19 @@ namespace MotorWorkbench
         public readonly string Folder;
         public static string Root
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MotorWorkbench", "Runs"); }
+            get { return Path.Combine(JointModuleProfile.Root,"Runs"); }
         }
 
-        public RunArchive(string root, object plan, H723Connection board,int capacity=8192)
+        public RunArchive(string root, object plan, H723Connection board,int capacity=8192,System.Collections.Generic.Dictionary<string,object> bench=null,int? mode=null,object calibration=null,string port=null)
         {
             rawCapacity=capacity;
             Folder = Path.Combine(root, DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
                 + "-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(Folder);
             File.WriteAllText(Path.Combine(Folder, "manifest.json"), json.Serialize(new {
+                jointModule=bench!=null&&bench.ContainsKey("jointModule")?bench["jointModule"]:null,
+                transmission=bench!=null&&bench.ContainsKey("transmission")?bench["transmission"]:null,
+                calibrationSource=calibration,auxEncoderMode=mode,auxEncoderPort=port,importedBench=bench,
                 schema = 1, utc = DateTime.UtcNow.ToString("o"), originTicks = origin, ticksPerSecond = Stopwatch.Frequency,
                 version = typeof(RunArchive).Assembly.GetName().Version.ToString(),
                 simulated = board.IsVirtual, boot = board.Features.BootId, firmware = board.Features.Version, plan

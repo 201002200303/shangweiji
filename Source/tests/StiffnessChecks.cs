@@ -19,6 +19,21 @@ namespace MotorWorkbench
                     points.Add(new StiffnessPoint { cycle = c, formal = c > 1, phase = i, time = c*120+i,
                         measured = t, target = t, twist = c == 1 ? 0 : t/(t > 0 ? 2 : 3) + c });
                 }
+            string paired=Path.Combine(JointModuleProfile.Root,"paired");
+            Directory.CreateDirectory(paired);
+            for(int i=0;i<points.Count;i++){
+                points[i].dual=true;
+                points[i].pair=i%4-2;
+                points[i].torqueAge=5;points[i].angleAge=7;points[i].flangeAge=3;
+            }
+            StiffnessAnalysis stats;
+            string html=StiffnessReport.Save(paired,"回放",points,12,120,out stats);
+            if(!html.Contains("双端直接测角")||!html.Contains("中位数 -0.5 ms · P95 1 ms"))throw new Exception("signed pair statistics");
+            using(var input=File.OpenText(Path.Combine(paired,"measurement.csv"))){
+                var first=StiffnessAnalysis.Read(input).First();
+                if(first.pair!=-2||first.torqueAge!=5||first.angleAge!=7||first.flangeAge!=3||first.dual!=true)
+                    throw new Exception("paired CSV round trip");
+            }
             var r = StiffnessAnalysis.Compute(points,12,120);
             Check(r.positive,2,.00001);
             Check(r.negative,3,.00001);
@@ -102,6 +117,7 @@ out=p('--out')
             var json=new JavaScriptSerializer();
             using(var session=new ModernWorkbenchSession("test"))
             {
+                req["bench"]=json.DeserializeObject(json.Serialize(new Transmission().Resolve(120,1,null)));
                 session.Experiment(req,true);
                 session.Experiment(req,false);
                 for(int i=0;i<400;i++)
@@ -112,6 +128,8 @@ out=p('--out')
                         if(d.analysis=="none" || ExternalScriptAnalyzer.IsScript(d.analysis))
                         {
                             string folder=(string)state["archivePath"];
+                            if(id=="backlash"&&(!File.ReadLines(Path.Combine(folder,"measurement.csv")).First().Contains("pair_delta_ms,torque_age_ms,angle_age_ms,flange_age_ms")||
+                                !File.ReadAllText(Path.Combine(folder,"manifest.json")).Contains("\"transmission\":{")))throw new Exception("archive metadata");
                             if(!(bool)state["stopConfirmed"] || !File.Exists(Path.Combine(folder,"measurement.csv"))) throw new Exception(json.Serialize(state));
                             if(failure!=null)
                             {

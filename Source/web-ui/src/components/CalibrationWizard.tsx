@@ -112,36 +112,20 @@ export const CalibrationWizard: React.FC<Props> = ({
     return () => { ro.disconnect(); u.destroy(); };
   }, [activeCurve, dark]);
 
-  const handleApplyDecimals = async (dec: number) => {
-    if (!state.connected) {
-      setDynDecimals(dec);
-      setZeroDone(false);
-      return;
-    }
-    if (!params || state.bootId == null || state.connectionId == null) return;
-    try {
-      await api.writeParams({ bootId: state.bootId, connectionId: state.connectionId }, { dynDecimals: dec });
-      setDynDecimals(dec);
-      setZeroDone(false);
-      onRefreshParams();
-      onToast(`DYN-200 小数位已设为 ${dec} 位并写入 Flash（请核对表头示数并重新调零）`);
-    } catch (e: any) { onToast(e.message, true); }
+  const handleApplyDecimals = (dec:number) => {setDynDecimals(dec);setZeroDone(false)};
+  const handleApplySign = (sign:1|-1) => setDynSign(sign);
+  const local=presets.find(p=>p.name===state.activePreset);
+  const [loaded,setLoaded]=useState<string|null>(null);
+  const fromLocal=loaded===(state.scannedAt||"");
+  const draft=fromLocal?local?.feedforward:state.scanCurve??params?.feedforward;
+  const source=fromLocal?"本机存档":state.scanCurve?"本次扫描":"板卡实读";
+  const flash=async (settings:boolean)=>{
+    if(!params||state.bootId==null||state.connectionId==null)return;
+    try{
+      await api.writeParams({bootId:state.bootId,connectionId:state.connectionId},settings?{dynDecimals,dynSign}:{feedforward:draft!});
+      onRefreshParams();onToast(settings?`DYN-200 小数位已设为 ${dynDecimals} 位并写入 Flash，方向 ${dynSign}`:"标定表已写入并回读");
+    }catch(e:any){onToast(e.message,true)}
   };
-
-  const handleApplySign = async (sign: 1 | -1) => {
-    if (!state.connected) {
-      setDynSign(sign);
-      return;
-    }
-    if (!params || state.bootId == null || state.connectionId == null) return;
-    try {
-      await api.writeParams({ bootId: state.bootId, connectionId: state.connectionId }, { dynSign: sign });
-      setDynSign(sign);
-      onRefreshParams();
-      onToast(`DYN-200 扭矩方向已设为 ${sign > 0 ? '正向 (+1)' : '反向 (-1)'} 并写入 Flash`);
-    } catch (e: any) { onToast(e.message, true); }
-  };
-
   const handleZero = async () => {
     try {
       const r = await api.zeroTorque();
@@ -182,9 +166,8 @@ export const CalibrationWizard: React.FC<Props> = ({
 
   const handleSavePreset = async () => {
     try {
-      const ff = params?.feedforward && params.feedforward.length >= 2
-        ? params.feedforward
-        : activeCurve.map((p) => ({ torqueMnm: Math.round(p.t * 1000), mv: Math.round(p.v * 1000) }));
+      const ff=state.scanCurve??draft;
+      if(!ff?.length) throw Error("没有可保存的完整标定表");
       await api.savePreset({
         name: presetName,
         note: presetNote,
@@ -195,37 +178,35 @@ export const CalibrationWizard: React.FC<Props> = ({
         kiX100: 20000,
         kdX100: 50,
         feedforward: ff,
-        applyToBoard: state.connected
+        calibrationSource:state.scanCurve?"本次扫描":source, calibratedAt:state.scannedAt||(fromLocal?local?.calibratedAt:"")
       });
       onRefreshPresets();
-      onRefreshParams();
-      onToast(state.connected ? `预设「${presetName}」已保存并写入 Flash` : "预设已保存到本机");
+      setLoaded(null);onToast("已保存到本机，板卡未改变");
     } catch (e: any) { onToast(e.message, true); }
   };
 
   const handleSwitchPreset = async (name: string) => {
     try {
       const r = await api.applyPreset(name);
-      setPresetName(r.preset.name);
+      setLoaded(state.scannedAt||"");setPresetName(r.preset.name);
       setPresetNote(r.preset.note);
       setDynDecimals(r.preset.dynDecimals);
       setMaxTorqueNm(r.preset.maxTorqueNm);
       setCurrentA(r.preset.maxCurrentA);
       onRefreshPresets();
-      onRefreshParams();
       onToast(`已切换至「${name}」`);
     } catch (e: any) { onToast(e.message, true); }
   };
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      {state.connected&&<p className="px-4 pt-2 text-xs">切换或保存预设会写入制动参数和标定表。若预设电流更高，板卡相电流上限也会提高至该值。</p>}
+      <p className="px-4 pt-2 text-xs">载入仅切换待写草稿。自检使用板卡当前表。</p>
       <div
         className="h-[42px] shrink-0 px-4 hairline-b flex items-center justify-between gap-3 text-xs"
         style={{ background: 'var(--surface)' }}
       >
         <div className="flex items-center gap-2 overflow-x-auto">
-          <span className="text-[11px] shrink-0" style={{ color: 'var(--muted)' }}>{state.connected?"切换会写 Flash":"台架预设"}</span>
+          <span className="text-[11px] shrink-0" style={{ color: 'var(--muted)' }}>从本机载入</span>
           {presets.map((p) => {
             const active = p.name === state.activePreset;
             return (
@@ -293,7 +274,7 @@ export const CalibrationWizard: React.FC<Props> = ({
               <div>
                 <h3 className="text-[14px] font-semibold">空载核对与 DYN-200 调零</h3>
                 <p className="text-[12px] mt-1 leading-relaxed" style={{ color: 'var(--muted)' }}>
-                  确认制动器无励磁且联轴器静止，对照传感器表头选择小数位后执行调零。
+                  对照表头选择小数位和方向，修改后先写板再调零。确认制动器无励磁且联轴器静止。
                 </p>
               </div>
 
@@ -357,7 +338,7 @@ export const CalibrationWizard: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div className="flex gap-2 pt-2">
+              <button className="studio-btn" disabled={!params||state.running||state.calibrating} onClick={()=>flash(true)}>将小数位与方向写入板卡 Flash</button><p>板卡实读 · {params?params.dynDecimals+" 位，方向 "+params.dynSign:"未读取"}</p><div className="flex gap-2 pt-2">
                 <button onClick={handleZero} disabled={!state.connected || state.running || state.calibrating || state.debugging} className="flex-1 h-[34px] studio-btn-primary text-xs">
                   执行 DYN-200 调零
                 </button>
@@ -373,7 +354,7 @@ export const CalibrationWizard: React.FC<Props> = ({
               <div>
                 <h3 className="text-[14px] font-semibold">自动扫描制动器特性曲线</h3>
                 <p className="text-[12px] mt-1 leading-relaxed" style={{ color: 'var(--muted)' }}>
-                  仅需设定最大扭矩与安全相电流。扫点结果自动写入 Flash，供固件 v2.4.0 自动归一化闭环增益。
+                  仅需设定最大扭矩与安全相电流。扫点后到第 3 步手动写入板卡 Flash，供固件 v2.4.0 自动归一化闭环增益。
                 </p>
               </div>
 
@@ -480,7 +461,7 @@ export const CalibrationWizard: React.FC<Props> = ({
               <div>
                 <h3 className="text-[14px] font-semibold">2 秒闭环精度自检 & 保存预设</h3>
                 <p className="text-[12px] mt-1 leading-relaxed" style={{ color: 'var(--muted)' }}>
-                  验证归一化闭环的实际跟踪误差，并将当前特性曲线保存为可一键切换的命名台架预设。
+                  自检使用板卡生效表。要验证新曲线，请先在下方写入并核对读回。
                 </p>
               </div>
 
@@ -531,8 +512,17 @@ export const CalibrationWizard: React.FC<Props> = ({
                   <span style={{ color: 'var(--muted)' }}>台架备注（电机 / 减速比 / 制动器）</span>
                   <input value={presetNote} onChange={(e) => setPresetNote(e.target.value)} className="w-full h-[32px] px-2.5 studio-input" />
                 </label>
+                {state.calPoints.some(p=>p.v===0&&Math.abs(p.torqueNm)>0.5)&&<p>0 V 残余扭矩超过 0.5 N·m，请检查剩磁、摩擦或零偏。</p>}
+                {[
+                  {name:"本次扫描结果 "+(state.scannedAt||""),points:state.scanCurve},
+                  {name:"板卡当前生效表",points:params?.feedforward},
+                  {name:"本机保存的标定存档 "+[local?.name,local?.calibratedAt,local?.calibrationSource].join(" "),points:local?.feedforward}
+                ].map(t=><details key={t.name}><summary>{t.name} · {t.points?.length||0} 点</summary>{t.points?.map(p=><div key={p.mv}>{p.mv/1000} V · {p.torqueMnm/1000} N·m</div>)}</details>)}
+                {state.scanCurve&&fromLocal&&<button className="studio-btn" onClick={()=>setLoaded(null)}>改用本次扫描写板</button>}
+                <button className="studio-btn" disabled={!state.connected} onClick={onRefreshParams}>从板卡读取</button>
+                <button className="studio-btn" disabled={!params||!draft?.length||state.running||state.calibrating} onClick={()=>flash(false)}>写入板卡 Flash（仅{source}曲线 · {draft?.length||0} 点）</button>
                 <button onClick={handleSavePreset} className="w-full h-[34px] studio-btn-primary text-xs flex items-center justify-center gap-1.5">
-                  <Save className="w-3.5 h-3.5" /> {state.connected?"保存预设并写入 Flash":"保存本地预设"}
+                  <Save className="w-3.5 h-3.5" /> 保存到本机（优先本次完整扫描）
                 </button>
               </div>
             </div>
@@ -544,7 +534,7 @@ export const CalibrationWizard: React.FC<Props> = ({
           <div className="flex-1 min-h-[240px] flex flex-col hairline-b">
             <div className="px-4 py-2 hairline-b flex items-center justify-between text-xs" style={{ background: 'var(--chrome)' }}>
               <span className="font-medium" style={{ color: 'var(--ink-2)' }}>
-                磁粉制动器特征曲线 · OUT1 (V) ↔ DYN-200 (N·m)
+                {state.calPoints.length?"本次扫描原始数据":params?.feedforward.length?"板卡当前生效表":"本机存档"} · OUT1 (V) ↔ DYN-200 (N·m)
                 <span className="ml-2 tabular text-[11px]" style={{ color: 'var(--muted)' }}>{activeCurve.length} 点</span>
               </span>
               {slopeInfo && (

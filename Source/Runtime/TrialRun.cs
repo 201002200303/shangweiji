@@ -22,6 +22,9 @@ namespace MotorWorkbench
         protected object inputRecord;
         internal ExperimentDefinition Package;
         internal SessionEnvelope Envelope;
+        internal System.Collections.Generic.Dictionary<string,object> Bench;
+        protected virtual string EncoderPort {get{return null;}}
+        protected virtual int? EncoderMode {get{return null;}}
         protected virtual void SaveMeasurement() { File.WriteAllBytes(Path.Combine(Folder,"measurement.csv"),journal.Csv()); }
         H723Connection source;
         RunArchive archive;
@@ -38,11 +41,12 @@ namespace MotorWorkbench
             lease.Token.ThrowIfCancellationRequested();
             source = Preview ? H723Connection.OpenVirtual(5, Accelerate) : lease.Board;
             if (Preview) ConfigureVirtualBrake(source, false);
-            archive = new RunArchive(RunArchive.Root, inputRecord, source);
+            var settings = source.ReadParams();
+            archive = new RunArchive(RunArchive.Root,inputRecord,source,bench:Bench,mode:EncoderMode,port:EncoderPort,
+                calibration:new {source=source.IsVirtual?"虚拟板实读":"H723 实读",settings.LoadedFromFlash,settings.Feedforward});
             Folder = archive.Folder;
             source.Capture = archive;
             archive.Event("run", new {runId=id});
-            var settings = source.ReadParams();
             archive.Event("settings", settings);
             if(Envelope!=null) source.ValidateCommand=Envelope.Check;
             var limits = Review(source, settings);

@@ -1,4 +1,4 @@
-MotorWorkbench v2.1.0 · Windows / .NET Framework 4.8
+MotorWorkbench v2.2.0 · Windows / .NET Framework 4.8
 完整回归和背隙分析需要 Python 3.9+，默认 python，可用 MWB_PYTHON 指定解释器路径。另运行 python Source/Automation/test_adapter.py。
 桌面只保留 WebView2。离线回归覆盖协议、控制和试验包。
 在仓库根目录以 PowerShell 执行：

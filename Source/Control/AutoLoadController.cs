@@ -32,9 +32,7 @@ namespace MotorWorkbench
                           speedRpm >= 3 && sample.DacCommandMilliV > 0;
             if (gap || !inBand)
             {
-                steadySince = null;
-                voltageSum = 0;
-                voltageCount = 0;
+                ResetWindow();
             }
             if (inBand)
             {
@@ -46,6 +44,8 @@ namespace MotorWorkbench
             }
             return null;
         }
+
+        internal void ResetWindow(){steadySince=null;voltageSum=0;voltageCount=0;}
 
         internal string Diagnosis()
         {

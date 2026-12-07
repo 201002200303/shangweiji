@@ -35,7 +35,7 @@ export const api = {
   phaseRange: () => req<{ ok: boolean; minA: number; maxA: number; ageMs: number }>('/api/phase-range', { method: 'POST', body: '{}' }),
   getParams: (signal?: AbortSignal) =>
     req<BoardIdentity & { ok: boolean; params: BoardParams }>('/api/params', { signal }),
-  writeParams: (board: BoardIdentity, patch: SafetyParamsPatch | { dynDecimals?: number; dynSign?: number }) =>
+  writeParams: (board: BoardIdentity, patch: SafetyParamsPatch | {feedforward:BoardParams["feedforward"]} | { dynDecimals?: number; dynSign?: number }) =>
     req<{ ok: boolean; params: BoardParams }>('/api/params', {
       method: 'POST', body: JSON.stringify({ ...patch, ...board, persist: true })
     }),

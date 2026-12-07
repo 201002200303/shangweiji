@@ -1,6 +1,8 @@
 """End-to-end offline host and stdio smoke test, without real device access."""
 import json
 import socket
+import tempfile
+import os
 import subprocess
 import sys
 import time
@@ -29,6 +31,8 @@ def test(exe):
                     raise AssertionError(path)
                 except ValueError as exc:
                     assert "无窗口" in str(exc)
+            assert len(mwb.invoke(port,"modules",{})["modules"])>=8
+            assert "suggested" in mwb.invoke(port,"bench",{})["bench"]
             catalog = mwb.invoke(port, "packages", {})["packages"]
             d = next(x for x in catalog if x["id"] == "load-sweep")
             plan = dict(id=d["id"], digest=d["digest"], simulate=True,
@@ -46,13 +50,17 @@ def test(exe):
                     {"jsonrpc":"2.0","method":"notifications/initialized"},
                     {"jsonrpc":"2.0","id":2,"method":"tools/list"},
                     {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}]
+            for i,name in enumerate(("modules","bench"),4):
+                msgs.append(dict(jsonrpc="2.0",id=i,method="tools/call",params=dict(name=name,arguments={})))
+                answer=json.loads(subprocess.check_output([sys.executable,mwb.__file__,"--port",str(port),name],text=True))
+                assert name in answer
             proc = subprocess.run([sys.executable, mwb.__file__, "--port", str(port), "mcp"],
                                   input="".join(json.dumps(m)+"\n" for m in msgs), text=True,
                                   capture_output=True, check=True, timeout=20)
             replies = [json.loads(line)["result"] for line in proc.stdout.splitlines()]
             assert replies[0]["protocolVersion"] == "2025-06-18"
             assert len(replies[1]["tools"]) == len(mwb.TOOLS)
-            assert not replies[2]["isError"]
+            assert all(not r["isError"] for r in replies[2:])
             print("PASS offline host, restricted endpoints, scoped stop, MCP lifecycle/list/call")
         finally:
             host.stdin.close()
@@ -110,5 +118,7 @@ def envelope(exe):
 
 if __name__ == "__main__":
     exe = Path(sys.argv[1]).resolve() if len(sys.argv)>1 else Path(__file__).resolve().parents[1]/"MotorWorkbench.exe"
-    test(exe)
-    envelope(exe)
+    with tempfile.TemporaryDirectory() as root:
+        os.environ["MWB_TEST_DATA"]=root
+        test(exe)
+        envelope(exe)

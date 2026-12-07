@@ -1,9 +1,13 @@
-当前版本 v2.1.0
-发布日期 2026-12-06
+当前版本 v2.2.0
+发布日期 2026-12-07
 
 MotorWorkbench 版本记录
 
 版本历史
+
+v2.2.0  2026-12-07  功能升级，装夹、测量与控制审查
+基于 435ebf8。Application、Devices、Host、web-ui 分离扫描、读回与存档，移除隐式 Flash，增加常驻辅助测角、五通道监视。Profiles、Planning 提供模组和传动换算，各包显式导入。Recording、AnalysisHost、Experiments 和 Automation 增加快照、配对统计和查询。Control、Runtime 修正积分、寻峰与锁压窗口。控制审查见 docs/control-audit-v2.2.0.md。
+前端类型检查和构建、verify.ps1、桌面 GUI 16/16、Automation/test_adapter.py、版本检查及打包校验通过。见 validation/gui-acceptance/report.html 与 docs/control-audit-v2.2.0.md。未连接实机，未修改固件。需重打包并重启上位机。
 
 v2.1.0  2026-12-06  功能升级，开放脚本分析与会话托管
 以 b29a037 为基准。Application、Host、Runtime、Planning、Devices、Recording 和 web-ui 删除预检资格、逐次确认、100 A 旧确认与一次性凭据。保留板卡保护、显式过矩、独占、卸载和 Idle 确认。新增可选辅助测角、扣零、周期抖动容忍、稳压容差与归档丢弃统计。

@@ -43,3 +43,5 @@ start 在当前连接执行，忽略计划中的 simulate 标志。离线请调�
 在发布包根目录执行以下命令，替换运行目录和新输出文件路径。脚本加载同版本 EXE 解码器，逐条导出板卡遥测，不打开串口。源码目录运行可用 -Exe 指定成品。年龄 65535 表示未知。缺少封存标记或遇到坏行时仅作部分记录使用。按 tick_ms 检查间隔、回绕和缺口。刚度复算使用配对的 measurement.csv。
 
     powershell -ExecutionPolicy Bypass -File Automation/replay.ps1 -Run D:/Runs/example -Output D:/Runs/decoded.csv
+
+CLI 与 MCP 的 modules 查询模组及来源，bench 查询装夹、默认 120 秒建议、辅助状态。实测 Kt 优先。自动化按需将返回的 bench 对象作为计划同名字段留档，实际执行仍取 values。
