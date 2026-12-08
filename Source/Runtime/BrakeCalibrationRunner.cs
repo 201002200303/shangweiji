@@ -14,11 +14,11 @@ namespace MotorWorkbench
         readonly List<Dictionary<string, object>> calPoints = new List<Dictionary<string, object>>();
         Dictionary<string, object> calVerifyResult;
         string calMessage = "";
-        double calProgress; string scannedAt; object curve;
+        double calProgress; string scannedAt, scanId, stopReason; object curve;
 
         internal sealed class CalibrationStatus
         {
-            public string Message, ScannedAt; public object Curve;
+            public string Message, ScannedAt, ScanId, StopReason; public object Curve;
             public double Progress;
             public Dictionary<string, object>[] Points;
             public Dictionary<string, object> Verification;
@@ -28,8 +28,48 @@ namespace MotorWorkbench
         {
             lock (gate) return new CalibrationStatus
             {
-                ScannedAt=scannedAt, Curve=curve, Message = calMessage, Progress = calProgress, Points = calPoints.ToArray(), Verification = calVerifyResult
+                ScannedAt = scannedAt, ScanId = scanId, StopReason = stopReason,
+                Curve = curve, Message = calMessage, Progress = calProgress, Points = calPoints.ToArray(), Verification = calVerifyResult
             };
+        }
+
+        internal static string FeedforwardKey(FeedforwardPoint[] ff)
+        {
+            if (ff == null || ff.Length == 0) return "";
+            return string.Join(";", ff.Select(p => p.MilliV + ":" + p.TorqueMilliNm));
+        }
+
+        internal static List<FeedforwardPoint> CompressFeedforward(SortedDictionary<ushort, List<uint>> measuredByMv)
+        {
+            var full = new List<FeedforwardPoint> { new FeedforwardPoint(0, 0) };
+            foreach (var kv in measuredByMv)
+            {
+                if (kv.Key == 0) continue;
+                uint tMnm = (uint)Math.Round(kv.Value.Average(x => (double)x));
+                if (tMnm > full[full.Count - 1].TorqueMilliNm + 5)
+                    full.Add(new FeedforwardPoint(tMnm, kv.Key));
+            }
+            if (full.Count <= 11) return full;
+
+            // Keep (0, 0) and top endpoint, and pick 9 representative interior points by torque span.
+            var picked = new List<int> { 0 };
+            uint topTorque = full[full.Count - 1].TorqueMilliNm;
+            for (int slot = 1; slot <= 9; slot++)
+            {
+                double target = topTorque * slot / 10.0;
+                int minIdx = picked[picked.Count - 1] + 1;
+                int maxIdx = full.Count - 1 - (10 - slot);
+                int best = minIdx;
+                double bestDist = double.MaxValue;
+                for (int j = minIdx; j <= maxIdx; j++)
+                {
+                    double d = Math.Abs(full[j].TorqueMilliNm - target);
+                    if (d < bestDist) { bestDist = d; best = j; }
+                }
+                picked.Add(best);
+            }
+            picked.Add(full.Count - 1);
+            return picked.Select(idx => full[idx]).ToList();
         }
 
         public void Finish(string message)
@@ -65,6 +105,7 @@ namespace MotorWorkbench
             int doneSteps = 0;
 
             var measuredByMv = new SortedDictionary<ushort, List<uint>>();
+            string reason = "达到预设电压上限";
             int dirCount = bidirectional ? 2 : 1;
             for (int dir = 0; dir < dirCount; dir++)
             {
@@ -81,8 +122,10 @@ namespace MotorWorkbench
                     var sw = Stopwatch.StartNew();
                     double sumT = 0, sumSpd = 0, sumCur = 0;
                     int cnt = 0;
-                    int waitTotal = settleMs + sampleMs;
-                    while (sw.ElapsedMilliseconds < waitTotal)
+                    long settledAtMs = -1;
+                    uint? lastTorqueTick = null;
+                    int maxWaitMs = settleMs + sampleMs + 1500;
+                    while (sw.ElapsedMilliseconds < maxWaitMs)
                     {
                         token.ThrowIfCancellationRequested();
                         b.SendDebug(owner, rpm, currentA, (ushort)mv);
@@ -92,12 +135,24 @@ namespace MotorWorkbench
                             var s = sample.Value;
                             var dto = ModernRunJournal.ToSample(s, sw.Elapsed.TotalSeconds, 0, rpm, -1, 0);
                             journal.Publish(dto);
-                            if (sw.ElapsedMilliseconds >= settleMs && s.TorqueAgeMs <= 300)
+                            long nowMs = sw.ElapsedMilliseconds;
+                            bool dacReady = Math.Abs((int)s.DacCommandMilliV - mv) <= 50;
+                            bool speedReady = Math.Abs(s.SpeedMilliRpm - rpm * 1000.0) <= Math.Max(1500.0, Math.Abs(rpm) * 250.0);
+                            if (settledAtMs < 0 && dacReady && (speedReady || nowMs >= settleMs))
+                                settledAtMs = nowMs;
+
+                            if (settledAtMs >= 0 && nowMs - settledAtMs >= settleMs && s.TorqueAgeMs <= Math.Max((ushort)300, boardLimits.TorqueMaxAgeMs))
                             {
-                                sumT += Math.Abs(s.TorqueMilliNm);
-                                sumSpd += s.SpeedMilliRpm / 1000.0;
-                                sumCur += Math.Abs(s.MotorCurrentMilliA) / 1000.0;
-                                cnt++;
+                                uint torqueTick = unchecked(s.TickMs - s.TorqueAgeMs);
+                                if (!lastTorqueTick.HasValue || (int)unchecked(torqueTick - lastTorqueTick.Value) > 0)
+                                {
+                                    lastTorqueTick = torqueTick;
+                                    sumT += Math.Abs(s.TorqueMilliNm);
+                                    sumSpd += s.SpeedMilliRpm / 1000.0;
+                                    sumCur += Math.Abs(s.MotorCurrentMilliA) / 1000.0;
+                                    cnt++;
+                                }
+                                if (nowMs - settledAtMs >= settleMs + sampleMs && cnt >= 2) break;
                             }
                         }
                         token.WaitHandle.WaitOne(15);
@@ -126,22 +181,13 @@ namespace MotorWorkbench
                     }
                     doneSteps++;
 
-                    if (avgNm >= maxTorqueNm || avgCur >= currentA * 0.95) break;
+                    if (avgNm >= maxTorqueNm) { reason = string.Format("已达到目标最大扭矩 {0:0.##} N·m", maxTorqueNm); break; }
+                    if (avgCur >= currentA * 0.95) { reason = string.Format("相电流达到设定上限 {0:0.##} A 的 95%（{1:0.##} A），提前停止", currentA, avgCur); break; }
                 }
             }
 
-            // Build strictly monotonic feedforward curve (up to 11 points)
-            var ff = new List<FeedforwardPoint> { new FeedforwardPoint(0, 0) };
-            foreach (var kv in measuredByMv)
-            {
-                if (kv.Key == 0) continue;
-                uint tMnm = (uint)Math.Round(kv.Value.Average(x => (double)x));
-                if (tMnm > ff[ff.Count - 1].TorqueMilliNm + 5)
-                {
-                    ff.Add(new FeedforwardPoint(tMnm, kv.Key));
-                    if (ff.Count >= 11) break;
-                }
-            }
+            // Build strictly monotonic feedforward curve across full range (compressed to <= 11 points)
+            var ff = CompressFeedforward(measuredByMv);
             if (ff.Count < 2) throw new IOException("扫描未检测到明显上升的制动扭矩，请检查 OUT1 接线和磁粉制动器供电。");
 
             var stop = lease.StopMotion();
@@ -149,11 +195,13 @@ namespace MotorWorkbench
             token.ThrowIfCancellationRequested();
             lock (gate)
             {
-                scannedAt=DateTimeOffset.Now.ToString("o");
-                curve=ff.ConvertAll(p=>new {torqueMnm=p.TorqueMilliNm,mv=p.MilliV});
+                scannedAt = DateTimeOffset.Now.ToString("o");
+                scanId = Guid.NewGuid().ToString("N");
+                stopReason = reason;
+                curve = ff.ConvertAll(p => new { torqueMnm = p.TorqueMilliNm, mv = p.MilliV });
                 calProgress = 1.0;
-                calMessage = string.Format("标定完成！已采集 {0} 个单调有效点，尚未写板，自检使用板卡当前表（最大 {1:0.###} N·m @ {2:0.##} V）",
-                    ff.Count, ff[ff.Count - 1].TorqueMilliNm / 1000.0, ff[ff.Count - 1].MilliV / 1000.0);
+                calMessage = string.Format("标定完成（{0}）！全量程压缩为 {1} 点待写表，最大 {2:0.###} N·m @ {3:0.##} V，尚未写入板卡",
+                    reason, ff.Count, ff[ff.Count - 1].TorqueMilliNm / 1000.0, ff[ff.Count - 1].MilliV / 1000.0);
                 return calMessage;
             }
         }
@@ -206,7 +254,10 @@ namespace MotorWorkbench
                 { "avgMeasuredNm", Math.Round(avgMeas, 3) },
                 { "avgErrorNm", Math.Round(avgErr, 3) },
                 { "maxErrorNm", Math.Round(maxErr, 3) },
-                { "samples", cnt }
+                { "samples", cnt },
+                { "bootId", b.Features.BootId },
+                { "feedforwardKey", FeedforwardKey(settings.Feedforward) },
+                { "verifiedAt", DateTimeOffset.Now.ToString("o") }
             };
             lock (gate)
             {

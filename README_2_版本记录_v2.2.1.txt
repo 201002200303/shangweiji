@@ -1,9 +1,15 @@
-当前版本 v2.2.0
-发布日期 2026-12-07
+当前版本 v2.2.1
+发布日期 2026-12-08
 
 MotorWorkbench 版本记录
 
 版本历史
+
+v2.2.1  2026-12-08  修订修复，标定全量程压缩与曲线状态绑定
+修复 BrakeCalibrationRunner 细步长截断 11 点导致高扭矩段丢失的问题，改为全量程采样后按扭矩均匀压缩为 11 点并保留首尾端点；新增稳态与 OUT1 到位判据、传感器采样时刻去重及早停原因（达目标扭矩 / 限流 95% / 达电压上限）提示。
+自检结果绑定板卡 BootId 与前馈表哈希，换表或重连后旧 PASS 自动标为历史；CalibrationWizard.tsx 新增三源曲线页签切换（本次扫描 / 板卡 Flash / 本机存档），确保右侧图表、写板与保存严格对应同一数据源，并明确与顶栏先验模组库的职责边界（互不覆盖）。
+涉及文件：BrakeCalibrationRunner.cs、ModernWorkbenchSession.cs、CalibrationWizard.tsx、types.ts、TransmissionChecks.cs、AssemblyInfo.cs、build.ps1、package.ps1、gui-verify.ps1、web-ui/{package.json,index.html} 及三份 v2.2.1 README。
+验证：前端构建、离线回归（含 31 点 0..6 V 压缩至 11 点保留端点单测）、桌面 GUI 验收与版本打包校验通过。未连接实机，未修改固件。需重打包并重启上位机。
 
 v2.2.0  2026-12-07  功能升级，装夹、测量与控制审查
 基于 435ebf8。Application、Devices、Host、web-ui 分离扫描、读回与存档，移除隐式 Flash，增加常驻辅助测角、五通道监视。Profiles、Planning 提供模组和传动换算，各包显式导入。Recording、AnalysisHost、Experiments 和 Automation 增加快照、配对统计和查询。Control、Runtime 修正积分、寻峰与锁压窗口。控制审查见 docs/control-audit-v2.2.0.md。

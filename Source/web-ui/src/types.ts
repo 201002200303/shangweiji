@@ -36,6 +36,9 @@ export interface CalVerifyResult {
   avgErrorNm: number;
   maxErrorNm: number;
   samples: number;
+  bootId?: number;
+  feedforwardKey?: string;
+  verifiedAt?: string;
 }
 
 export interface StopOutcome {
@@ -91,7 +94,7 @@ export interface AppState extends StopOutcome {
   historyCount: number;
   calMessage: string;
   calProgress: number;
-  scannedAt?:string; scanCurve?:FeedforwardPt[]; calPoints: CalPoint[];
+  scannedAt?:string; scanId?:string; calStopReason?:string; scanCurve?:FeedforwardPt[]; calPoints: CalPoint[];
   calVerify: CalVerifyResult | null;
 }
 

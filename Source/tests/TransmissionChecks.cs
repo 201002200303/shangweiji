@@ -45,7 +45,16 @@ namespace MotorWorkbench
                 Eq(WorkbenchPresets.LoadAll().Single(x=>x.Name=="test").Feedforward.Last().TorqueMilliNm,1234);
                 if(before!=JointModuleProfile.Json.Serialize(s.HandleGetParams()))throw new Exception("implicit board write");
             }
-            Console.WriteLine("PASS transmission, auxiliary replay and local calibration isolation");
+            // Verify BrakeCalibrationRunner full-range 11-point compression (31 points 0..6000 mV -> 11 points preserving endpoints)
+            var rawPts=new SortedDictionary<ushort,List<uint>>();
+            for(int mv=0;mv<=6000;mv+=200) rawPts[(ushort)mv]=new List<uint>{(uint)(mv*15)};
+            var compressed=BrakeCalibrationRunner.CompressFeedforward(rawPts);
+            if(compressed.Count!=11 || compressed[0].MilliV!=0 || compressed[10].MilliV!=6000 || compressed[10].TorqueMilliNm!=90000)
+                throw new Exception("calibration compression endpoint lost: count="+compressed.Count+" topMv="+compressed[compressed.Count-1].MilliV);
+            for(int i=1;i<compressed.Count;i++)
+                if(compressed[i].MilliV<=compressed[i-1].MilliV || compressed[i].TorqueMilliNm<=compressed[i-1].TorqueMilliNm)
+                    throw new Exception("calibration compression not strictly monotonic");
+            Console.WriteLine("PASS transmission, auxiliary replay, local calibration isolation and 11-point compression");
         }
     }
 }

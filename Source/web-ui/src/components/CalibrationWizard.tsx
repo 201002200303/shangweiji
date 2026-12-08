@@ -15,6 +15,10 @@ interface Props {
   onToast: (msg: string, isError?: boolean) => void;
 }
 
+type CurveSource = 'scan' | 'board' | 'local';
+const ffKey = (ff?: { mv: number; torqueMnm: number }[] | null) =>
+  ff && ff.length > 0 ? ff.map((p) => `${p.mv}:${p.torqueMnm}`).join(';') : '';
+
 export const CalibrationWizard: React.FC<Props> = ({
   state, presets, params, dark, onRefreshPresets, onRefreshParams, onToast
 }) => {
@@ -59,12 +63,48 @@ export const CalibrationWizard: React.FC<Props> = ({
     }
   }, [params]);
 
+  const local = presets.find((p) => p.name === state.activePreset) || presets[0];
+  const [selectedSource, setSelectedSource] = useState<CurveSource>(() =>
+    state.scanCurve?.length ? 'scan' : params?.feedforward?.length ? 'board' : 'local'
+  );
+  const lastScanIdRef = useRef<string | undefined>(state.scanId);
+
+  useEffect(() => {
+    if (state.scanId && state.scanId !== lastScanIdRef.current) {
+      lastScanIdRef.current = state.scanId;
+      setSelectedSource('scan');
+    }
+  }, [state.scanId]);
+
+  const effectiveSource: CurveSource =
+    selectedSource === 'scan' && (state.scanCurve?.length || state.calPoints.length) ? 'scan' :
+    selectedSource === 'board' && params?.feedforward?.length ? 'board' :
+    selectedSource === 'local' && local?.feedforward?.length ? 'local' :
+    (state.scanCurve?.length || state.calPoints.length) ? 'scan' :
+    params?.feedforward?.length ? 'board' : 'local';
+
+  const draft = effectiveSource === 'scan'
+    ? (state.scanCurve && state.scanCurve.length > 0 ? state.scanCurve : undefined)
+    : effectiveSource === 'board'
+      ? params?.feedforward
+      : local?.feedforward;
+
+  const sourceLabel = effectiveSource === 'scan'
+    ? '本次扫描'
+    : effectiveSource === 'board'
+      ? '板卡当前 Flash'
+      : `本机存档 (${local?.name || '未命名'})`;
+
   const activeCurve = useMemo(() => {
-    if (state.calPoints.length > 0) return state.calPoints.map((p) => ({ v: p.v, t: p.torqueNm }));
-    if (params && params.feedforward.length > 0) return params.feedforward.map((p) => ({ v: p.mv / 1000, t: p.torqueMnm / 1000 }));
-    const preset = presets.find((p) => p.name === state.activePreset) || presets[0];
-    return (preset?.feedforward || []).map((p) => ({ v: p.mv / 1000, t: p.torqueMnm / 1000 }));
-  }, [state.calPoints, params, presets, state.activePreset]);
+    if (effectiveSource === 'scan') {
+      if (state.calPoints.length > 0) return state.calPoints.map((p) => ({ v: p.v, t: p.torqueNm }));
+      if (state.scanCurve && state.scanCurve.length > 0) return state.scanCurve.map((p) => ({ v: p.mv / 1000, t: p.torqueMnm / 1000 }));
+    }
+    if (effectiveSource === 'board' && params?.feedforward?.length) {
+      return params.feedforward.map((p) => ({ v: p.mv / 1000, t: p.torqueMnm / 1000 }));
+    }
+    return (local?.feedforward || []).map((p) => ({ v: p.mv / 1000, t: p.torqueMnm / 1000 }));
+  }, [effectiveSource, state.calPoints, state.scanCurve, params, local]);
 
   const slopeInfo = useMemo(() => {
     const valid = activeCurve.filter((p) => p.t > 0.05);
@@ -114,16 +154,18 @@ export const CalibrationWizard: React.FC<Props> = ({
 
   const handleApplyDecimals = (dec:number) => {setDynDecimals(dec);setZeroDone(false)};
   const handleApplySign = (sign:1|-1) => setDynSign(sign);
-  const local=presets.find(p=>p.name===state.activePreset);
-  const [loaded,setLoaded]=useState<string|null>(null);
-  const fromLocal=loaded===(state.scannedAt||"");
-  const draft=fromLocal?local?.feedforward:state.scanCurve??params?.feedforward;
-  const source=fromLocal?"本机存档":state.scanCurve?"本次扫描":"板卡实读";
+  const verifyCurrentMatch = Boolean(
+    state.calVerify &&
+    state.connected &&
+    state.bootId != null &&
+    state.calVerify.bootId === state.bootId &&
+    state.calVerify.feedforwardKey === ffKey(params?.feedforward)
+  );
   const flash=async (settings:boolean)=>{
     if(!params||state.bootId==null||state.connectionId==null)return;
     try{
       await api.writeParams({bootId:state.bootId,connectionId:state.connectionId},settings?{dynDecimals,dynSign}:{feedforward:draft!});
-      onRefreshParams();onToast(settings?`DYN-200 小数位已设为 ${dynDecimals} 位并写入 Flash，方向 ${dynSign}`:"标定表已写入并回读");
+      onRefreshParams();onToast(settings?`DYN-200 小数位已设为 ${dynDecimals} 位并写入 Flash，方向 ${dynSign}`:`已将「${sourceLabel}」(${draft?.length||0} 点) 写入 Flash 并回读校验`);
     }catch(e:any){onToast(e.message,true)}
   };
   const handleZero = async () => {
@@ -166,8 +208,8 @@ export const CalibrationWizard: React.FC<Props> = ({
 
   const handleSavePreset = async () => {
     try {
-      const ff=state.scanCurve??draft;
-      if(!ff?.length) throw Error("没有可保存的完整标定表");
+      const ff = draft;
+      if (!ff?.length) throw Error("当前选中的数据源没有可保存的完整标定表");
       await api.savePreset({
         name: presetName,
         note: presetNote,
@@ -178,29 +220,38 @@ export const CalibrationWizard: React.FC<Props> = ({
         kiX100: 20000,
         kdX100: 50,
         feedforward: ff,
-        calibrationSource:state.scanCurve?"本次扫描":source, calibratedAt:state.scannedAt||(fromLocal?local?.calibratedAt:"")
+        calibrationSource: sourceLabel,
+        calibratedAt: effectiveSource === 'scan' ? (state.scannedAt || '') : (effectiveSource === 'local' ? (local?.calibratedAt || '') : new Date().toISOString())
       });
       onRefreshPresets();
-      setLoaded(null);onToast("已保存到本机，板卡未改变");
+      onToast(`已保存到本机 ·「${sourceLabel}」(${ff.length} 点) →「${presetName}」，板卡未改变`);
     } catch (e: any) { onToast(e.message, true); }
   };
 
   const handleSwitchPreset = async (name: string) => {
     try {
       const r = await api.applyPreset(name);
-      setLoaded(state.scannedAt||"");setPresetName(r.preset.name);
+      setSelectedSource('local');
+      setPresetName(r.preset.name);
       setPresetNote(r.preset.note);
       setDynDecimals(r.preset.dynDecimals);
       setMaxTorqueNm(r.preset.maxTorqueNm);
       setCurrentA(r.preset.maxCurrentA);
       onRefreshPresets();
-      onToast(`已切换至「${name}」`);
+      onToast(`已载入本机存档「${name}」到预览与待写草稿（未写板）`);
     } catch (e: any) { onToast(e.message, true); }
   };
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <p className="px-4 pt-2 text-xs">载入仅切换待写草稿。自检使用板卡当前表。</p>
+      <div className="px-4 py-1.5 text-[11.5px] hairline-b flex flex-wrap items-center justify-between gap-2" style={{ background: 'var(--surface-2)', color: 'var(--muted)' }}>
+        <span>
+          <strong style={{ color: 'var(--ink)' }}>职责边界</strong>：顶栏「台架装夹/模组库」只管电机与减速比/Kt；本页只管<strong>磁粉制动器曲线 &amp; DYN-200</strong>，互不覆盖。
+        </span>
+        <span>
+          当前选中工作曲线：<strong style={{ color: 'var(--ink)' }}>{sourceLabel}</strong>（右侧图/表、写板、保存均以此为准）
+        </span>
+      </div>
       <div
         className="h-[42px] shrink-0 px-4 hairline-b flex items-center justify-between gap-3 text-xs"
         style={{ background: 'var(--surface)' }}
@@ -236,7 +287,7 @@ export const CalibrationWizard: React.FC<Props> = ({
           })}
         </div>
         <button
-          onClick={onRefreshParams}
+          onClick={() => { onRefreshParams(); setSelectedSource('board'); }}
           disabled={!state.connected}
           className="h-[26px] px-2.5 studio-btn text-[11.5px] flex items-center gap-1 shrink-0"
         >
@@ -492,9 +543,13 @@ export const CalibrationWizard: React.FC<Props> = ({
                   {verifying ? '正在执行 2.5 秒闭环自检…' : '运行 2 秒闭环精度自检'}
                 </button>
                 {state.calVerify && (
-                  <div className="p-2.5 rounded-md hairline text-[11.5px]" style={{ borderColor: state.calVerify.passed ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.4)' }}>
-                    <div className="font-semibold" style={{ color: state.calVerify.passed ? '#10b981' : '#f59e0b' }}>
-                      {state.calVerify.passed ? 'PASS · 闭环精度达标' : '偏差偏大 · 请检查轴转动'}
+                  <div className="p-2.5 rounded-md hairline text-[11.5px]" style={{ borderColor: !verifyCurrentMatch ? 'rgba(245,158,11,0.45)' : state.calVerify.passed ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.4)' }}>
+                    <div className="font-semibold" style={{ color: !verifyCurrentMatch ? '#f59e0b' : state.calVerify.passed ? '#10b981' : '#f59e0b' }}>
+                      {!verifyCurrentMatch
+                        ? '历史自检（板卡表或连接已变，请重新自检）'
+                        : state.calVerify.passed
+                          ? 'PASS · 当前板卡表闭环精度达标'
+                          : '偏差偏大 · 请检查轴转动'}
                     </div>
                     <div className="tabular mt-0.5" style={{ color: 'var(--ink-2)' }}>
                       目标 {state.calVerify.targetNm} · 实测 {state.calVerify.avgMeasuredNm} N·m · 平均误差 ±{state.calVerify.avgErrorNm} N·m
@@ -514,15 +569,23 @@ export const CalibrationWizard: React.FC<Props> = ({
                 </label>
                 {state.calPoints.some(p=>p.v===0&&Math.abs(p.torqueNm)>0.5)&&<p>0 V 残余扭矩超过 0.5 N·m，请检查剩磁、摩擦或零偏。</p>}
                 {[
-                  {name:"本次扫描结果 "+(state.scannedAt||""),points:state.scanCurve},
-                  {name:"板卡当前生效表",points:params?.feedforward},
-                  {name:"本机保存的标定存档 "+[local?.name,local?.calibratedAt,local?.calibrationSource].join(" "),points:local?.feedforward}
-                ].map(t=><details key={t.name}><summary>{t.name} · {t.points?.length||0} 点</summary>{t.points?.map(p=><div key={p.mv}>{p.mv/1000} V · {p.torqueMnm/1000} N·m</div>)}</details>)}
-                {state.scanCurve&&fromLocal&&<button className="studio-btn" onClick={()=>setLoaded(null)}>改用本次扫描写板</button>}
-                <button className="studio-btn" disabled={!state.connected} onClick={onRefreshParams}>从板卡读取</button>
-                <button className="studio-btn" disabled={!params||!draft?.length||state.running||state.calibrating} onClick={()=>flash(false)}>写入板卡 Flash（仅{source}曲线 · {draft?.length||0} 点）</button>
+                  { id: 'scan' as CurveSource, name: '本次扫描结果 ' + (state.scannedAt || ''), points: state.scanCurve },
+                  { id: 'board' as CurveSource, name: '板卡当前生效表', points: params?.feedforward },
+                  { id: 'local' as CurveSource, name: '本机存档 ' + (local?.name || ''), points: local?.feedforward }
+                ].map((t) => (
+                  <div key={t.id} className="p-2 rounded hairline flex items-center justify-between gap-2" style={{ background: effectiveSource === t.id ? 'var(--elevated)' : 'var(--surface)' }}>
+                    <button type="button" onClick={() => setSelectedSource(t.id)} className="text-left flex-1 min-w-0">
+                      <div className="font-medium truncate">{effectiveSource === t.id ? '● ' : '○ '}{t.name}</div>
+                      <div className="text-[11px]" style={{ color: 'var(--muted)' }}>{t.points?.length || 0} 点{t.points?.length ? ` · 末点 ${(t.points[t.points.length - 1].torqueMnm / 1000).toFixed(2)} N·m` : ''}</div>
+                    </button>
+                  </div>
+                ))}
+                <div className="flex gap-2">
+                  <button className="studio-btn flex-1" disabled={!state.connected} onClick={() => { onRefreshParams(); setSelectedSource('board'); }}>从板卡读取</button>
+                  <button className="studio-btn flex-1" disabled={!params || !draft?.length || state.running || state.calibrating} onClick={() => flash(false)}>写入 Flash（{sourceLabel} · {draft?.length || 0} 点）</button>
+                </div>
                 <button onClick={handleSavePreset} className="w-full h-[34px] studio-btn-primary text-xs flex items-center justify-center gap-1.5">
-                  <Save className="w-3.5 h-3.5" /> 保存到本机（优先本次完整扫描）
+                  <Save className="w-3.5 h-3.5" /> 保存到本机（{sourceLabel}，不改板卡）
                 </button>
               </div>
             </div>
@@ -532,11 +595,21 @@ export const CalibrationWizard: React.FC<Props> = ({
         {/* Right: Edge-to-Edge Live Curve & Data Table */}
         <section className="flex-1 min-w-0 flex flex-col" style={{ background: 'var(--scope-bg)' }}>
           <div className="flex-1 min-h-[240px] flex flex-col hairline-b">
-            <div className="px-4 py-2 hairline-b flex items-center justify-between text-xs" style={{ background: 'var(--chrome)' }}>
-              <span className="font-medium" style={{ color: 'var(--ink-2)' }}>
-                {state.calPoints.length?"本次扫描原始数据":params?.feedforward.length?"板卡当前生效表":"本机存档"} · OUT1 (V) ↔ DYN-200 (N·m)
-                <span className="ml-2 tabular text-[11px]" style={{ color: 'var(--muted)' }}>{activeCurve.length} 点</span>
-              </span>
+            <div className="px-4 py-2 hairline-b flex items-center justify-between gap-2 text-xs" style={{ background: 'var(--chrome)' }}>
+              <div className="flex items-center gap-1.5">
+                {(['scan', 'board', 'local'] as CurveSource[]).map((src) => {
+                  const has = src === 'scan' ? Boolean(state.scanCurve?.length || state.calPoints.length) : src === 'board' ? Boolean(params?.feedforward?.length) : Boolean(local?.feedforward?.length);
+                  const lbl = src === 'scan' ? '本次扫描' : src === 'board' ? '板卡 Flash' : `本机存档`;
+                  return (
+                    <button key={src} type="button" disabled={!has} onClick={() => setSelectedSource(src)}
+                      className="px-2 py-0.5 rounded text-[11px] hairline disabled:opacity-35"
+                      style={{ background: effectiveSource === src ? 'var(--elevated)' : 'transparent', color: effectiveSource === src ? 'var(--ink)' : 'var(--muted)', fontWeight: effectiveSource === src ? 600 : 400 }}>
+                      {lbl}
+                    </button>
+                  );
+                })}
+                <span className="ml-1.5 tabular text-[11px]" style={{ color: 'var(--muted)' }}>{activeCurve.length} 点</span>
+              </div>
               {slopeInfo && (
                 <span className="tabular text-[11px]" style={{ color: 'var(--muted)' }}>
                   斜率 ≈ <strong style={{ color: 'var(--ink)' }}>{slopeInfo} mV / N·m</strong> · 固件自动归一化

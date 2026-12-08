@@ -106,7 +106,7 @@ namespace MotorWorkbench
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, envelope, version = "2.2.0", url, connected = board != null, transport, port = portName, ports,
+                    ok = true, envelope, version = "2.2.1", url, connected = board != null, transport, port = portName, ports,
                     connectionId = board == null ? (long?)null : connectionId,
                     bootId = board == null ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,
@@ -125,7 +125,7 @@ namespace MotorWorkbench
                     lockStage = running ? p.LockStage : null, lockedBrakeV = running ? p.LockedV : null,
                     lockedTargetNm = running ? p.TargetNm : null, lockElapsedS = running ? Math.Round(p.LockElapsedS, 2) : 0,
                     lockTimeoutS = running ? p.LockTimeoutS : null,
-                    scannedAt=c.ScannedAt, scanCurve=c.Curve, calMessage = c.Message, calProgress = c.Progress, calPoints = c.Points, calVerify = c.Verification
+                    scannedAt=c.ScannedAt, scanId=c.ScanId, calStopReason=c.StopReason, scanCurve=c.Curve, calMessage = c.Message, calProgress = c.Progress, calPoints = c.Points, calVerify = c.Verification
                 };
             }
         }
