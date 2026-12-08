@@ -4,7 +4,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Split-Path $PSScriptRoot -Parent
 & (Join-Path $PSScriptRoot 'check-versions.ps1')
 & (Join-Path $PSScriptRoot 'build.ps1')
-$release = 'MotorWorkbench-v2.2.1'
+$release = 'MotorWorkbench-v2.2.2'
 $zipName = "$release.zip"
 $files = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
 function Add-File([string]$name,[string]$file) {
@@ -17,7 +17,7 @@ function Add-Tree([string]$prefix, [string]$directory) {
         Add-File ($prefix+'/'+$item.FullName.Substring($directory.Length+1)) $item.FullName
     }
 }
-$docs = 'README_1_开发_v2.2.1.txt','README_2_版本记录_v2.2.1.txt','README_3_版本清单_v2.2.1.txt'
+$docs = 'README_1_开发_v2.2.2.txt','README_2_版本记录_v2.2.2.txt','README_3_版本清单_v2.2.2.txt'
 foreach ($name in $docs + @('BUILD.txt','README.md','使用说明.md')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $root $name) -Force
     Add-File $name (Join-Path $root $name)

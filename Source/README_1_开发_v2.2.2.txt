@@ -5,7 +5,7 @@ MotorWorkbench 开发交接
 
 MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Windows 上位机，用于双通道试验编排、自动化磁粉制动器标定、实时波形监测、工程调试与实验报告导出。
 
-当前正式发布版本为 v2.2.1（2026-12-08），程序集及文件版本 2.2.1.0。Windows 10/11 x64、.NET Framework 4.8、WebView2。配套 H723 固件仍为 v2.4.3，现场版本以握手为准。2026-11-30 同名测试版另存 Archive/legacy-v2.2.0。
+当前正式发布版本为 v2.2.2（2026-12-08），程序集及文件版本 2.2.2.0。Windows 10/11 x64、.NET Framework 4.8、WebView2。配套 H723 固件仍为 v2.4.3，现场版本以握手为准。2026-11-30 同名测试版另存 Archive/legacy-v2.2.0。
 
 2 功能清单
 
@@ -48,6 +48,8 @@ v2.1.0 入口补充：Application/SessionEnvelope.cs、AnalysisHost/ExternalScri
 按问题查 Source/docs/platform.md。源码编译清单见 sources.ps1。入口 UiKit.cs，窗口与桥接 Host，页面 web-ui/src，计划 Planning，协议 Devices，运行 Runtime，计算 Control，记录 Recording，分析 AnalysisHost，包定义 Experiments，本机工具 Automation。ui.html 由前端生成。tests 和 gui-tests 分别对应离线和真实窗口验收。
 
 5 开发日志
+
+- 2026-12-08，v2.2.2。减法式精简前端交互与导航：取消独立「限制与预检」顶栏页签并合入试验示波台底栏；顶栏新增「Flash」胶囊弹窗支持主界面直接查看板卡 Flash 参数与写入本机标定方案；合并设备与安全页重复遥测区为统一 6 卡片「测量通道」条；试验库折叠低频工具、增加运行中实时遥测条并通俗化工程文案。
 
 - 2026-12-08，v2.2.1。修复标定采样去重、全量程 11 点均匀压缩、早停原因提示、自检与当前板卡表绑定，以及标定向导三源曲线页签与先验模组库职责边界。
 

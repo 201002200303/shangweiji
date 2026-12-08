@@ -10,12 +10,12 @@ import { ExperimentLibrary } from './components/ExperimentLibrary';
 import { defaultScopePrefs, ScopePrefs } from './components/UPlotOscilloscope';
 import { CalibrationWizard } from './components/CalibrationWizard';
 import { DeviceSafetyPanel } from './components/DeviceSafetyPanel';
-import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw } from 'lucide-react';
+import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw, Cpu } from 'lucide-react';
 
-type TabKey = 'trial' | 'calibration' | 'device' | 'limits' | 'experiments';
+type TabKey = 'trial' | 'calibration' | 'device' | 'experiments';
 
 const INITIAL_STATE: AppState = {
-  version: '2.2.1',
+  version: '2.2.2',
   url: '',
   connected: false,
   bootId: null,
@@ -112,6 +112,10 @@ export default function App() {
   const [undoStack, setUndoStack] = useState<TrialGroup[][]>([]);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [connecting, setConnecting] = useState<boolean>(false);
+  const [flashOpen, setFlashOpen] = useState(false);
+  const [flashPresetName, setFlashPresetName] = useState('');
+  const [flashBusy, setFlashBusy] = useState(false);
+  const [flashMsg, setFlashMsg] = useState('');
 
   const board = useMemo<BoardIdentity | null>(() => (
     state.connected && state.bootId != null && state.connectionId != null
@@ -176,6 +180,12 @@ export default function App() {
   const refreshPresets = useCallback(async () => {
     try { setPresets((await api.getPresets()).presets); } catch { }
   }, []);
+
+  useEffect(() => {
+    if (!flashPresetName || !presets.some((p) => p.name === flashPresetName)) {
+      setFlashPresetName(presets.find((p) => p.name === state.activePreset)?.name || presets[0]?.name || '');
+    }
+  }, [presets, state.activePreset, flashPresetName]);
 
   const refreshParams = useCallback(async () => {
     const currentBoard = boardRef.current;
@@ -297,6 +307,28 @@ export default function App() {
     } catch (e: any) { showToast(e.message, true); }
   };
 
+  const handleWritePresetToFlash = async () => {
+    const preset = presets.find((p) => p.name === flashPresetName);
+    if (!preset || !board) return;
+    setFlashBusy(true);
+    setFlashMsg('');
+    try {
+      await api.applyPreset(preset.name);
+      await api.writeParams(board, { feedforward: preset.feedforward });
+      await api.writeParams(board, {
+        motorLimitMa: Math.round(preset.maxCurrentA * 1000),
+        dacLimitMv: preset.dacLimitMv
+      });
+      await refreshParams();
+      setFlashMsg(`已写入板卡 Flash：${preset.name}`);
+      showToast(`已将「${preset.name}」写入板卡 Flash`);
+    } catch (e: any) {
+      setFlashMsg(`写入失败：${e.message}`);
+    } finally {
+      setFlashBusy(false);
+    }
+  };
+
   const inspectLimits = async (onlyChecked:boolean) => {
     try {
       const {review} = await api.limits(groups, globalPlan, onlyChecked);
@@ -351,8 +383,7 @@ export default function App() {
               { id: 'trial', label: '试验示波台', icon: Activity },
               { id: 'experiments', label: '试验库', icon: Compass },
               { id: 'calibration', label: '标定向导', icon: Compass },
-              { id: 'device', label: '设备与安全', icon: Shield },
-              { id: 'limits', label: '限制与预检', icon: Shield }
+              { id: 'device', label: '设备与安全', icon: Shield }
             ].map((item) => {
               const Icon = item.icon;
               const active = tab === item.id;
@@ -394,6 +425,72 @@ export default function App() {
                 <option key={p} value={p} style={{ background: 'var(--chrome)', color: 'var(--ink)' }}>{p} · 实机 H723</option>
               ))}
             </select><BenchButton/>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => { setFlashOpen((v) => !v); setFlashMsg(''); }}
+                className="h-[24px] px-2 rounded hairline text-[11px] font-medium flex items-center gap-1 whitespace-nowrap"
+                style={{ background: 'var(--surface)', color: 'var(--ink)' }}
+                title="查看板卡当前 Flash 参数，或将本机标定方案写入板卡 Flash"
+              >
+                <Cpu className="w-3 h-3 shrink-0" />
+                <span>
+                  Flash · {params ? `${(params.motorLimitMa / 1000).toFixed(1)}A / ${params.feedforward.length}点` : (state.connected ? '读取中' : '未连接')}
+                </span>
+              </button>
+              {flashOpen && (
+                <div className="absolute right-0 top-[30px] z-50 w-[330px] p-3 rounded-lg hairline shadow-xl text-xs space-y-2.5" style={{ background: 'var(--surface)' }}>
+                  <div className="flex items-center justify-between font-semibold">
+                    <span>板卡 Flash 当前生效参数</span>
+                    <button type="button" onClick={() => setFlashOpen(false)} className="studio-btn px-1.5 py-0.5 text-[11px]">关闭</button>
+                  </div>
+                  {params ? (
+                    <div className="grid grid-cols-2 gap-1.5 p-2 rounded text-[11px] tabular-nums" style={{ background: 'var(--surface-2)' }}>
+                      <div>相电流上限: {(params.motorLimitMa / 1000).toFixed(1)} A</div>
+                      <div>前馈表: {params.feedforward.length} 点</div>
+                      <div>扭矩上限: {params.tripNm.toFixed(1)} N·m</div>
+                      <div>DYN 小数位: {params.dynDecimals}</div>
+                    </div>
+                  ) : (
+                    <div className="text-[11px]" style={{ color: 'var(--muted)' }}>请先连接 H723 板卡以读取当前 Flash 参数。</div>
+                  )}
+                  <div className="space-y-1.5 pt-1 hairline-t">
+                    <div className="font-medium">将本机标定方案写入板卡 Flash</div>
+                    <select
+                      value={flashPresetName}
+                      onChange={(e) => setFlashPresetName(e.target.value)}
+                      className="studio-input w-full h-[28px] text-xs"
+                      disabled={presets.length === 0}
+                    >
+                      {presets.length === 0 && <option value="">暂无本机标定方案</option>}
+                      {presets.map((p) => (
+                        <option key={p.name} value={p.name}>
+                          {p.name} ({p.feedforward.length}点 · {p.maxCurrentA.toFixed(1)}A)
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!state.connected || state.running || state.calibrating || flashBusy || !flashPresetName}
+                        onClick={handleWritePresetToFlash}
+                        className="flex-1 h-[28px] rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-medium disabled:opacity-35"
+                      >
+                        {flashBusy ? '写入中...' : '写入板卡 Flash'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setFlashOpen(false); setTab('calibration'); }}
+                        className="h-[28px] studio-btn px-2.5"
+                      >
+                        去标定
+                      </button>
+                    </div>
+                    {flashMsg && <div className="text-[11px]" style={{ color: flashMsg.startsWith('写入失败') ? '#ef4444' : '#10b981' }}>{flashMsg}</div>}
+                  </div>
+                </div>
+              )}
+            </div>
             {!state.connected && (
               <button onClick={handleRefreshPorts} className="p-0.5 opacity-60 hover:opacity-100" title="刷新串口">
                 <RefreshCw className="w-3 h-3" />
@@ -453,22 +550,6 @@ export default function App() {
         <div className={tab === 'experiments' ? 'h-full' : 'hidden'}>
           <ExperimentLibrary state={state} stop={handleStopRun}/>
         </div>
-        {tab === 'limits' && <section className="h-full overflow-auto p-5 text-sm" style={{userSelect:'text'}}>
-          <div className="max-w-4xl mx-auto space-y-3">
-            <h2 className="text-lg font-semibold">限制与预检</h2>
-            <p>在板卡空闲时读取当前参数并逐段检查。只读，不启动电机，不写 Flash。以下为检查时的快照，修改配置后请重新检查。启动时会再次核对。</p>
-            <div className="flex gap-2">{[true,false].map(checked=><button key={String(checked)} className="studio-btn px-4 py-2" onClick={()=>inspectLimits(checked)}>
-              {checked?'检查勾选段':'检查全部段'}</button>)}</div>
-            {limitReport && <div className="space-y-2 p-4 rounded-lg" style={{background:'var(--surface)'}}>
-              <strong>{limitReport.errors.length?'以下问题需要处理':'已检查的计划和板卡参数没有冲突'}</strong>
-              {limitReport.errors.map((line,i)=><p key={i} className="whitespace-pre-wrap border-l-4 border-orange-500 pl-2">{line}</p>)}
-              {limitReport.details.map((line,i)=><p key={i}>{line}</p>)}
-            </div>}
-            <h3 className="font-semibold">哪些限制由工程师设置？</h3>
-            <p>试验段决定目标、限流和时间。设备与安全页显示板卡参数及可选联锁。协议量程由设备编码决定。驱动器内部限制、接线、工装承载和样品额定值需要独立核对。未读取的数据不能按无限制处理。</p>
-            <p>数字输入框悬停可查看编辑范围。手动点动心跳中断约 450 ms 后退出。停止确认表示板卡报告 Idle 且无故障，机械状态请另行核对。</p>
-          </div>
-        </section>}
         {tab === 'trial' && (
           <TrialWorkspace
             state={state}
@@ -484,6 +565,9 @@ export default function App() {
             onChangeScopePrefs={setScopePrefs}
             onStart={handleStartRun}
             onStop={handleStopRun}
+            limitReport={limitReport}
+            onInspectLimits={inspectLimits}
+            onClearLimitReport={() => setLimitReport(null)}
           />
         )}
         {tab === 'calibration' && (

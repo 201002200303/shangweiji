@@ -113,8 +113,8 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
         <section key={pkg.digest} style={panel} className="space-y-5">
           <div><h3 className="text-lg font-semibold">{pkg.name}</h3>
             <p className="mt-1 leading-6 opacity-75">{pkg.description}</p></div>
-          <button className={button} disabled={active||busy} onClick={()=>perform(()=>suggest())}>按当前台架填入建议参数</button>
-          {bench&&<div className="text-xs space-y-2">导入自 {label(bench)} · 扭矩按传感器端填写，折算至待测输出乘 {bench.transmission.outputFactor}。{values.loads!=null?"扫点按传感器端额定的 10%、20%、30% 填入，可修改。":""}仅填同名参数，电流、跳闸和电压保持原值。
+          <button className={button} disabled={active||busy} onClick={()=>perform(()=>suggest())}>按当前装夹填入建议参数</button>
+          {bench&&<div className="text-xs space-y-2">已从 {label(bench)} 带入 · 扭矩按传感器端填写，折算至输出端乘 {bench.transmission.outputFactor}。{values.loads!=null?"扫点按传感器额定的 10%、20%、30% 填入，可修改。":""}仅更新同名参数，电流、跳闸和电压保持不变。
           {values.ff!=null&&<p>{bench.suggested.ff==null?"缺少扭矩常数，控制参数保留原值。":"修改峰值或周期后可重新计算。"}<button disabled={active||busy} className={button} onClick={()=>perform(()=>suggest(true))}>按草稿峰值与周期重算增益</button></p>}</div>}
           {Number.isFinite(demand)&&values.ff!=null&&<p className="text-xs">
             正式峰值前馈约 {Number((demand*Number(values.ff)).toPrecision(5))} A · 电流限幅 {values.current} A · 实测中止 {values.trip} N·m
@@ -136,7 +136,7 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
               <div className="grid sm:grid-cols-2 gap-4 mt-3">{pkg.parameters.filter(([k])=>s.keys.includes(k)).map(field)}</div>
             </details>)}
             {savedKeys.length>0&&!simulate&&<div className="border-t pt-4 space-y-2" style={{borderColor:'var(--hairline, #8884)'}}>
-              <p className="text-xs">台架设置 · {source}　仅保存接线、保护和整定值。载入后请核对。</p>
+              <p className="text-xs">参数来源：{source}（仅保存接线、保护和整定值，不写板卡）</p>
               <div className="flex flex-wrap gap-2">
                 <button className={button} onClick={()=>setup(false)}>载入本机设置</button>
                 <button className={button} title="切换实机模式后可保存接线、保护与整定值，不写板卡" onClick={()=>setup(true)}>保存台架设置</button>
@@ -155,31 +155,33 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
                 <option value="board">台架设置与实机运行 · {state.connected?state.port:'尚未连接'}</option>
               </select>
               <p className="rounded-md border-l-4 border-teal-600 bg-teal-500/10 p-3 font-medium">{summary(pkg.runText||pkg.name)}</p>
-              {pkg.hasPrecheck&&<p className="text-xs">{(!simulate&&state.auxEncoder)||values.port?.trim()?'双端测角 · 请核对辅助角的方向和倍率':'单端测角 · 假定输出端固定，无法检测滑移或执行辅助角偏转限制'}</p>}
-              <p className="text-xs">{simulate?'使用虚拟板和合成数据，不占用实机。':'请核对当前样品、台架设置和板卡读回。'}</p>
+              {pkg.hasPrecheck&&<p className="text-xs">{(!simulate&&state.auxEncoder)||values.port?.trim()?'已启用双端编码器（请核对辅助编码器方向与倍率）':'仅用电机端编码器（未接外接编码器，不监测输出端打滑）'}</p>}
+              <p className="text-xs">{simulate?'当前为离线演练模式，不向实机发送指令。':'请核对样品装夹、台架设置和板卡当前参数。'}</p>
               <button className={button+' w-full py-2 font-medium'} onClick={check}>预检参数</button>
               {review&&<div className="space-y-2 text-xs">
                 {review.errors.map((s,i)=><p className="border-l-4 border-orange-500 pl-2" key={i}>{s}</p>)}
-                <p className="font-medium">{review.allowed?"已核对，见下方生效值":"请修改以上参数"}</p>
+                <p className="font-medium">{review.allowed?"参数核对通过，生效范围如下":"请先修改上述参数"}</p>
                 {review.details.slice(0,2).map(line=><p key={line}>{line}</p>)}
-                <details open={!simulate}><summary className="cursor-pointer">全部保护及控制条件</summary>{review.details.slice(2).map((s,i)=><p key={i} className="my-2">{s}</p>)}</details>
+                <details open={!simulate}><summary className="cursor-pointer">查看全部保护与控制条件</summary>{review.details.slice(2).map((s,i)=><p key={i} className="my-2">{s}</p>)}</details>
               </div>}
-              {pkg.analysis.startsWith('script:')&&<p className="text-xs">停机后运行本机 Python · {pkg.analysis.slice(7)}。请使用可信来源的试验包。</p>}
+              {pkg.analysis.startsWith('script:')&&<p className="text-xs">试验结束后将自动运行分析脚本（{pkg.analysis.slice(7)}）。</p>}
               <button className="w-full rounded-md bg-teal-700 text-white px-4 py-2" onClick={()=>start()}>{simulate?'启动演练':'启动实机试验'}</button>
               {pkg.hasPrecheck&&<div className="text-xs space-y-2">
-                <p>首次装夹建议检查方向和滑移。{summary(pkg.previewText||'')}</p>
+                <p>首次装夹建议先低载试跑，确认转向与装夹无滑移。{summary(pkg.previewText||'')}</p>
                 <button className={button} onClick={()=>start(true)}>先跑低载预检</button>
               </div>}
             </fieldset>
-            {state.envelope&&<div>托管中 · {state.envelope.maxTorqueNm} N·m / {state.envelope.maxCurrentA} A / {state.envelope.maxVoltageV} V · {new Date(state.envelope.expiresUtc).toLocaleString()} 到期
-              <button className={button} onClick={()=>perform(async()=>{await post('grant',{revoke:true});})}>撤销托管</button></div>}
-            <details><summary className="cursor-pointer">本机自动化托管</summary>
-              <p className="my-2 text-xs">允许本机工具连续启动包络内的试验。电流和电压取托管上限与板卡读回中的较小值。撤销或到期将停止正在托管的加载。</p>
-              <div className="grid grid-cols-2 gap-2">{(Object.keys(limits) as (keyof typeof limits)[]).map(k=>
-                <label key={k}>{{maxTorqueNm:'扭矩上限 N·m',maxCurrentA:'电流上限 A',maxVoltageV:'电压上限 V',ttlMinutes:'有效时间 min'}[k]}
-                  <input className="studio-input w-full p-2" value={limits[k]} onChange={e=>setLimits({...limits,[k]:e.target.value})}/></label>)}</div>
-              <button className={button} disabled={!state.connected||busy||active} onClick={()=>perform(async()=>{await post('grant',limits);})}>开启自动化托管</button>
-            </details>
+            {active&&state.latest&&(
+              <div className="grid grid-cols-3 gap-2 p-2 rounded text-xs tabular-nums" style={{background:'var(--surface-2)'}}>
+                <div>当前扭矩: {state.latest.torque?.toFixed(2)??'—'} N·m</div>
+                <div>电机角: {state.latest.angle?.toFixed(2)??'—'}°</div>
+                <div>轮次 / 用时: {state.runRound} / {state.runElapsedS.toFixed(1)}s</div>
+              </div>
+            )}
+            {state.envelope&&<div className="text-xs flex items-center justify-between gap-2 p-2 rounded" style={{background:'var(--surface-2)'}}>
+              <span>自动化授权中 · {state.envelope.maxTorqueNm} N·m / {state.envelope.maxCurrentA} A / {state.envelope.maxVoltageV} V</span>
+              <button className={button} onClick={()=>perform(async()=>{await post('grant',{revoke:true});})}>撤销授权</button>
+            </div>}
           </section>
           <section style={panel} className="space-y-2 break-all">
             <h3 className="font-semibold">最近一次运行</h3>
@@ -189,20 +191,35 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
             {state.hasReport&&report?.path===state.archivePath&&report&&<iframe title="运行报告" sandbox="" className="w-full h-[520px] bg-white" srcDoc={report.html}/>}
             {state.hasReport&&<a className="inline-block ml-3 underline" href="/api/experiments/report" download>保存最近一次运行报告</a>}
           </section>
-          {pkg.canReanalyze&&<details style={panel} className="space-y-2">
-            <summary className="cursor-pointer font-semibold">历史 CSV 复算</summary>
-            <p className="text-xs">使用左侧正式峰值和周期。按实测扭矩加载区间拟合，保留原始文件。5% 是重复性研发建议值。</p>
-            <input type="file" accept=".csv" disabled={busy} onChange={e=>{
-              const file=e.target.files?.[0];e.target.value='';if(!file)return;
-              void perform(async()=>{setHistory(undefined);setHistory(await post('analyze',{name:file.name,csv:await file.text(),peak:values.peak,period:values.period}));});
-            }}/>
-          </details>}
         </div>
       </div>}
       {history&&<section style={panel}><p>复算结果 · {history.folder}</p>
         <iframe onLoad={e=>e.currentTarget.scrollIntoView({block:"nearest"})} title="历史复算报告" sandbox="" className="w-full h-[650px] bg-white" srcDoc={history.html}/>
       </section>}
-      <details className="text-xs break-all opacity-80"><summary className="cursor-pointer">自动化连接与试验包目录</summary>本机宿主 · {state.url}　试验包目录 · {folder} · 每个子目录放一份 manifest.json，脚本以本机用户权限运行。</details>
+      <details style={panel} className="text-xs space-y-4">
+        <summary className="cursor-pointer font-semibold">高级与自动化工具（历史数据复算 · 本机接口授权 · 试验包目录）</summary>
+        <div className="grid gap-4 md:grid-cols-2 pt-2">
+          {pkg?.canReanalyze&&<div className="space-y-2">
+            <h4 className="font-semibold">历史 CSV 复算</h4>
+            <p className="opacity-80">按当前填写的峰值与周期重新拟合实测扭矩区间，不改动原始文件。</p>
+            <input type="file" accept=".csv" disabled={busy} onChange={e=>{
+              const file=e.target.files?.[0];e.target.value='';if(!file)return;
+              void perform(async()=>{setHistory(undefined);setHistory(await post('analyze',{name:file.name,csv:await file.text(),peak:values.peak,period:values.period}));});
+            }}/>
+          </div>}
+          <div className="space-y-2">
+            <h4 className="font-semibold">本机自动化授权</h4>
+            <p className="opacity-80">允许本机脚本在限值范围内连续启动试验（电流和电压仍受板卡参数限制）。</p>
+            <div className="grid grid-cols-2 gap-2">{(Object.keys(limits) as (keyof typeof limits)[]).map(k=>
+              <label key={k}>{{maxTorqueNm:'扭矩上限 N·m',maxCurrentA:'电流上限 A',maxVoltageV:'电压上限 V',ttlMinutes:'有效时间 min'}[k]}
+                <input className="studio-input w-full p-1.5" value={limits[k]} onChange={e=>setLimits({...limits,[k]:e.target.value})}/></label>)}</div>
+            <button className={button} disabled={!state.connected||busy||active} onClick={()=>perform(async()=>{await post('grant',limits);})}>开启自动化授权</button>
+          </div>
+        </div>
+        <p className="break-all opacity-75 pt-2 border-t" style={{borderColor:'var(--hairline, #8884)'}}>
+          本地服务地址：{state.url} · 试验包目录：{folder}
+        </p>
+      </details>
     </div>
   </div>;
 }

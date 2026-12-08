@@ -199,38 +199,70 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
 
   return (
     <div className="h-full overflow-y-auto p-6">
-      <section className="mx-auto max-w-5xl mb-5 p-4 hairline rounded-lg text-sm space-y-3">
-        <h2>测量通道 · 最近一秒有效更新</h2>
-        <table className="w-full text-left tabular-nums"><thead><tr><th>来源</th><th>读数</th><th>Hz</th><th>数据年龄</th></tr></thead><tbody>
-        {([["电机角 · CAN1","°",channels?.angle],["输出端 · "+(aux?aux.port+" 模式 "+aux.mode:"未连接"),"°",aux?.reading],
-          ["扭矩 · DYN-200","N·m",channels?.torque],["相电流 · CAN1","A",channels?.current],["回采 · OUT1","V",channels?.voltage]] as const).map(([name,u,r])=>
-          <tr key={name}><td>{name}</td><td>{r?.value==null?"—":r.value.toFixed(4)+" "+u}</td><td>{r?.updateHz??"—"}</td>
-          <td style={{color:r?.ageMs==null?"inherit":r.ageMs>1000?"#d97706":"#099987"}}>● {r?.ageMs==null?"无有效帧":r.ageMs+" ms"}</td></tr>)}</tbody></table>
-        <p className="text-xs">空闲测角按需轮询，显示上位机可见更新。超过一秒显示橙色。模式 2 为电角度，换算需核对极对数。</p>
-        <div className="flex flex-wrap gap-3"><select className="studio-input" value={port} onChange={e=>setPort(e.target.value)}><option value="">辅助串口</option>{state.ports.filter(p=>p!==state.port).map(p=><option key={p}>{p}</option>)}</select>
-        <select className="studio-input" value={mode} onChange={e=>setMode(+e.target.value)}><option value={1}>1 输出轴机械角</option><option value={2}>2 转子电角度</option><option value={4}>4 电机折算角</option></select>
-        <button className="studio-btn" disabled={!port} onClick={()=>act("connect")}>连接辅助口 / 切换</button>
-        <button disabled={!aux} onClick={()=>act("disconnect")}>断开辅助口</button>
-        <button disabled={!aux?.connected} onClick={()=>act("zero")}>相对归零</button></div>
-        {aux&&<p>相对角 {aux.relativeDeg?.toFixed(4)??"—"}° · 坏帧 {aux.badFrames} · 超过一秒后恢复 {aux.gaps} 次 {aux.lastError} · 断开正在使用的通道会中止试验</p>}
-      </section>
       <div className="max-w-5xl mx-auto space-y-5">
-        {/* Live Telemetry Readout Ribbon for Safe Debugging */}
-        <div className="grid grid-cols-3 md:grid-cols-6 gap-2 text-xs tabular">
-          {[
-            ['DYN-200 扭矩', latest?.torque != null ? `${latest.torque.toFixed(2)} N·m` : '—', 'text-orange-400'],
-            ['电机转速', latest?.speed != null ? `${latest.speed.toFixed(1)} rpm` : '—', 'text-emerald-400'],
-            ['累计轴角', latest?.angle != null ? `${latest.angle.toFixed(2)}°` : '—', ''],
-            ['相电流', latest?.phaseA != null ? `${latest.phaseA.toFixed(3)} A` : '—', 'text-purple-400'],
-            ['OUT1 回采', latest?.outMeasV != null ? `${latest.outMeasV.toFixed(2)} V` : '—', 'text-rose-400'],
-            ['母线 / 温度', latest?.busV != null ? `${latest.busV.toFixed(1)}V · ${latest.ntcC?.toFixed(0) ?? '--'}°C` : '—', '']
-          ].map(([label, val, cls]) => (
-            <div key={label} className="px-3 py-2 rounded-lg hairline" style={{ background: 'var(--surface)' }}>
-              <div className="text-[10.5px]" style={{ color: 'var(--muted)' }}>{label}</div>
-              <div className={`text-[13px] font-semibold mt-0.5 truncate ${cls}`}>{val}</div>
+        {/* Unified Live Telemetry & Measurement Channel Strip */}
+        <section className="rounded-lg hairline p-3.5 space-y-3" style={{ background: 'var(--surface)' }}>
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <h2 className="font-semibold text-[13px]">测量通道</h2>
+            <span style={{ color: 'var(--muted)' }}>显示当前实时读数、刷新频率与延迟（超过 1 秒标橙）</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-xs tabular">
+            {([
+              { label: '扭矩 · DYN-200', unit: 'N·m', digits: 3, ch: channels?.torque, fallback: latest?.torque, cls: 'text-orange-400' },
+              { label: '电机角 · CAN1', unit: '°', digits: 2, ch: channels?.angle, fallback: latest?.angle, cls: '' },
+              { label: '相电流 · CAN1', unit: 'A', digits: 3, ch: channels?.current, fallback: latest?.phaseA, cls: 'text-purple-400' },
+              { label: '回采 · OUT1', unit: 'V', digits: 2, ch: channels?.voltage, fallback: latest?.outMeasV, cls: 'text-rose-400' },
+              { label: `输出端 · ${aux ? `${aux.port} 模式${aux.mode}` : '未连接'}`, unit: '°', digits: 3, ch: aux?.reading, fallback: undefined, cls: '' }
+            ] as const).map((item) => {
+              const val = item.ch?.value ?? item.fallback;
+              const ageMs = item.ch?.ageMs;
+              const ageColor = ageMs == null ? 'var(--muted)' : ageMs > 1000 ? '#d97706' : '#10b981';
+              return (
+                <div key={item.label} className="px-2.5 py-2 rounded-md hairline" style={{ background: 'var(--surface-2)' }}>
+                  <div className="text-[10.5px] truncate" style={{ color: 'var(--muted)' }} title={item.label}>{item.label}</div>
+                  <div className={`text-[13px] font-semibold mt-0.5 truncate ${item.cls}`}>
+                    {val == null ? '—' : `${val.toFixed(item.digits)} ${item.unit}`}
+                  </div>
+                  <div className="text-[10px] mt-0.5 flex items-center justify-between" style={{ color: ageColor }}>
+                    <span>{item.ch?.updateHz != null ? `${item.ch.updateHz} Hz` : '—'}</span>
+                    <span>● {ageMs == null ? '无信号' : `${ageMs} ms`}</span>
+                  </div>
+                </div>
+              );
+            })}
+            <div className="px-2.5 py-2 rounded-md hairline" style={{ background: 'var(--surface-2)' }}>
+              <div className="text-[10.5px] truncate" style={{ color: 'var(--muted)' }}>转速 · 母线 / 温度</div>
+              <div className="text-[13px] font-semibold mt-0.5 truncate text-emerald-400">
+                {latest?.speed != null ? `${latest.speed.toFixed(1)} rpm` : '—'}
+              </div>
+              <div className="text-[10px] mt-0.5 truncate" style={{ color: 'var(--muted)' }}>
+                {latest?.busV != null ? `${latest.busV.toFixed(1)}V · ${latest.ntcC?.toFixed(0) ?? '--'}°C` : '母线 / NTC —'}
+              </div>
             </div>
-          ))}
-        </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1 hairline-t text-xs">
+            <span className="text-[11px]" style={{ color: 'var(--muted)' }}>外接编码器（可选）：</span>
+            <select className="studio-input h-[26px] text-xs" value={port} onChange={e => setPort(e.target.value)}>
+              <option value="">选择串口</option>
+              {state.ports.filter(p => p !== state.port).map(p => <option key={p}>{p}</option>)}
+            </select>
+            <select className="studio-input h-[26px] text-xs" value={mode} onChange={e => setMode(+e.target.value)} title="模式 2 为电角度，换算需核对电机极对数">
+              <option value={1}>输出轴机械角</option>
+              <option value={2}>转子电角度</option>
+              <option value={4}>电机折算角</option>
+            </select>
+            <button className="studio-btn h-[26px] px-2.5 text-xs" disabled={!port} onClick={() => act('connect')}>连接 / 切换</button>
+            {aux && (
+              <>
+                <button className="studio-btn h-[26px] px-2.5 text-xs" onClick={() => act('disconnect')}>断开</button>
+                <button className="studio-btn h-[26px] px-2.5 text-xs" disabled={!aux.connected} onClick={() => act('zero')}>相对归零</button>
+                <span className="text-[11px] tabular" style={{ color: 'var(--muted)' }}>
+                  相对角 {aux.relativeDeg?.toFixed(3) ?? '—'}° · 坏帧 {aux.badFrames} · 超时恢复 {aux.gaps} 次{aux.lastError ? ` · ${aux.lastError}` : ''}
+                </span>
+              </>
+            )}
+          </div>
+        </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Open-Loop Manual Debug & Press-and-Hold Jog Console */}

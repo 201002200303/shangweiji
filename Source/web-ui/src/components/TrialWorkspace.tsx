@@ -9,7 +9,7 @@ import { DualPreviewChart } from './DualPreviewChart';
 import { ScopePrefs, UPlotOscilloscope } from './UPlotOscilloscope';
 import {
   Play, Square, Plus, FolderPlus, Trash2, Copy, ArrowUp, ArrowDown,
-  Undo2, ChevronRight, ChevronDown, Download, FileText, Eye, Cpu, RefreshCw, Compass, Check
+  Undo2, ChevronRight, ChevronDown, Download, FileText, Eye, Cpu, RefreshCw, Compass, Check, Shield, X
 } from 'lucide-react';
 
 interface Props {
@@ -26,6 +26,9 @@ interface Props {
   onChangeScopePrefs: (next: ScopePrefs) => void;
   onStart: (onlyChecked: boolean, previewOnly: boolean) => void;
   onStop: () => void;
+  limitReport?: { errors: string[]; details: string[] } | null;
+  onInspectLimits?: (onlyChecked: boolean) => void;
+  onClearLimitReport?: () => void;
 }
 
 const MOTOR_MODE_LABELS: Record<MotorMode, { label: string; unit: string }> = {
@@ -97,7 +100,7 @@ type Selection = { kind: 'group'; groupId: string } | { kind: 'step'; groupId: s
 
 export const TrialWorkspace: React.FC<Props> = ({
   state, samples, groups, setGroups, globalPlan, setGlobalPlan, canUndo, onUndo, dark, scopePrefs, onChangeScopePrefs,
-  onStart, onStop
+  onStart, onStop, limitReport, onInspectLimits, onClearLimitReport
 }) => {
   const [sel, setSel] = useState<Selection>(() =>
     groups[0]?.steps[0]
@@ -1058,6 +1061,16 @@ export const TrialWorkspace: React.FC<Props> = ({
               <div className="flex items-center justify-between text-[11px] px-0.5" style={{ color: 'var(--muted)' }}>
                 <span>Space 冻结 · F 全屏</span>
                 <div className="flex items-center gap-2.5">
+                  {onInspectLimits && (
+                    <button
+                      type="button"
+                      onClick={() => onInspectLimits(false)}
+                      className="inline-flex items-center gap-1 hover:text-[var(--ink)]"
+                      title="按当前板卡参数校验组合与段限值"
+                    >
+                      <Shield className="w-3 h-3" /> 检查限值
+                    </button>
+                  )}
                   <a href="/api/export/csv" download className="inline-flex items-center gap-1 hover:text-[var(--ink)]"><Download className="w-3 h-3" /> CSV</a>
                   <a href="/api/export/html" download onClick={(e) => { (e.currentTarget as HTMLAnchorElement).href = `/api/export/html?t=${Date.now()}`; }} className="inline-flex items-center gap-1 hover:text-[var(--ink)]"><FileText className="w-3 h-3" /> 报告</a>
                 </div>
@@ -1068,6 +1081,35 @@ export const TrialWorkspace: React.FC<Props> = ({
 
         {/* Right: Expansive Plan Preview or Zero-Jitter uPlot Oscilloscope */}
         <section className="flex-1 min-w-0 min-h-0 flex flex-col">
+          {limitReport && (
+            <div className="mx-3 mt-2.5 mb-1 p-3 rounded-lg hairline text-xs space-y-1.5 shrink-0" style={{ background: 'var(--surface)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-medium">
+                  <Shield className="w-3.5 h-3.5" style={{ color: limitReport.errors.length === 0 ? '#10b981' : '#ef4444' }} />
+                  <span>{limitReport.errors.length === 0 ? '限值预检通过' : `限值预检发现 ${limitReport.errors.length} 项问题`}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {onInspectLimits && (
+                    <>
+                      <button type="button" onClick={() => onInspectLimits(true)} className="studio-btn px-2 py-0.5 text-[11px]">仅查勾选</button>
+                      <button type="button" onClick={() => onInspectLimits(false)} className="studio-btn px-2 py-0.5 text-[11px]">查全部</button>
+                    </>
+                  )}
+                  {onClearLimitReport && (
+                    <button type="button" onClick={onClearLimitReport} className="studio-btn p-1" aria-label="关闭限值预检"><X className="w-3 h-3" /></button>
+                  )}
+                </div>
+              </div>
+              {limitReport.errors.map((e, i) => (
+                <div key={i} className="px-2 py-1 rounded text-red-500" style={{ background: 'rgba(239,68,68,0.08)' }}>{e}</div>
+              ))}
+              {limitReport.details.length > 0 && (
+                <div className="text-[11px] space-y-0.5" style={{ color: 'var(--muted)' }}>
+                  {limitReport.details.map((d, i) => <div key={i}>{d}</div>)}
+                </div>
+              )}
+            </div>
+          )}
           {showScope ? (
             <UPlotOscilloscope
               samples={samples}

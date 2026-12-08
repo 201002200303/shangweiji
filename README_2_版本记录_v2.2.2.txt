@@ -1,9 +1,16 @@
-当前版本 v2.2.1
+当前版本 v2.2.2
 发布日期 2026-12-08
 
 MotorWorkbench 版本记录
 
 版本历史
+
+v2.2.2  2026-12-08  修订优化，精简主界面导航、顶栏 Flash 切换胶囊与工程文案通俗化
+精简顶部导航栏为 4 个主标签（试验示波台 / 试验库 / 标定向导 / 设备与安全），移除冗余的「限制与预检」顶栏页签，将「检查限值」与可折叠限值报告卡片合入 TrialWorkspace.tsx 示波台内。
+顶栏新增「Flash」状态与切换胶囊弹窗：无需切回标定向导即可查看板卡当前 Flash 相电流上限/前馈点数/扭矩上限，并可显式选择本机标定方案写入板卡 Flash。
+合并 DeviceSafetyPanel.tsx 中重复的测量通道表格与 6 卡片遥测条为统一的 6 卡片「测量通道」面板；ExperimentLibrary.tsx 新增运行中实时遥测条，并将低频工具（本机自动化授权、历史 CSV 复算、目录端口）收纳为默认折叠的「高级与自动化工具」抽屉，全面改写研发黑话为通俗工程用语。
+涉及文件：App.tsx、TrialWorkspace.tsx、DeviceSafetyPanel.tsx、ExperimentLibrary.tsx、GuiRunner.cs、ModernWorkbenchSession.cs、ModernRunJournal.cs、AssemblyInfo.cs、build.ps1、package.ps1、gui-verify.ps1、web-ui/{package.json,index.html} 及三份 v2.2.2 README。
+验证：前端类型检查与构建、离线回归、桌面 GUI 验收（16/16）、Python 适配检查与版本清单校验通过。未连接实机，未修改固件。需重打包并重启上位机。
 
 v2.2.1  2026-12-08  修订修复，标定全量程压缩与曲线状态绑定
 修复 BrakeCalibrationRunner 细步长截断 11 点导致高扭矩段丢失的问题，改为全量程采样后按扭矩均匀压缩为 11 点并保留首尾端点；新增稳态与 OUT1 到位判据、传感器采样时刻去重及早停原因（达目标扭矩 / 限流 95% / 达电压上限）提示。

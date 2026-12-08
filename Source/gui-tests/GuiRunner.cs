@@ -21,7 +21,7 @@ internal static class GuiRunner
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     static readonly List<string> Results = new List<string>();
     static readonly List<string> Shots = new List<string>();
-    const string Version = "2.2.1";
+    const string Version = "2.2.2";
     const string FirmwareVersion = "2.4.3";
     const int Port = 18921;
     static string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
@@ -159,10 +159,10 @@ internal static class GuiRunner
             VerifySafetyReadback(page, outDir);
             VerifyCompiledPlan(page);
             VerifyConfirmedStops();
-            page.ClickButton("限制与预检", false);
-            page.ClickButton("检查全部段", false);
+            page.ClickButton("试验示波台", false);
+            page.ClickButton("检查限值", false);
             page.WaitFor("document.body.innerText.includes('板卡读回 · 相电流上限')", "effective current and voltage limits");
-            page.Capture(outDir,"07_limits.png","限制与预检 · 虚拟板读回");
+            page.Capture(outDir,"07_limits.png","试验示波台 · 限值预检");
             Pass("T12 新版界面显示生效限制");
             page.ClickButton("试验库",false);
             page.WaitFor("(() => {const s=document.querySelector('select[aria-label=试验包]');if(!s||s.disabled||!s.querySelector('option[value=stiffness]'))return false;s.value='stiffness';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()","stiffness package");
@@ -192,10 +192,10 @@ internal static class GuiRunner
             Thread.Sleep(350);
             page.Capture(outDir,"09_stiffness_report.png","合成演练 · 刚度报告与曲线");
             Pass("T14 双向刚度演练生成报告");
-            page.ClickButton("按当前台架填入建议参数",false);
+            page.ClickButton("按当前装夹填入建议参数",false);
             page.WaitFor("Math.abs(Number(document.querySelector('[data-param=ff]').value)-1/1.4)<1e-8","import direct");
             page.ClickButton("按草稿峰值与周期重算增益",false);
-            page.WaitFor("!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('按当前台架填入')).disabled && !document.querySelector('[role=alert]')","recompute draft");
+            page.WaitFor("!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('按当前装夹填入')).disabled && !document.querySelector('[role=alert]')","recompute draft");
             page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=试验包]');s.value='backlash';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
             page.WaitFor("document.querySelector('[data-param=rated]')!=null && !document.querySelector('[data-param=rated]').closest('section').parentElement.querySelector('input[type=checkbox]')","direct start without confirmation");
             page.ClickButton("启动演练",false);
@@ -204,7 +204,7 @@ internal static class GuiRunner
             Thread.Sleep(450);
             page.Capture(outDir,"11_backlash.png","背隙 · Python 逐圈报告");
             page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=试验包]');s.value='stiffness';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
-            page.WaitFor("document.querySelector('[data-param=peak]')?.value==='10' && document.body.innerText.includes('导入自')","draft retained");
+            page.WaitFor("document.querySelector('[data-param=peak]')?.value==='10' && document.body.innerText.includes('已从')","draft retained");
             Pass("外部脚本十圈报告、显式导入、按草稿重算及跨包保留");
             PostJson("/api/run/start", Json.Serialize(new {previewOnly=true,steps=new[]{
                 new {mode="sine_stall",durationS=4,sineStallPeakNm=20,sineStallPeriodS=4,stallLockV=6,stallMaxCurrentA=5}
