@@ -97,6 +97,8 @@ namespace MotorWorkbench
                 advance(elapsed);
             }
 
+            var posUnload=new SineStallCalibration.UnloadingCurve();
+            var negUnload=new SineStallCalibration.UnloadingCurve();
             PeakSearch positive=null, negative=null;
             for (int side=0; side<2; side++)
             {
@@ -104,6 +106,7 @@ namespace MotorWorkbench
                 if (side==0) positive=search; else negative=search;
                 lock (gate) progress.Message=string.Format("正弦堵转双向辨识 ({0}/2) · 寻峰 {1:F2} N·m",side+1,search.Target);
                 double last=clock.Elapsed.TotalSeconds;
+                uint? lastTorqueTick=null;
                 foreach (double now in TrialScheduler.Ticks(board,clock,token))
                 {
                     budget.CheckPreparation(now);
@@ -115,7 +118,12 @@ namespace MotorWorkbench
                         var value=sample.Value;
                         torque=value.TorqueMilliNm/1000.0;
                         if (value.AngleAgeMs<=250) angle=value.AngleMilliDegrees/1000.0;
-                        if (search.Observe(now,cmdAngleDeg,angle,torque,value.MotorCurrentMilliA/1000.0,value.SpeedMilliRpm/1000.0))
+                        if (side==1 && angle.HasValue && value.TorqueAgeMs<=250)
+                            posUnload.Observe(torque,angle.Value,sp.PeakNm,1);
+                        uint stamp=unchecked(value.TickMs-value.TorqueAgeMs);
+                        bool fresh=value.TorqueAgeMs<=250 && (!lastTorqueTick.HasValue || (int)unchecked(stamp-lastTorqueTick.Value)>0);
+                        if (fresh) lastTorqueTick=stamp;
+                        if (search.Observe(now,cmdAngleDeg,angle,torque,value.MotorCurrentMilliA/1000.0,value.SpeedMilliRpm/1000.0,fresh))
                             break;
                     }
                     double speed;
@@ -169,6 +177,8 @@ namespace MotorWorkbench
                 double elapsed = now - start;
                 if (sample.HasValue)
                 {
+                    if (sample.Value.AngleAgeMs<=250 && sample.Value.TorqueAgeMs<=250)
+                        negUnload.Observe(sample.Value.TorqueMilliNm/1000.0,sample.Value.AngleMilliDegrees/1000.0,sp.PeakNm,-1);
                     var dto = ModernRunJournal.ToSample(sample.Value, baseTime + elapsed, -sp.PeakNm * (1.0 - u), cmdAngleDeg - anchorDeg, stepIndex, round);
                     dto.stage = "AutoLoad";
                     journal.Publish(dto, true);
@@ -178,6 +188,7 @@ namespace MotorWorkbench
 
             return new SineStallCalibration
             {
+                PosUnload=posUnload, NegUnload=negUnload,
                 StiffnessNmPerDeg = avgK,
                 PosStiffnessNmPerDeg = kPos,
                 NegStiffnessNmPerDeg = kNeg,

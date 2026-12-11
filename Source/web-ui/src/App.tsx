@@ -15,7 +15,7 @@ import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw, Cpu } fr
 type TabKey = 'trial' | 'calibration' | 'device' | 'experiments';
 
 const INITIAL_STATE: AppState = {
-  version: '2.2.2',
+  version: '2.5.0',
   url: '',
   connected: false,
   bootId: null,

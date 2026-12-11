@@ -114,7 +114,24 @@ namespace MotorWorkbench
             for(int i=0;i<400;i++)angle+=Limit((command.FeedTorqueNm/rigidity+gap-angle)*.1,180*dt);
             Check(Math.Abs(Contact(angle)*rigidity-target)<.01,"stall static feasibility");
         }
+        static void LongReverseTravel()
+        {
+            var plan=new TrialSineStallPlan(50.4,10,10000,30,2);
+            var reverse=new PeakSearch(plan,0,30,new PeakSearch(plan,0,30,null));
+            double x=0,cmd=0,speed;
+            for(int i=0;i<6000;i++)
+            {
+                // 30 degrees of observed travel with residual positive torque before negative contact.
+                double t=.7+Math.Min(0,x+30)*4;
+                if(reverse.Observe(i*dt,cmd,x,t,1,0)) return;
+                cmd=reverse.Advance(cmd,x,t,dt,out speed);
+                x+=Limit((cmd-x)*.25,speed*6*dt);
+            }
+            throw new Exception("30-degree reverse travel failed to acquire negative peak within 30 s");
+        }
+
         internal static void Run(){
+            LongReverseTravel();
             foreach(double k in new[]{1d,2,18,40})foreach(double s in new[]{.5,10,50,200}){
                 foreach(double e in new[]{-.2,0,.2})Triangle(k,s,e);
                 Sine(k,s);LoadAndStall(k,s);

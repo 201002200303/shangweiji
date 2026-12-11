@@ -19,6 +19,42 @@ namespace MotorWorkbench
         public double[] NegTqTable;
         public double[] NegAngTable;
 
+        internal sealed class UnloadingCurve
+        {
+            readonly List<KeyValuePair<double,double>> samples=new List<KeyValuePair<double,double>>();
+            internal void Observe(double torque,double angle,double peak,int sign)
+            {
+                double t=torque*sign;
+                if (t<=0 || t>peak*1.1) return;
+                if (samples.Count>0)
+                {
+                    var last=samples[samples.Count-1];
+                    if (last.Key-t<peak*.012 || sign*(angle-last.Value)>0) return;
+                }
+                samples.Add(new KeyValuePair<double,double>(t,angle));
+            }
+
+            internal double Angle(double t,double loading,double peak)
+            {
+                if (samples.Count<3 || t>=samples[0].Key || t<=samples[samples.Count-1].Key) return loading;
+                int hi=samples.FindIndex(p=>p.Key<=t);
+                var a=samples[hi-1]; var b=samples[hi];
+                double measured=a.Value+(b.Value-a.Value)*(a.Key-t)/(a.Key-b.Key);
+                // Join smoothly to the loading branch at the reversal and outside measured coverage.
+                double fade=Clamp(Math.Min(samples[0].Key-t,t-samples[samples.Count-1].Key)/(.12*peak),0,1);
+                return loading+fade*(measured-loading);
+            }
+        }
+
+        internal UnloadingCurve PosUnload, NegUnload;
+
+        double BranchAngle(bool positive,double magnitude,bool rising,double peak)
+        {
+            double loading=positive ? LookupPosAngle(magnitude) : LookupNegAngle(magnitude);
+            var unload=positive ? PosUnload : NegUnload;
+            return rising==positive || unload==null ? loading : unload.Angle(magnitude,loading,peak);
+        }
+
         public double LookupPosAngle(double torqueNm)
         {
             if (PosTqTable == null || PosTqTable.Length < 2)
@@ -164,19 +200,20 @@ namespace MotorWorkbench
                     trimNeg = Clamp(trimNeg + (1.2 / kNeg) * err * dt, -negTrimLimit, negTrimLimit);
             }
 
+            bool rising=Math.Cos(omega*(elapsed+servoLeadS))>=0;
             if (leadTargetNm >= blendW)
             {
-                cmdAngleDeg = LookupPosAngle(leadTargetNm) + trimPos;
+                cmdAngleDeg = BranchAngle(true,leadTargetNm,rising,sp.PeakNm) + trimPos;
             }
             else if (leadTargetNm <= -blendW)
             {
-                cmdAngleDeg = LookupNegAngle(-leadTargetNm) + trimNeg;
+                cmdAngleDeg = BranchAngle(false,-leadTargetNm,rising,sp.PeakNm) + trimNeg;
             }
             else
             {
                 double u = (leadTargetNm + blendW) / (2.0 * blendW); // 0..1
-                double thLo = LookupNegAngle(blendW) + trimNeg;
-                double thHi = LookupPosAngle(blendW) + trimPos;
+                double thLo = BranchAngle(false,blendW,rising,sp.PeakNm) + trimNeg;
+                double thHi = BranchAngle(true,blendW,rising,sp.PeakNm) + trimPos;
                 cmdAngleDeg = thLo + u * (thHi - thLo);
             }
 

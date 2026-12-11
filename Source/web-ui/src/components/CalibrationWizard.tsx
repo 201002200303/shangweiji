@@ -97,8 +97,9 @@ export const CalibrationWizard: React.FC<Props> = ({
 
   const activeCurve = useMemo(() => {
     if (effectiveSource === 'scan') {
-      if (state.calPoints.length > 0) return state.calPoints.map((p) => ({ v: p.v, t: p.torqueNm }));
-      if (state.scanCurve && state.scanCurve.length > 0) return state.scanCurve.map((p) => ({ v: p.mv / 1000, t: p.torqueMnm / 1000 }));
+      if (state.scanCurve?.length) return state.scanCurve.map((p) => ({ v: p.mv / 1000, t: p.torqueMnm / 1000 }));
+      const dir = state.calPoints[state.calPoints.length - 1]?.dir;
+      return state.calPoints.filter((p) => p.dir === dir && p.valid !== false).map((p) => ({ v: p.mv / 1000, t: p.torqueNm }));
     }
     if (effectiveSource === 'board' && params?.feedforward?.length) {
       return params.feedforward.map((p) => ({ v: p.mv / 1000, t: p.torqueMnm / 1000 }));
@@ -405,7 +406,7 @@ export const CalibrationWizard: React.FC<Props> = ({
               <div>
                 <h3 className="text-[14px] font-semibold">自动扫描制动器特性曲线</h3>
                 <p className="text-[12px] mt-1 leading-relaxed" style={{ color: 'var(--muted)' }}>
-                  仅需设定最大扭矩与安全相电流。扫点后到第 3 步手动写入板卡 Flash，供固件 v2.4.0 自动归一化闭环增益。
+                  按实测扭矩调整电压步长，跨过目标时回到低档补测。有效稳速范围生成前馈表，第 3 步可手动写入 Flash。
                 </p>
               </div>
 
@@ -462,7 +463,7 @@ export const CalibrationWizard: React.FC<Props> = ({
                     <NumericInput step={500} value={maxMv} onChange={setMaxMv} className="w-full h-[28px] px-2 studio-input tabular" />
                   </label>
                   <label className="space-y-1">
-                    <span style={{ color: 'var(--muted)' }}>电压步长 (mV)</span>
+                    <span style={{ color: 'var(--muted)' }}>最大电压步长 (mV)</span>
                     <NumericInput step={100} value={stepMv} onChange={setStepMv} className="w-full h-[28px] px-2 studio-input tabular" />
                   </label>
                   <label className="flex items-center gap-2 pt-4 cursor-pointer" style={{ color: 'var(--ink-2)' }}>

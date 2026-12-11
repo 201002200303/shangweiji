@@ -48,6 +48,15 @@ namespace MotorWorkbench
             // Verify BrakeCalibrationRunner full-range 11-point compression (31 points 0..6000 mV -> 11 points preserving endpoints)
             var rawPts=new SortedDictionary<ushort,List<uint>>();
             for(int mv=0;mv<=6000;mv+=200) rawPts[(ushort)mv]=new List<uint>{(uint)(mv*15)};
+            int steep=BrakeCalibrationRunner.NextVoltage(1000,900,20,10,40,500,6000,.01);
+            int flat=BrakeCalibrationRunner.NextVoltage(1000,900,20,20,40,500,6000,.01);
+            if (steep!=1040 || flat!=1200) throw new Exception("adaptive voltage spacing");
+            var both=BrakeCalibrationRunner.SharedCurve(new List<List<FeedforwardPoint>> {
+                new List<FeedforwardPoint> {new FeedforwardPoint(0,0),new FeedforwardPoint(20000,1000)},
+                new List<FeedforwardPoint> {new FeedforwardPoint(0,0),new FeedforwardPoint(10000,1500)}
+            });
+            if (both.Last().TorqueMilliNm!=10000 || both.Last().MilliV!=1000)
+                throw new Exception("bidirectional common range/interpolation");
             var compressed=BrakeCalibrationRunner.CompressFeedforward(rawPts);
             if(compressed.Count!=11 || compressed[0].MilliV!=0 || compressed[10].MilliV!=6000 || compressed[10].TorqueMilliNm!=90000)
                 throw new Exception("calibration compression endpoint lost: count="+compressed.Count+" topMv="+compressed[compressed.Count-1].MilliV);

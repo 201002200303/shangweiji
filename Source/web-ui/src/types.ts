@@ -20,6 +20,7 @@ export interface Sample {
 }
 
 export interface CalPoint {
+  valid?: boolean;
   dir: string;
   mv: number;
   v: number;
@@ -368,7 +369,7 @@ export function makeGroup(partial?: Partial<TrialGroup>): TrialGroup {
 export const TRIAL_TEMPLATES: { name: string; desc: string; groups: () => TrialGroup[] }[] = [
   {
     name: '正弦堵转 50 N·m × 10 循环 (周期 10s)',
-    desc: '抱死制动器 10 V → 慢斜坡寻峰至 50 N·m 锁定峰值电流 → 20 kHz 纯正弦电流跑 10 个循环',
+    desc: '10 V 抱闸，双向寻峰至 50 N·m，按实测加载与卸载曲线跟踪 10 个正弦周期',
     groups: () => [
       makeGroup({
         name: '正弦堵转试验',

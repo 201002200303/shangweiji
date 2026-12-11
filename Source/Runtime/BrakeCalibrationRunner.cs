@@ -51,25 +51,125 @@ namespace MotorWorkbench
             }
             if (full.Count <= 11) return full;
 
-            // Keep (0, 0) and top endpoint, and pick 9 representative interior points by torque span.
-            var picked = new List<int> { 0 };
-            uint topTorque = full[full.Count - 1].TorqueMilliNm;
-            for (int slot = 1; slot <= 9; slot++)
+            // The board interpolates voltage by torque. Split where its voltage error is largest.
+            var picked = new List<int> { 0, full.Count - 1 };
+            while (picked.Count < 11)
             {
-                double target = topTorque * slot / 10.0;
-                int minIdx = picked[picked.Count - 1] + 1;
-                int maxIdx = full.Count - 1 - (10 - slot);
-                int best = minIdx;
-                double bestDist = double.MaxValue;
-                for (int j = minIdx; j <= maxIdx; j++)
+                int best = -1;
+                double largest = -1, widest = -1;
+                for (int span = 1; span < picked.Count; span++)
                 {
-                    double d = Math.Abs(full[j].TorqueMilliNm - target);
-                    if (d < bestDist) { bestDist = d; best = j; }
+                    int lo = picked[span-1], hi = picked[span];
+                    for (int j = lo+1; j < hi; j++)
+                    {
+                        double expected = InterpolateVoltage(full[lo], full[hi], full[j].TorqueMilliNm);
+                        double error = Math.Abs(full[j].MilliV - expected);
+                        double spacing = Math.Min(full[j].MilliV-full[lo].MilliV, full[hi].MilliV-full[j].MilliV);
+                        if (error > largest || (error == largest && spacing > widest))
+                        {
+                            best = j; largest = error; widest = spacing;
+                        }
+                    }
                 }
                 picked.Add(best);
+                picked.Sort();
             }
-            picked.Add(full.Count - 1);
             return picked.Select(idx => full[idx]).ToList();
+        }
+
+        static double InterpolateVoltage(FeedforwardPoint lo, FeedforwardPoint hi, uint torque)
+        {
+            return lo.MilliV + (hi.MilliV-lo.MilliV)*(double)(torque-lo.TorqueMilliNm)/(hi.TorqueMilliNm-lo.TorqueMilliNm);
+        }
+
+        static double VoltageAt(List<FeedforwardPoint> side, uint torque)
+        {
+            int hi = side.FindIndex(p => p.TorqueMilliNm >= torque);
+            return hi == 0 ? side[0].MilliV : InterpolateVoltage(side[hi-1], side[hi], torque);
+        }
+
+        internal static List<FeedforwardPoint> SharedCurve(List<List<FeedforwardPoint>> sides)
+        {
+            uint top = sides.Min(side => side.Last().TorqueMilliNm);
+            var measured = new SortedDictionary<ushort,List<uint>>();
+            foreach (uint torque in sides.SelectMany(side => side.Select(p => p.TorqueMilliNm))
+                        .Where(t => t <= top).Distinct().OrderBy(t => t))
+            {
+                ushort mv = (ushort)Math.Round(sides.Average(side => VoltageAt(side,torque)));
+                measured[mv] = new List<uint> { torque };
+            }
+            return CompressFeedforward(measured);
+        }
+
+        // stepMv is the user's maximum spacing. Begin with a small probe and use measured local gain.
+        internal static int NextVoltage(int mv, int previousMv, double torque, double previousTorque,
+            double target, int stepMv, int maxMv, double noise)
+        {
+            int width = mv-previousMv;
+            if (width <= 0) return Math.Min(maxMv, mv+Math.Max(1,stepMv/8));
+            double rise = torque-previousTorque;
+            double desired = Math.Min(target/10, Math.Max(target*.015,(target-torque)*.7));
+            double step = rise > noise ? width*desired/rise : width*2.0;
+            return mv + Math.Min(maxMv-mv, Math.Max(1,(int)Math.Round(Math.Min(step,Math.Min(stepMv,2*width)))));
+        }
+
+        sealed class Reading
+        {
+            internal double Torque, Speed, Current, Noise;
+            internal bool Steady;
+        }
+
+        static Reading Measure(BoardActivityCoordinator.Lease lease, uint owner, double rpm, double currentA,
+            int mv, int settleMs, int sampleMs, BoardV2Params limits, ModernRunJournal journal)
+        {
+            var board = lease.Board;
+            var watch = Stopwatch.StartNew();
+            uint? settled = null, first = null, last = null;
+            double sumT=0, sumSpeed=0, sumCurrent=0, minT=0, maxT=0;
+            int count=0;
+            Reading latest = null;
+            while (watch.ElapsedMilliseconds < settleMs+sampleMs+1500)
+            {
+                lease.Token.ThrowIfCancellationRequested();
+                board.SendDebug(owner,rpm,currentA,(ushort)mv);
+                var feedback=board.Latest;
+                if (feedback.HasValue)
+                {
+                    var s=feedback.Value;
+                    journal.Publish(ModernRunJournal.ToSample(s,watch.Elapsed.TotalSeconds,0,rpm,-1,0));
+                    bool fresh=s.TorqueAgeMs <= Math.Max((ushort)300,limits.TorqueMaxAgeMs)
+                        && s.MotorAgeMs <= (limits.MotorMaxAgeMs==0 ? 200 : limits.MotorMaxAgeMs);
+                    double speed=s.SpeedMilliRpm/1000.0, t=Math.Abs(s.TorqueMilliNm/1000.0);
+                    double amps=Math.Abs(s.MotorCurrentMilliA/1000.0);
+                    if (fresh) latest=new Reading {Torque=t, Speed=speed, Current=amps};
+                    bool ready=fresh && s.Stage==BoardStage.DebugOpen && s.DacCommandMilliV==mv
+                        && Math.Sign(speed)==Math.Sign(rpm) && Math.Abs(speed-rpm)<=Math.Abs(rpm)*.25;
+                    if (!ready)
+                    {
+                        settled=first=last=null;
+                        count=0; sumT=sumSpeed=sumCurrent=0;
+                    }
+                    else
+                    {
+                        if (!settled.HasValue) settled=s.TickMs;
+                        uint stamp=unchecked(s.TickMs-s.TorqueAgeMs);
+                        if ((int)unchecked(stamp-settled.Value)>=settleMs &&
+                            (!last.HasValue || (int)unchecked(stamp-last.Value)>0))
+                        {
+                            if (count==0) { first=stamp; minT=maxT=t; }
+                            last=stamp; count++;
+                            minT=Math.Min(minT,t); maxT=Math.Max(maxT,t);
+                            sumT+=t; sumSpeed+=speed; sumCurrent+=amps;
+                            if (count>=2 && unchecked(stamp-first.Value)>=sampleMs)
+                                return new Reading {Steady=true, Torque=sumT/count, Speed=sumSpeed/count,
+                                    Current=sumCurrent/count, Noise=(maxT-minT)*.5};
+                        }
+                    }
+                }
+                lease.Token.WaitHandle.WaitOne(15);
+            }
+            if (latest==null) throw new TimeoutException("未收到有效的转速与 DYN-200 扭矩采样。");
+            return latest;
         }
 
         public void Finish(string message)
@@ -100,95 +200,67 @@ namespace MotorWorkbench
             Range(currentA,0,boardLimits.MotorLimitMilliA/1000.0,"板卡相电流 A");
             Range(maxMv,0,LimitReview.VoltageLimit(boardLimits),"板卡 OUT1 mV");
             uint owner = lease.BeginRun();
-            int totalSteps = (int)Math.Ceiling((double)maxMv / stepMv) + 1;
-            if (bidirectional) totalSteps *= 2;
-            int doneSteps = 0;
-
-            var measuredByMv = new SortedDictionary<ushort, List<uint>>();
-            string reason = "达到预设电压上限";
-            int dirCount = bidirectional ? 2 : 1;
-            for (int dir = 0; dir < dirCount; dir++)
+            var sides = new List<List<FeedforwardPoint>>();
+            var reasons = new List<string>();
+            int dirCount=bidirectional ? 2 : 1;
+            for (int dir=0; dir<dirCount; dir++)
             {
-                double rpm = dir == 0 ? speedRpm : -speedRpm;
-                for (int mv = 0; mv <= maxMv; mv = (mv == maxMv ? maxMv + 1 : Math.Min(mv + stepMv, maxMv)))
+                double rpm=dir==0 ? speedRpm : -speedRpm;
+                string direction=dir==0 ? "正向" : "反向";
+                var side=new List<FeedforwardPoint> { new FeedforwardPoint(0,0) };
+                sides.Add(side);
+                int mv=0, lowerMv=0, upperMv=-1;
+                double lowerTorque=0, upperTorque=0;
+                bool returning=false;
+                string reason;
+                while (true)
                 {
-                    token.ThrowIfCancellationRequested();
+                    lock (gate) calMessage=string.Format("{0}{1} · OUT1 = {2:0.000} V",direction,
+                        returning ? "回到低档" : "扫点",mv/1000.0);
+                    var point=Measure(lease,owner,rpm,currentA,mv,settleMs,sampleMs,boardLimits,journal);
+                    bool valid=point.Steady && point.Current < currentA*.95;
+                    bool above=point.Torque > maxTorqueNm*1.015;
                     lock (gate)
                     {
-                        calMessage = string.Format("扫点 {0} · OUT1 = {1:0.00} V", dir == 0 ? "正向" : "反向", mv / 1000.0);
-                        calProgress = Math.Min(0.95, (double)doneSteps / Math.Max(1, totalSteps));
-                    }
-
-                    var sw = Stopwatch.StartNew();
-                    double sumT = 0, sumSpd = 0, sumCur = 0;
-                    int cnt = 0;
-                    long settledAtMs = -1;
-                    uint? lastTorqueTick = null;
-                    int maxWaitMs = settleMs + sampleMs + 1500;
-                    while (sw.ElapsedMilliseconds < maxWaitMs)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        b.SendDebug(owner, rpm, currentA, (ushort)mv);
-                        var sample = b.Latest;
-                        if (sample.HasValue)
-                        {
-                            var s = sample.Value;
-                            var dto = ModernRunJournal.ToSample(s, sw.Elapsed.TotalSeconds, 0, rpm, -1, 0);
-                            journal.Publish(dto);
-                            long nowMs = sw.ElapsedMilliseconds;
-                            bool dacReady = Math.Abs((int)s.DacCommandMilliV - mv) <= 50;
-                            bool speedReady = Math.Abs(s.SpeedMilliRpm - rpm * 1000.0) <= Math.Max(1500.0, Math.Abs(rpm) * 250.0);
-                            if (settledAtMs < 0 && dacReady && (speedReady || nowMs >= settleMs))
-                                settledAtMs = nowMs;
-
-                            if (settledAtMs >= 0 && nowMs - settledAtMs >= settleMs && s.TorqueAgeMs <= Math.Max((ushort)300, boardLimits.TorqueMaxAgeMs))
-                            {
-                                uint torqueTick = unchecked(s.TickMs - s.TorqueAgeMs);
-                                if (!lastTorqueTick.HasValue || (int)unchecked(torqueTick - lastTorqueTick.Value) > 0)
-                                {
-                                    lastTorqueTick = torqueTick;
-                                    sumT += Math.Abs(s.TorqueMilliNm);
-                                    sumSpd += s.SpeedMilliRpm / 1000.0;
-                                    sumCur += Math.Abs(s.MotorCurrentMilliA) / 1000.0;
-                                    cnt++;
-                                }
-                                if (nowMs - settledAtMs >= settleMs + sampleMs && cnt >= 2) break;
-                            }
-                        }
-                        token.WaitHandle.WaitOne(15);
-                    }
-                    if (cnt == 0) throw new TimeoutException("未收到有效的 DYN-200 扭矩采样。");
-                    uint avgMnm = (uint)Math.Round(sumT / cnt);
-                    double avgNm = avgMnm / 1000.0;
-                    double avgSpd = sumSpd / cnt;
-                    double avgCur = sumCur / cnt;
-
-                    if (!measuredByMv.ContainsKey((ushort)mv)) measuredByMv[(ushort)mv] = new List<uint>();
-                    measuredByMv[(ushort)mv].Add(avgMnm);
-
-                    lock (gate)
-                    {
-                        calPoints.Add(new Dictionary<string, object>
-                        {
-                            { "dir", dir == 0 ? "+" : "-" },
-                            { "mv", mv },
-                            { "v", Math.Round(mv / 1000.0, 2) },
-                            { "torqueNm", Math.Round(avgNm, 3) },
-                            { "torqueMnm", (int)avgMnm },
-                            { "speedRpm", Math.Round(avgSpd, 1) },
-                            { "phaseA", Math.Round(avgCur, 3) }
+                        calPoints.Add(new Dictionary<string,object> {
+                            {"dir",dir==0 ? "+" : "-"},{"mv",mv},{"v",mv/1000.0},
+                            {"torqueNm",Math.Round(point.Torque,3)},{"torqueMnm",(int)Math.Round(point.Torque*1000)},
+                            {"speedRpm",Math.Round(point.Speed,2)},{"phaseA",Math.Round(point.Current,3)},
+                            {"valid",valid && !above && !returning}
                         });
+                        double fraction=Math.Max((double)mv/maxMv,Math.Min(1,point.Torque/maxTorqueNm));
+                        calProgress=Math.Max(calProgress,.95*(dir+fraction)/dirCount);
                     }
-                    doneSteps++;
-
-                    if (avgNm >= maxTorqueNm) { reason = string.Format("已达到目标最大扭矩 {0:0.##} N·m", maxTorqueNm); break; }
-                    if (avgCur >= currentA * 0.95) { reason = string.Format("相电流达到设定上限 {0:0.##} A 的 95%（{1:0.##} A），提前停止", currentA, avgCur); break; }
+                    if (!valid) { reason=point.Current>=currentA*.95 ? "相电流达到设定上限的 95%" : "未取得连续稳速样本"; break; }
+                    if (above && !returning)
+                    {
+                        upperMv=mv; upperTorque=point.Torque;
+                        if (upperMv-lowerMv<=1) { reason="已到目标附近的电压分辨率"; break; }
+                        mv=lowerMv; returning=true;
+                        continue;
+                    }
+                    if (returning && above) { reason="低档复测已超过目标范围"; break; }
+                    uint torque=(uint)Math.Round(point.Torque*1000.0);
+                    if (!returning && mv>0 && torque>side.Last().TorqueMilliNm+5)
+                        side.Add(new FeedforwardPoint(torque,(ushort)mv));
+                    if (point.Torque>=maxTorqueNm*.985) { reason="达到目标扭矩"; break; }
+                    if (mv==maxMv) { reason="达到预设电压上限"; break; }
+                    int next;
+                    if (upperMv>=0)
+                    {
+                        int width=upperMv-mv;
+                        if (width<=1) { reason="已到目标附近的电压分辨率"; break; }
+                        double fraction=(maxTorqueNm-point.Torque)/(upperTorque-point.Torque);
+                        next=mv+Math.Max(1,Math.Min(width-1,(int)Math.Round(width*Math.Max(.2,Math.Min(.8,fraction)))));
+                    }
+                    else next=NextVoltage(mv,lowerMv,point.Torque,lowerTorque,maxTorqueNm,stepMv,maxMv,Math.Max(.001,point.Noise));
+                    lowerMv=mv; lowerTorque=point.Torque; mv=next; returning=false;
                 }
+                reasons.Add(direction+"："+reason);
             }
-
-            // Build strictly monotonic feedforward curve across full range (compressed to <= 11 points)
-            var ff = CompressFeedforward(measuredByMv);
-            if (ff.Count < 2) throw new IOException("扫描未检测到明显上升的制动扭矩，请检查 OUT1 接线和磁粉制动器供电。");
+            string stopSummary=string.Join("；",reasons);
+            var ff=SharedCurve(sides);
+            if (ff.Count<2) throw new IOException(stopSummary+"。有效范围内缺少递增的稳速扭矩点。");
 
             var stop = lease.StopMotion();
             if (!stop.Confirmed) throw new IOException(stop.Message);
@@ -197,11 +269,11 @@ namespace MotorWorkbench
             {
                 scannedAt = DateTimeOffset.Now.ToString("o");
                 scanId = Guid.NewGuid().ToString("N");
-                stopReason = reason;
+                stopReason = stopSummary;
                 curve = ff.ConvertAll(p => new { torqueMnm = p.TorqueMilliNm, mv = p.MilliV });
                 calProgress = 1.0;
                 calMessage = string.Format("标定完成（{0}）！全量程压缩为 {1} 点待写表，最大 {2:0.###} N·m @ {3:0.##} V，尚未写入板卡",
-                    reason, ff.Count, ff[ff.Count - 1].TorqueMilliNm / 1000.0, ff[ff.Count - 1].MilliV / 1000.0);
+                    stopSummary, ff.Count, ff[ff.Count - 1].TorqueMilliNm / 1000.0, ff[ff.Count - 1].MilliV / 1000.0);
                 return calMessage;
             }
         }

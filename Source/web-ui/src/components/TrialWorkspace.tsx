@@ -749,7 +749,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                       {selectedStep.mode === 'sine_stall' ? (
                         <div className="space-y-2.5 pt-2 hairline-t">
                           <div className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                            先抱闸稳压 0.6s 锁死输出端 → 慢速自动辨识轴系扭转刚度并校验正峰 → 平滑回零后采用 20 kHz 位置伺服内环 + 200 Hz 扭矩外环串级跟踪，彻底消除静摩擦平顶与阶梯跳变（反接/过载自动中止）。
+                            抱闸稳压 0.6 秒后双向寻峰。空行程按实测位移加速，接触后按局部刚度加载，再按实测加载与卸载曲线跟踪正弦扭矩。
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <Field label="抱死电压" unit="V">
@@ -776,9 +776,9 @@ export const TrialWorkspace: React.FC<Props> = ({
                             </Field>
                           </div>
                           <div className="grid grid-cols-2 gap-2 items-end">
-                            <Field label="寻峰斜率" unit="A/s">
-                              <NumericInput step={0.2} min={0.1} max={50} value={selectedStep.sineStallRampAps ?? 1.0}
-                                onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { sineStallRampAps: v })}
+                            <Field label="寻峰速度倍率" unit="×">
+                              <NumericInput step={0.1} min={0.5} max={4} value={Math.max(0.5, Math.min(4, (selectedStep.sineStallRampAps ?? 1.5) / 1.5))}
+                                onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { sineStallRampAps: v * 1.5 })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
                             <div className="h-[28px] flex items-center text-[11px] tabular" style={{ color: 'var(--muted)' }}>
