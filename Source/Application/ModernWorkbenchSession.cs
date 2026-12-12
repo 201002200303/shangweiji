@@ -491,9 +491,8 @@ namespace MotorWorkbench
         {
             if (package && run.Preview)
             {
-                using (var demo=H723Connection.OpenVirtual(5,true))
+                using (var demo=run.OpenPreviewBoard(true))
                 {
-                    TrialRun.ConfigureVirtualBrake(demo,false);
                     return new {ok=true,review=run.Review(demo,demo.ReadParams())};
                 }
             }

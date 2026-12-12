@@ -1,20 +1,87 @@
-import React, {useEffect, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Bench,resolve,label} from './Bench';
-import {AppState} from '../types';
+import {AppState, CHANNELS, Sample} from '../types';
 import {req} from '../api';
+import {defaultScopePrefs, ScopePrefs, UPlotOscilloscope} from './UPlotOscilloscope';
+import {currentThermalFitSamples, fitThermalChannels, thermalFitPhase, type ThermalFitPhase, type ThermalFitPrediction} from '../utils/thermalFit';
 
 type Section={title:string;keys:string[];summary:string;help?:string;save?:boolean;serial?:string};
+type ExperimentScope = {
+  layout?: string | null;
+  windowS?: number | null;
+  channels?: string[] | null;
+};
 type Definition = {
   ratedFraction?:number; analysis:string; previewText?:string;runText?:string;sections?:Section[];hasPrecheck:boolean;canReanalyze:boolean;
   id:string; name:string; description:string; version:string; digest:string; operation:string;
   parameters:[string,string,string,number|string][]; stages:string[];
+  scope?: ExperimentScope | null;
 };
 type Review = {allowed:boolean; errors:string[]; details:string[]};
+type LibraryView = 'scope' | 'report';
+type FitDisplay = {fit?: ThermalFitPrediction; message?: string; phase?: ThermalFitPhase; fittedAt?: number};
+const noThermalSamples: Sample[] = [];
+const liveFitIntervalS=4;
 const post = <T,>(path:string,body:unknown) => req<T>('/api/experiments/'+path,{method:'POST',body:JSON.stringify(body)});
-const button='studio-btn px-3 py-1.5 rounded-md disabled:opacity-40';
-const panel={background:'var(--surface)',border:'1px solid var(--hairline, #8884)',borderRadius:10,padding:18};
+const button='studio-btn px-2.5 py-1 text-xs whitespace-nowrap';
+const reportUrl='/api/experiments/report';
+const defaultSource='当前来源：试验包默认';
+const thermalOptions:Record<string,[string,string][]>= {
+  workMode:[['stall','堵转（0 rpm）'],['rotary','恒速转动带载']],
+  mode:[['fixed-current','恒流测热平衡'],['target-temp','按目标温度寻优']],
+  ntcRole:[['ignore','仅记录'],['monitor','监测外部测点'],['ambient','测量实时室温']],
+};
+const rotaryThermalOptions:[string,string][] = [['fixed-current','固定负载测热平衡'], thermalOptions.mode[1]];
+const stallThermalKeys = ['currentA','startCurrentA','maxCurrentA','volts','slipRpm','slipDeg','slewAps','derateHoldS'];
+const rotaryThermalKeys = ['speedRpm','loadTorqueNm','startTorqueNm','maxTorqueNm','rotaryCurrentLimitA'];
+const fixedThermalKeys = ['currentA','loadTorqueNm'];
+const targetThermalKeys = ['targetTempC','mosLimitC','startCurrentA','maxCurrentA','startTorqueNm','maxTorqueNm',
+  'verifyS','preheatFactor','approachMarginC'];
+const thermalPhaseLabels:Record<string,[string,string]> = {
+  FixedCurrent:['恒流升温与判稳','恒速转动与判稳'],
+  PreHeat:['快速预热','快速预热'],
+  SeekCurrent:['控温寻流','控温寻载'],
+  VerifyHold:['开环恒流复核','开环恒载复核'],
+};
 
-export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
+function thermalSuggestions(bench:Bench, rotary:boolean) {
+  const motor=bench.jointModule;
+  const motorKt=motor.measuredKtNmPerA??motor.ktNmPerA;
+  const current=motor.ratedCurrentA??(motor.ratedTorqueNm&&motorKt?motor.ratedTorqueNm/motorKt:null);
+  if (rotary) {
+    const torque=motor.ratedTorqueNm??(current&&motorKt?current*motorKt:null);
+    return {loadTorqueNm:torque,startTorqueNm:torque,maxTorqueNm:torque,rotaryCurrentLimitA:current};
+  }
+  return {currentA:current,startCurrentA:current,maxCurrentA:current};
+}
+
+function packageScopePrefs(scope?: ExperimentScope | null, rotary=false): ScopePrefs {
+  const prefs = defaultScopePrefs();
+  if (scope?.layout === 'single' || scope?.layout === 'dual' || scope?.layout === 'triple') {
+    prefs.layout = scope.layout;
+  }
+  if (scope?.windowS != null && scope.windowS >= 0) prefs.windowS = scope.windowS;
+  if (scope?.channels) {
+    const channels = new Set(scope.channels);
+    prefs.enabled = Object.fromEntries(CHANNELS.map(c => [c.key, channels.has(c.key)]));
+  }
+  if (rotary) prefs.enabled.speed = true;
+  return prefs;
+}
+
+function reading(value: number | null | undefined, digits: number, unit: string) {
+  return value == null ? '—' : `${value.toFixed(digits)} ${unit}`;
+}
+
+type Props = {
+  state: AppState;
+  samples: Sample[];
+  dark: boolean;
+  visible: boolean;
+  stop: () => void;
+};
+
+export function ExperimentLibrary({state,samples,dark,visible,stop}:Props) {
   const [list,setList]=useState<Definition[]>([]);
   const [folder,setFolder]=useState('');
   const [pkg,setPkg]=useState<Definition>();
@@ -24,202 +91,382 @@ export function ExperimentLibrary({state,stop}:{state:AppState;stop:()=>void}) {
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [history,setHistory]=useState<{folder:string;html:string}>();
-  const [report,setReport]=useState<{path?:string;html:string}>();
-  const [source,setSource]=useState('试验包示例');
+  const [report,setReport]=useState<{runKey?:string;html:string}>();
+  const [reportError,setReportError]=useState('');
+  const [source,setSource]=useState(defaultSource);
   const [limits,setLimits]=useState({maxTorqueNm:'',maxCurrentA:'',maxVoltageV:'10',ttlMinutes:'60'});
+  const [parametersOpen,setParametersOpen]=useState(true);
+  const [view,setView]=useState<LibraryView>('scope');
+  const [scopeFull,setScopeFull]=useState(false);
+  const [fitDisplay,setFitDisplay]=useState<FitDisplay>({});
+  const fitSuppressed=useRef(false);
+  const lastFitAttempt=useRef<{phase:ThermalFitPhase; since?:number|null; t:number}>();
+  const [activeScopePrefs,updateScopePrefs]=useState(defaultScopePrefs);
+  const toggleScopeFull=useCallback(()=>setScopeFull(full=>!full),[]);
+  const previousRunning=useRef(state.running);
+  const reportRunKey=state.runId||state.archivePath;
   const active=state.running||state.debugging||state.calibrating;
   const edited=()=>{setReview(undefined);setError('');};
-  const drafts=React.useRef<Record<string,{values:Record<string,string>,bench?:Bench,source:string}>>({});
+  const drafts=useRef<Record<string,{values:Record<string,string>,bench?:Bench,source:string}>>({});
   const [bench,bind]=useState<Bench>();
+  const thermal=pkg?.operation==='thermal-equilibrium';
+  const rotary=thermal && values.workMode==='rotary';
+  const targetMode=thermal && values.mode==='target-temp';
+  const thermalSamples = thermal && pkg.name === state.runGroupName && state.historyCount > 0 ? samples : noThermalSamples;
+  const lastThermalSample = thermalSamples[thermalSamples.length - 1];
+  const fitPhase=targetMode ? thermalFitPhase(lastThermalSample) : undefined;
+  const slopeLimit=Number(values.slopeLimitKPerH);
+  const maxRun=Number(values.maxRunS);
+  const thermalTargets=useMemo(() => targetMode && fitDisplay.phase ? {
+    coil:Number(values.targetTempC), mos:Number(values.mosLimitC),
+  } : undefined, [targetMode,fitDisplay.phase,values.targetTempC,values.mosLimitC]);
+  const showFitChannels=useCallback((coil:boolean,mos:boolean) => {
+    updateScopePrefs(prefs => ({
+      ...prefs, enabled: {
+        ...prefs.enabled,
+        motorC: coil || prefs.enabled.motorC,
+        mosC: mos || prefs.enabled.mosC,
+      },
+    }));
+  }, []);
+  const runLiveFit=useCallback((phase:ThermalFitPhase, force=false) => {
+    const {t,fitSinceS}=thermalSamples[thermalSamples.length-1];
+    const previous=lastFitAttempt.current;
+    const sameSegment=previous?.phase===phase && previous.since===fitSinceS;
+    if (!force && sameSegment && t-previous.t<liveFitIntervalS) return false;
+    lastFitAttempt.current={phase,since:fitSinceS,t};
+    if (!previous || force) showFitChannels(true,true);
+    const segment=currentThermalFitSamples(thermalSamples,phase);
+    const result=fitThermalChannels(segment,slopeLimit,maxRun,true);
+    setFitDisplay(current => {
+      const previousFit=sameSegment ? current.fit : undefined;
+      if ('message' in result) return previousFit ? current : {
+        phase,message:force ? result.message : '正在采集线圈与 MOS 的拟合数据…',
+      };
+      const {fit}=result;
+      const coil=fit.coil??previousFit?.coil;
+      const mos=fit.mos??previousFit?.mos;
+      return {phase,fittedAt:segment[segment.length-1]?.t,fit:{
+        coil,mos,
+        tEq:Math.max(fit.tEq,coil?.tEq??0,mos?.tEq??0),
+        xEnd:Math.max(fit.xEnd,coil?.xEnd??0,mos?.xEnd??0),
+      }};
+    });
+    return 'fit' in result;
+  }, [thermalSamples,slopeLimit,maxRun,showFitChannels]);
+  const cancelThermalFit = () => {
+    fitSuppressed.current=true;
+    lastFitAttempt.current=undefined;
+    setFitDisplay({});
+  };
+  const runThermalFit = () => {
+    fitSuppressed.current=false;
+    if (fitPhase) return runLiveFit(fitPhase,true);
+    const segment=targetMode ? thermalSamples.filter(sample => sample.stage===lastThermalSample?.stage) : thermalSamples;
+    const result=fitThermalChannels(segment,slopeLimit,maxRun,targetMode);
+    if ('message' in result) {
+      setFitDisplay(current=>({...current,message:result.message}));
+      return false;
+    }
+    setFitDisplay({fit:result.fit});
+    showFitChannels(Boolean(result.fit.coil),Boolean(result.fit.mos));
+    return true;
+  };
   const suggest=async(keep=false)=>{
     if(!pkg)return;
     const b=await resolve({period:Number(values.period||120),fraction:pkg.ratedFraction||1,...(keep?{context:bench?.context,frozen:bench,peak:Number(values.peak??Number(values.rated)*Number(pkg.ratedFraction))}:{})});
     const next={...values};
-    for(const [key,n] of Object.entries(b.suggested))if(n!=null&&key in next&&(!keep||['kp','ki','ff','integral','slew'].includes(key)))next[key]=typeof n==="string"?n:String(Number(n.toPrecision(10)));
-    edited();bind(b);setValues(next);setSource(label(b));
+    const suggested=thermal?thermalSuggestions(b,rotary):b.suggested;
+    for(const [key,n] of Object.entries(suggested))if(n!=null&&key in next&&(!keep||['kp','ki','ff','integral','slew'].includes(key)))next[key]=typeof n==="string"?n:String(Number(n.toPrecision(10)));
+    edited();bind(b);setValues(next);setSource('已按装夹填入');
   };
   const choose=(d:Definition)=>{
     if(pkg)drafts.current[pkg.digest]={values,bench,source};
     const old=drafts.current[d.digest];
-    setPkg(d);bind(old?.bench);setValues(old?.values??Object.fromEntries(d.parameters.map(([key,,,v])=>[key,String(v)])));
-    setHistory(undefined);setSource(old?.source??'试验包示例');edited();
+    const next=old?.values??Object.fromEntries(d.parameters.map(([key,,,v])=>[key,String(v)]));
+    setPkg(d);bind(old?.bench);setValues(next);
+    if(d.id!==pkg?.id || d.digest!==pkg?.digest) updateScopePrefs(packageScopePrefs(d.scope,d.operation==='thermal-equilibrium'&&next.workMode==='rotary'));
+    setHistory(undefined);setSource(old?.source??defaultSource);edited();
   };
-  const load=()=>req<{packages:Definition[];folder:string}>('/api/experiments').then(r=>{
+  const load=()=>perform(async()=>{
+    const r=await req<{packages:Definition[];folder:string}>('/api/experiments');
     setList(r.packages);setFolder(r.folder);if(r.packages.length) choose(r.packages.find(d=>d.id===(pkg?.id??'stiffness'))??r.packages[0]);
-  }).catch(e=>setError(e.message));
+  });
   useEffect(()=>{void load();},[]);
+  useEffect(()=>{
+    fitSuppressed.current=false;
+    lastFitAttempt.current=undefined;
+    setFitDisplay({});
+  },[pkg?.digest,state.runId]);
+  useEffect(()=>{
+    if (state.running && !fitSuppressed.current && fitPhase==='SeekCurrent') runLiveFit(fitPhase);
+  },[state.running,fitPhase,runLiveFit]);
   useEffect(()=>{edited();setSimulate(!state.connected||state.transport==='h723-virtual');},[state.connectionId,state.bootId]);
   useEffect(()=>{setReview(undefined)},[state.auxEncoder?.port,state.auxEncoder?.mode,state.auxEncoder?.connected]);
   useEffect(()=>{
+    if(state.running && !previousRunning.current) setView('scope');
+    previousRunning.current=state.running;
+  },[state.running]);
+  useEffect(()=>{
     let current=true;
     setReport(undefined);
-    if(state.hasReport) fetch('/api/experiments/report').then(async res=>{
+    setReportError('');
+    if(!state.hasReport) return;
+    setHistory(undefined);
+    setScopeFull(false);
+    setView('report');
+    fetch(reportUrl).then(async res=>{
       if(!res.ok)throw Error(await res.text());
       const html=await res.text();
-      if(current)setReport({path:state.archivePath,html});
-    }).catch(e=>{if(current)setError(e.message);});
+      if(current)setReport({runKey:reportRunKey,html});
+    }).catch(e=>{if(current)setReportError(e.message);});
     return ()=>{current=false;};
-  },[state.hasReport,state.archivePath]);
+  },[state.hasReport,reportRunKey]);
   const demand=Number(values.peak??Number(values.rated)*Number(pkg?.ratedFraction));
   const payload={id:pkg?.id,digest:pkg?.digest,bench,values,simulate,checkOnly:false,connectionId:state.connectionId};
   async function perform(action:()=>Promise<void>){
     setBusy(true);setError('');
-    try{await action();}catch(e){setError(String(e));}finally{setBusy(false);}
+    try{await action();}catch(e){setError(e instanceof Error ? e.message : String(e));}finally{setBusy(false);}
   }
-  const check=()=>perform(async()=>{edited();setReview((await post<{review:Review}>('review',payload)).review);});
-  const start=(checkOnly=false)=>perform(async()=>{setReview(undefined);await post('start',{...payload,checkOnly});});
+  const check=()=>perform(async()=>{
+    setParametersOpen(true);
+    edited();
+    setReview((await post<{review:Review}>('review',payload)).review);
+  });
+  const start=(checkOnly=false)=>perform(async()=>{
+    setView('scope');
+    setFitDisplay({});
+    setReview(undefined);
+    await post('start',{...payload,checkOnly});
+  });
   const sections=pkg?.sections??[];
   const savedKeys=sections.filter(s=>s.save).flatMap(s=>s.keys);
   const setup=(save:boolean)=>perform(async()=>{
     const selected=Object.fromEntries(savedKeys.map(k=>[k,values[k]]));
     const data=await post<{values:Record<string,string>}>('setup',{digest:pkg!.digest,values:save?selected:undefined});
-    if(!savedKeys.every(k=>typeof data.values[k]==='string'))throw Error('本机还没有保存这版试验包的台架设置。');
+    if(!savedKeys.every(k=>typeof data.values[k]==='string'))throw Error('本机还没有这版试验包的台架设置。');
     edited();
     setValues({...values,...Object.fromEntries(savedKeys.map(k=>[k,data.values[k]]))});
     setSource(save?'已保存到本机':'已载入本机设置');
   });
   const summary=(s:string)=>s.replace(/\{(\w+)\}/g,(_,k)=>k==='peak'&&pkg?.ratedFraction?String(Number((Number(values.rated)*pkg.ratedFraction).toPrecision(6))):values[k]||'待填');
+  const sectionSummary=(s:Section)=>summary(rotary&&s.keys.includes('volts')?'室温 {ambientC}°C':
+    rotary&&s.keys.includes('slewAps')?'通信超时 {age} ms':s.summary);
+  const runText=summary(rotary?'恒速 {speedRpm} rpm · 线圈 {coilTripC}°C / MOS {mosTripC}°C 中止':pkg?.runText||'');
+  const editField=(key:string,value:string)=>{
+    edited();setSource('已手动修改');setValues({...values,[key]:value});
+    if(thermal&&key==='workMode'&&value!==values.workMode) updateScopePrefs(packageScopePrefs(pkg?.scope,value==='rotary'));
+  };
   const field=([key,label,unit,v]:Definition['parameters'][number])=>{
     const serial=sections.some(s=>s.serial===key);
     if(serial&&simulate)return null;
+    if(thermal){
+      if((rotary?stallThermalKeys:rotaryThermalKeys).includes(key))return null;
+      if((targetMode?fixedThermalKeys:targetThermalKeys).includes(key))return null;
+      if(key==='ntcTripC'&&values.ntcRole!=='monitor')return null;
+      if(rotary&&key==='settle')label='空载起速等待';
+    }
     const options=key==='vescMode'?[['1','输出轴机械角'],['2','转子电角度'],['4','电机折算角']]:
-      key==='zeroOffsetMode'?[['none','使用原始扭矩'],['subtractLockedZero','扣除锁紧后零点']]:null;
-    if(options)return <label key={key}>{label}<select data-param={key} className="studio-input block w-full mt-2 p-2"
-      value={values[key]} onChange={e=>{edited();setSource('已手动修改');setValues({...values,[key]:e.target.value});}}>
+      key==='zeroOffsetMode'?[['none','使用原始扭矩'],['subtractLockedZero','扣除锁紧后零点']]:
+      rotary&&key==='mode'?rotaryThermalOptions:thermal?thermalOptions[key]:null;
+    if(options)return <label key={key} className="min-w-0">{label}<select aria-label={label} data-param={key} className="studio-input block w-full mt-1 px-2 py-1.5"
+      value={values[key]} onChange={e=>editField(key,e.target.value)}>
       {options.map(([v,t])=><option key={v} value={v}>{t}</option>)}</select></label>;
     return <label key={key} className="block text-sm min-w-0">{label}
       <span className="ml-1 text-xs opacity-70">{unit}</span>
       <input aria-label={label} data-param={key} list={serial?'encoder-ports':undefined} placeholder={serial?'留空使用单端测角':typeof v==='string'?(simulate?'演练可留空':'请输入'):undefined}
-        className="studio-input block mt-2 w-full px-3 py-2 text-base tabular-nums" value={values[key]??''}
-        inputMode={typeof v==='number'?'decimal':'text'} onChange={e=>{
-          edited();if(savedKeys.includes(key))setSource('已手动修改');
-          setValues({...values,[key]:e.target.value});
-        }}/>
+        className="studio-input block mt-1 w-full px-2 py-1.5 tabular-nums" value={values[key]??''}
+        inputMode={typeof v==='number'?'decimal':'text'} onChange={e=>editField(key,e.target.value)}/>
     </label>;
   };
-  return <div className="h-full overflow-y-auto text-sm" style={{userSelect:'text'}}>
-    <div className="mx-auto max-w-6xl p-6 space-y-5">
-      <div className="flex items-center gap-3 flex-wrap">
-        <h2 className="text-lg font-semibold">试验库</h2>
-        <select aria-label="试验包" className="studio-input p-2" disabled={busy||active} value={pkg?.id||''}
+  const unavailable=active||busy||!pkg;
+  const latest = thermal && !state.running ? lastThermalSample ?? state.latest : state.latest;
+  const phase=state.runStepName??'';
+  const stage=(thermal && thermalPhaseLabels[phase]?.[rotary ? 1 : 0])||phase||state.status||'就绪';
+  const telemetry = [
+    ['阶段',stage],
+    ['用时',reading(state.runElapsedS,1,'s')],
+    ['相电流',reading(latest?.phaseA,2,'A')],
+    ['线圈温度',reading(latest?.motorC,1,'°C')],
+    ['驱动 MOS',reading(latest?.mosC,1,'°C')],
+    thermal
+      ? ['温升斜率',reading(latest?.slopeCPerH,1,'°C/h')]
+      : ['扭矩',reading(latest?.torque,2,'N·m')],
+  ];
+  const errorCard=error&&<p role="alert" className="whitespace-pre-wrap break-words rounded-md border-l-2 border-orange-500 bg-orange-500/10 px-3 py-2 text-xs">{error}</p>;
+  const renderedReport=history?.html ?? (state.hasReport&&report?.runKey===reportRunKey ? report?.html : undefined);
+  const reportMessage=state.hasReport?'正在加载报告…':state.runId&&!state.running&&state.historyCount===0
+    ? '本次试验未记录样本，无法生成分析报告。'
+    : '分析完成后会在这里显示报告。';
+  return <div className="h-full flex flex-col overflow-hidden text-sm" style={{userSelect:'text'}}>
+    <div className="shrink-0 flex items-center justify-between gap-3 px-3 py-2 hairline-b" style={{background:'var(--chrome)'}}>
+      <div className="flex min-w-0 items-center gap-2">
+        <h2 className="shrink-0 text-base font-semibold">试验库</h2>
+        <select aria-label="试验包" className="studio-input min-w-0 px-2 py-1 text-xs" disabled={busy||active} value={pkg?.id||''}
           onChange={e=>choose(list.find(d=>d.id===e.target.value)!)}>
           {list.map(d=><option key={d.id} value={d.id}>{d.name} · v{d.version}</option>)}
         </select>
-        <button className={button} disabled={busy||active} onClick={load} title={folder}>重新加载试验包</button>
-        {state.running&&<button className="bg-red-700 text-white rounded px-4 py-2" onClick={stop}>停止当前试验</button>}
+        <button className={button+' shrink-0'} disabled={busy||active} onClick={load}>刷新</button>
+        <button className={button+' shrink-0'} aria-expanded={parametersOpen} aria-controls="experiment-parameters"
+          onClick={()=>setParametersOpen(open=>!open)}>{parametersOpen?'收起参数':'展开参数'}</button>
       </div>
-      {error&&<p role="alert" className="whitespace-pre-wrap border-l-4 border-orange-500 pl-3">{error}</p>}
-      {pkg&&<div className="grid gap-4 lg:grid-cols-[1.3fr_1fr] items-start">
-        <section key={pkg.digest} style={panel} className="space-y-5">
-          <div><h3 className="text-lg font-semibold">{pkg.name}</h3>
-            <p className="mt-1 leading-6 opacity-75">{pkg.description}</p></div>
-          <button className={button} disabled={active||busy} onClick={()=>perform(()=>suggest())}>按当前装夹填入建议参数</button>
-          {bench&&<div className="text-xs space-y-2">已从 {label(bench)} 带入 · 扭矩按传感器端填写，折算至输出端乘 {bench.transmission.outputFactor}。{values.loads!=null?"扫点按传感器额定的 10%、20%、30% 填入，可修改。":""}仅更新同名参数，电流、跳闸和电压保持不变。
-          {values.ff!=null&&<p>{bench.suggested.ff==null?"缺少扭矩常数，控制参数保留原值。":"修改峰值或周期后可重新计算。"}<button disabled={active||busy} className={button} onClick={()=>perform(()=>suggest(true))}>按草稿峰值与周期重算增益</button></p>}</div>}
-          {Number.isFinite(demand)&&values.ff!=null&&<p className="text-xs">
-            正式峰值前馈约 {Number((demand*Number(values.ff)).toPrecision(5))} A · 电流限幅 {values.current} A · 实测中止 {values.trip} N·m
-            {demand*Number(values.ff)>Number(values.current)&&" · 预计触及限流，请核对"}
-            {demand>=Number(values.trip)&&" · 目标达到中止值，请核对"}
-          </p>}
-          {!simulate&&state.auxEncoder&&<p>优先使用常驻 {state.auxEncoder.port} · 模式 {state.auxEncoder.mode}</p>}
-          <fieldset disabled={active||busy} className="space-y-4">
-            <div data-primary className="grid sm:grid-cols-3 gap-4">
+      <div className="flex shrink-0 items-center gap-2">
+        <select aria-label="运行设备" className="studio-input px-2 py-1 text-xs" disabled={unavailable} value={simulate?'demo':'board'}
+          onChange={e=>{edited();setSimulate(e.target.value==='demo');}}>
+          <option value="demo">离线演练（不发实机指令）</option>
+          <option value="board">实机执行</option>
+        </select>
+        <button className={button} disabled={unavailable} onClick={check}>预检参数</button>
+        {pkg?.hasPrecheck&&<button className={button} disabled={unavailable} title={summary(pkg.previewText||'')}
+          onClick={()=>start(true)}>低载预检</button>}
+        {state.running
+          ? <button className="rounded-md bg-red-600 hover:bg-red-500 text-white font-semibold px-3 py-1 text-xs" onClick={stop}>停止试验</button>
+          : <button className="studio-btn-primary px-3 py-1 text-xs" title={runText}
+              disabled={unavailable} onClick={()=>start()}>{simulate?'开始演练':'开始试验'}</button>}
+      </div>
+    </div>
+
+    <div className="flex-1 min-h-0 flex overflow-hidden">
+      <section id="experiment-parameters" aria-label="试验参数" hidden={!parametersOpen}
+        className="w-[400px] xl:w-[430px] shrink-0 overflow-y-auto hairline-r p-4 space-y-4" style={{background:'var(--chrome)'}}>
+        {errorCard}
+        {pkg&&<>
+          <div className="space-y-2 rounded-lg hairline p-3" style={{background:'var(--surface-2)'}}>
+            <h3 className="font-semibold">{pkg.name}</h3>
+            <p className="text-xs leading-5" style={{color:'var(--muted)'}}>{pkg.description}</p>
+            <button className={button} disabled={unavailable} onClick={()=>perform(()=>suggest())}>按当前装夹填入建议值</button>
+            <p className="text-xs" style={{color:'var(--muted)'}}>{source}{bench&&source==='已按装夹填入'?' · '+label(bench):''}</p>
+            {bench&&!thermal&&values.ff!=null&&
+              <button className={button} disabled={unavailable} onClick={()=>perform(()=>suggest(true))}>按草稿峰值与周期重算增益</button>}
+          </div>
+          <fieldset key={pkg.digest} disabled={unavailable} className="min-w-0 space-y-3">
+            <div data-primary className="grid grid-cols-2 gap-3">
               {pkg.parameters.filter(([k])=>!sections.some(s=>s.keys.includes(k))).map(field)}
             </div>
             <datalist id="encoder-ports">{state.ports.filter(p=>p!==state.port).map(p=><option key={p}>{p}</option>)}</datalist>
-            {sections.map(s=><details key={s.title+(s.serial?String(simulate):"")} open={!!s.serial&&!simulate} className="border-t pt-3" style={{borderColor:'var(--hairline, #8884)'}}>
-              <summary className="cursor-pointer leading-7"><strong className="inline-block min-w-[6em]">{s.title}</strong>
-                <span className="text-[13px] opacity-80">{summary(s.summary)}</span>
-                {s.serial&&!simulate&&<span className="ml-2 font-medium">{(!simulate&&state.auxEncoder?.port)||values[s.serial]||'单端 · 假定输出固定'}</span>}
+            {review&&<div role="status" className={'rounded-md border-l-2 p-2.5 space-y-1.5 text-xs '+(review.allowed?'border-emerald-500 bg-emerald-500/10':'border-orange-500 bg-orange-500/10')}>
+              {review.allowed
+                ? <p className="font-semibold text-emerald-700 dark:text-emerald-400">预检通过</p>
+                : <ul className="list-disc space-y-1 pl-4">{review.errors.map((s,i)=><li key={i}>{s}</li>)}</ul>}
+              {review.details.length>0&&<details>
+                <summary className="cursor-pointer">查看预检详情</summary>
+                {review.details.map((line,i)=><p key={i} className="mt-1">{line}</p>)}
+              </details>}
+            </div>}
+            {sections.map(s=><details key={s.title+(s.serial?String(simulate):'')} open={!!s.serial&&!simulate} className="hairline-t pt-2">
+              <summary className="cursor-pointer text-xs leading-5">
+                <strong>{s.title}</strong>
+                <span className="ml-2" style={{color:'var(--muted)'}}>{sectionSummary(s)}</span>
+                {s.serial&&!simulate&&<span className="ml-2">{state.auxEncoder?.port||values[s.serial]||'单端测角'}</span>}
               </summary>
-              {s.help&&<p className="my-3 text-xs leading-5 opacity-80">{s.help}</p>}
-              <div className="grid sm:grid-cols-2 gap-4 mt-3">{pkg.parameters.filter(([k])=>s.keys.includes(k)).map(field)}</div>
+              {s.help&&<p className="my-2 text-xs leading-5" style={{color:'var(--muted)'}}>{s.help}</p>}
+              {s.keys.includes('ff')&&Number.isFinite(demand)&&values.ff!=null&&<p className="my-2 text-xs">
+                峰值前馈 {Number((demand*Number(values.ff)).toPrecision(5))} A · 限流 {values.current} A
+                {demand*Number(values.ff)>Number(values.current)&&' · 预计触及限流'}
+              </p>}
+              <div className="grid grid-cols-2 gap-3 mt-2">{pkg.parameters.filter(([k])=>s.keys.includes(k)).map(field)}</div>
             </details>)}
-            {savedKeys.length>0&&!simulate&&<div className="border-t pt-4 space-y-2" style={{borderColor:'var(--hairline, #8884)'}}>
-              <p className="text-xs">参数来源：{source}（仅保存接线、保护和整定值，不写板卡）</p>
-              <div className="flex flex-wrap gap-2">
-                <button className={button} onClick={()=>setup(false)}>载入本机设置</button>
-                <button className={button} title="切换实机模式后可保存接线、保护与整定值，不写板卡" onClick={()=>setup(true)}>保存台架设置</button>
-                <button className={button} onClick={()=>{edited();bind(undefined);setSource('试验包示例');setValues({...values,...Object.fromEntries(pkg.parameters.filter(([k])=>savedKeys.includes(k)).map(([k,,,v])=>[k,String(v)]))});}}>恢复示例</button>
-              </div>
+            {savedKeys.length>0&&!simulate&&<div className="hairline-t pt-3 flex flex-wrap gap-2">
+              <button className={button} onClick={()=>setup(true)}>保存台架设置</button>
+              <button className={button} onClick={()=>setup(false)}>载入已存设置</button>
+              <button className={button} onClick={()=>{
+                edited();bind(undefined);setSource(defaultSource);
+                setValues({...values,...Object.fromEntries(pkg.parameters.filter(([k])=>savedKeys.includes(k)).map(([k,,,v])=>[k,String(v)]))});
+              }}>恢复示例</button>
             </div>}
           </fieldset>
-        </section>
-        <div className="space-y-4">
-          <section style={panel} className="space-y-3">
-            <h3 className="font-semibold">运行与限制</h3>
-          <fieldset disabled={active||busy} className="space-y-3">
-              <select aria-label="运行设备" className="studio-input p-2 w-full" value={simulate?'demo':'board'}
-                onChange={e=>{edited();setSimulate(e.target.value==='demo');}}>
-                <option value="demo">离线演练 · 不向实机发送指令</option>
-                <option value="board">台架设置与实机运行 · {state.connected?state.port:'尚未连接'}</option>
-              </select>
-              <p className="rounded-md border-l-4 border-teal-600 bg-teal-500/10 p-3 font-medium">{summary(pkg.runText||pkg.name)}</p>
-              {pkg.hasPrecheck&&<p className="text-xs">{(!simulate&&state.auxEncoder)||values.port?.trim()?'已启用双端编码器（请核对辅助编码器方向与倍率）':'仅用电机端编码器（未接外接编码器，不监测输出端打滑）'}</p>}
-              <p className="text-xs">{simulate?'当前为离线演练模式，不向实机发送指令。':'请核对样品装夹、台架设置和板卡当前参数。'}</p>
-              <button className={button+' w-full py-2 font-medium'} onClick={check}>预检参数</button>
-              {review&&<div className="space-y-2 text-xs">
-                {review.errors.map((s,i)=><p className="border-l-4 border-orange-500 pl-2" key={i}>{s}</p>)}
-                <p className="font-medium">{review.allowed?"参数核对通过，生效范围如下":"请先修改上述参数"}</p>
-                {review.details.slice(0,2).map(line=><p key={line}>{line}</p>)}
-                <details open={!simulate}><summary className="cursor-pointer">查看全部保护与控制条件</summary>{review.details.slice(2).map((s,i)=><p key={i} className="my-2">{s}</p>)}</details>
-              </div>}
-              {pkg.analysis.startsWith('script:')&&<p className="text-xs">试验结束后将自动运行分析脚本（{pkg.analysis.slice(7)}）。</p>}
-              <button className="w-full rounded-md bg-teal-700 text-white px-4 py-2" onClick={()=>start()}>{simulate?'启动演练':'启动实机试验'}</button>
-              {pkg.hasPrecheck&&<div className="text-xs space-y-2">
-                <p>首次装夹建议先低载试跑，确认转向与装夹无滑移。{summary(pkg.previewText||'')}</p>
-                <button className={button} onClick={()=>start(true)}>先跑低载预检</button>
-              </div>}
-            </fieldset>
-            {active&&state.latest&&(
-              <div className="grid grid-cols-3 gap-2 p-2 rounded text-xs tabular-nums" style={{background:'var(--surface-2)'}}>
-                <div>当前扭矩: {state.latest.torque?.toFixed(2)??'—'} N·m</div>
-                <div>电机角: {state.latest.angle?.toFixed(2)??'—'}°</div>
-                <div>轮次 / 用时: {state.runRound} / {state.runElapsedS.toFixed(1)}s</div>
-              </div>
-            )}
-            {state.envelope&&<div className="text-xs flex items-center justify-between gap-2 p-2 rounded" style={{background:'var(--surface-2)'}}>
-              <span>自动化授权中 · {state.envelope.maxTorqueNm} N·m / {state.envelope.maxCurrentA} A / {state.envelope.maxVoltageV} V</span>
-              <button className={button} onClick={()=>perform(async()=>{await post('grant',{revoke:true});})}>撤销授权</button>
-            </div>}
-          </section>
-          <section style={panel} className="space-y-2 break-all">
-            <h3 className="font-semibold">最近一次运行</h3>
-            <p>{state.status}</p>
-            {state.lastError&&<p role="alert" className="text-orange-500">{state.lastError}</p>}
-            <p>{state.analysisStatus}</p><p className="text-xs opacity-70">{state.archivePath}</p>
-            {state.hasReport&&report?.path===state.archivePath&&report&&<iframe title="运行报告" sandbox="" className="w-full h-[520px] bg-white" srcDoc={report.html}/>}
-            {state.hasReport&&<a className="inline-block ml-3 underline" href="/api/experiments/report" download>保存最近一次运行报告</a>}
-          </section>
-        </div>
-      </div>}
-      {history&&<section style={panel}><p>复算结果 · {history.folder}</p>
-        <iframe onLoad={e=>e.currentTarget.scrollIntoView({block:"nearest"})} title="历史复算报告" sandbox="" className="w-full h-[650px] bg-white" srcDoc={history.html}/>
-      </section>}
-      <details style={panel} className="text-xs space-y-4">
-        <summary className="cursor-pointer font-semibold">高级与自动化工具（历史数据复算 · 本机接口授权 · 试验包目录）</summary>
-        <div className="grid gap-4 md:grid-cols-2 pt-2">
+        </>}
+        <details className="hairline-t pt-3 text-xs space-y-3">
+          <summary className="cursor-pointer font-semibold">高级工具（历史复算 · 自动化授权 · 目录）</summary>
           {pkg?.canReanalyze&&<div className="space-y-2">
             <h4 className="font-semibold">历史 CSV 复算</h4>
-            <p className="opacity-80">按当前填写的峰值与周期重新拟合实测扭矩区间，不改动原始文件。</p>
-            <input type="file" accept=".csv" disabled={busy} onChange={e=>{
-              const file=e.target.files?.[0];e.target.value='';if(!file)return;
-              void perform(async()=>{setHistory(undefined);setHistory(await post('analyze',{name:file.name,csv:await file.text(),peak:values.peak,period:values.period}));});
+            <p style={{color:'var(--muted)'}}>按当前峰值与周期重新拟合扭矩数据。</p>
+            <input type="file" aria-label="历史 CSV" accept=".csv" className="w-full" disabled={busy} onChange={e=>{
+              const file=e.target.files?.[0];
+              e.target.value='';
+              if(!file)return;
+              void perform(async()=>{
+                setHistory(await post<{folder:string;html:string}>('analyze',{name:file.name,csv:await file.text(),peak:values.peak,period:values.period}));
+                setView('report');
+              });
             }}/>
           </div>}
           <div className="space-y-2">
             <h4 className="font-semibold">本机自动化授权</h4>
-            <p className="opacity-80">允许本机脚本在限值范围内连续启动试验（电流和电压仍受板卡参数限制）。</p>
+            {state.envelope&&<div className="flex items-center gap-2">
+              <span>已授权 · {state.envelope.maxTorqueNm} N·m / {state.envelope.maxCurrentA} A / {state.envelope.maxVoltageV} V</span>
+              <button className={button} disabled={busy} onClick={()=>perform(async()=>{await post('grant',{revoke:true});})}>撤销授权</button>
+            </div>}
             <div className="grid grid-cols-2 gap-2">{(Object.keys(limits) as (keyof typeof limits)[]).map(k=>
               <label key={k}>{{maxTorqueNm:'扭矩上限 N·m',maxCurrentA:'电流上限 A',maxVoltageV:'电压上限 V',ttlMinutes:'有效时间 min'}[k]}
-                <input className="studio-input w-full p-1.5" value={limits[k]} onChange={e=>setLimits({...limits,[k]:e.target.value})}/></label>)}</div>
+                <input className="studio-input mt-1 w-full p-1.5" value={limits[k]} onChange={e=>setLimits({...limits,[k]:e.target.value})}/></label>)}</div>
             <button className={button} disabled={!state.connected||busy||active} onClick={()=>perform(async()=>{await post('grant',limits);})}>开启自动化授权</button>
           </div>
+          <div className="hairline-t pt-2 space-y-1 break-all" style={{color:'var(--muted)'}}>
+            <p>本地服务地址：{state.url}</p><p>试验包目录：{folder}</p>
+          </div>
+        </details>
+      </section>
+
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <dl aria-label="实时遥测" className="shrink-0 grid grid-cols-[minmax(0,1.6fr)_repeat(5,minmax(0,1fr))] hairline-b py-1.5"
+          style={{background:'var(--surface-2)'}}>
+          {telemetry.map(([name,value])=><div key={name} className="min-w-0 px-2 first:pl-3 border-r last:border-r-0" style={{borderColor:'var(--hairline)'}}>
+            <dt className="truncate text-[11px]" style={{color:'var(--muted)'}}>{name}</dt>
+            <dd className="truncate tabular-nums text-xs font-semibold" title={value}
+              data-thermal-mos={name==='驱动 MOS' ? '' : undefined}
+              data-thermal-slope={name==='温升斜率' ? '' : undefined}>{value}</dd>
+          </div>)}
+        </dl>
+
+        <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1 hairline-b" style={{background:'var(--chrome)'}}>
+          <div role="tablist" aria-label="试验视图" className="flex items-center gap-1">
+            {([['scope','实时波形'],['report','分析报告']] as const).map(([tab,label])=>
+              <button key={tab} type="button" id={'experiment-tab-'+tab} role="tab" aria-selected={view===tab} aria-controls="experiment-view"
+                className="rounded-md px-2.5 py-1 text-xs whitespace-nowrap flex items-center gap-1.5"
+                style={{background:view===tab?'var(--elevated)':'transparent',color:view===tab?'var(--ink)':'var(--muted)',fontWeight:view===tab?600:400}}
+                onClick={()=>setView(tab)}>
+                {label}{tab==='report'&&state.hasReport&&<span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true"/>}
+              </button>)}
+          </div>
+          {view==='scope'
+            ? <button className={button} onClick={()=>updateScopePrefs(packageScopePrefs(pkg?.scope,rotary))}>恢复包默认通道</button>
+            : state.hasReport&&<a className={button} href={reportUrl} download>下载报告</a>}
         </div>
-        <p className="break-all opacity-75 pt-2 border-t" style={{borderColor:'var(--hairline, #8884)'}}>
-          本地服务地址：{state.url} · 试验包目录：{folder}
-        </p>
-      </details>
+
+        {!parametersOpen&&error&&<div className="shrink-0 px-3 pt-2">{errorCard}</div>}
+        <div id="experiment-view" role="tabpanel" aria-labelledby={'experiment-tab-'+view} className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          {view==='scope'
+            ? visible&&<div data-experiment-scope className={scopeFull?'fixed inset-0 z-50':'flex-1 min-h-0'}>
+                <UPlotOscilloscope key={pkg?.id} samples={samples} dark={dark} fullscreen={scopeFull} prefs={activeScopePrefs}
+                  onChangePrefs={updateScopePrefs} onToggleFullscreen={toggleScopeFull}
+                  thermalFit={fitDisplay.fit} thermalFitMessage={fitDisplay.message} thermalFitPhase={fitDisplay.phase}
+                  thermalFitAnchor={fitDisplay.fittedAt} thermalTargets={thermalTargets} preserveThermalFitZoom={targetMode}
+                  onRunThermalFit={thermal ? runThermalFit : undefined}
+                  onClearThermalFit={thermal ? cancelThermalFit : undefined}/>
+              </div>
+            : <>
+                <div className="shrink-0 flex items-center min-w-0 gap-2 px-3 py-1.5 hairline-b text-xs">
+                  {history
+                    ? <><span className="min-w-0 truncate" title={history.folder}>复算结果 · {history.folder}</span>
+                        {state.hasReport&&<button className={button+' ml-auto shrink-0'} onClick={()=>setHistory(undefined)}>查看运行报告</button>}</>
+                    : <>
+                        <span className="min-w-0 truncate font-medium" title={state.status}>{state.status}</span>
+                        {state.analysisStatus&&<span className="min-w-0 truncate" title={state.analysisStatus}>{state.analysisStatus}</span>}
+                        {state.lastError&&<span className="min-w-0 truncate text-orange-500" title={state.lastError}>{state.lastError}</span>}
+                        {state.archivePath&&<span className="min-w-0 flex-1 truncate" title={state.archivePath} style={{color:'var(--muted)'}}>{state.archivePath}</span>}
+                      </>}
+                </div>
+                <div className="flex-1 min-h-0">
+                  {renderedReport
+                    ? <iframe key={history?.folder??report?.runKey} title={history?'历史复算报告':'运行报告'} sandbox="" className="w-full h-full bg-white" srcDoc={renderedReport}/>
+                    : <p role={reportError?'alert':undefined} className="h-full grid place-items-center px-6 text-center text-xs" style={{color:'var(--muted)'}}>
+                        {reportError||reportMessage}
+                      </p>}
+                </div>
+              </>}
+        </div>
+      </div>
     </div>
   </div>;
 }

@@ -374,6 +374,7 @@ uint32_t h723_init(void)
     profile.sensor.decimals = 3;
     profile.sensor.sign = 1;
     profile.speed_range_mrad_s = 18000;
+    profile.phase_range_ma = 30000;
     profile.limits.dac_range_mv = 10000;
 #ifdef MWB_H723_V1
     const board_profile_flash_state flash_profile = h723_flash_profile_load(&profile);

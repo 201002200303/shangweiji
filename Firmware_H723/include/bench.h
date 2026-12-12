@@ -16,7 +16,7 @@ typedef struct {
     uint32_t bus_mv;
     uint16_t dac_mv;
     int16_t motor_cc, drive_cc, ntc_cc;
-    uint8_t power_ok, drive_fault, dac_fault;
+    uint8_t power_ok, drive_fault, dac_fault, drive_temp_valid;
 } bench_inputs;
 
 typedef struct {
@@ -104,6 +104,7 @@ typedef struct {
     bench_apply_params v2_apply;
     bench_store_recipe v2_save;
     bench_position_output position_output;
+    uint8_t drive_temp_telemetry;
     int32_t position_origin_mdeg, position_target_mdeg;
     uint32_t position_speed_mrpm;
     encos_ranges drive_ranges;

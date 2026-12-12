@@ -1,9 +1,9 @@
 import React,{useEffect,useState} from 'react';
 import {req} from '../api';
 
-type Module={id:string;model:string;gearRatio:number;ratedTorqueNm:number|null;ktNmPerA:number|null;measuredKtNmPerA:number|null;dataSource:string;measuredSource?:string;canAngleAlreadyDivided:boolean};
+type Module={id:string;model:string;gearRatio:number;ratedTorqueNm:number|null;ratedCurrentA:number|null;ktNmPerA:number|null;measuredKtNmPerA:number|null;dataSource:string;measuredSource?:string;canAngleAlreadyDivided:boolean};
 type Context={moduleId:string;mode:string;dutId:string;externalRatio:number;efficiency:number;dutRatedTorqueNm:number;torqueSensorLocation:string;customRatio:number;customRated:number;divided:boolean|null};
-export type Bench={context:Context;jointModule:Module;transmission:{dut?:Module;mode:string;externalRatio:number;effectiveRatedTorqueNm:number;effectiveKt:number;nominalFF:number;ratedReference:number;totalRatio:number;outputFactor:number};suggested:{scale:number;ff:number|null;loads:string;[key:string]:number|string|null}};
+export type Bench={context:Context;jointModule:Module;transmission:{dut?:Module;mode:string;externalRatio:number;effectiveRatedTorqueNm:number;effectiveKt:number|null;nominalFF:number;ratedReference:number;totalRatio:number;outputFactor:number};suggested:{scale:number;ff:number|null;loads:string;[key:string]:number|string|null}};
 export const resolve=(args?:object)=>req<{bench:Bench}>('/api/bench',args?{method:'POST',body:JSON.stringify(args)}:undefined).then(r=>r.bench);
 const fmt=(n:number|null)=>n==null?'待补':Number(n.toPrecision(6));
 export function label(b:Bench){const t=b.transmission;return b.jointModule.model+' · '+(t.mode==='direct'?'直连':'→ '+(t.dut?.model||'减速箱')+' ×'+t.externalRatio)}
@@ -15,7 +15,7 @@ export function BenchButton(){
  const p=modules.find(x=>x.id===d?.moduleId),t=preview?.transmission;
  const options=modules.map(x=><option key={x.id} value={x.id}>{x.model}</option>);
  const number=(k:'externalRatio'|'efficiency'|'dutRatedTorqueNm'|'customRatio'|'customRated',name:string)=><label>{name} <input type="number" step="any" value={d?.[k]??''} onChange={e=>edit({...d!,[k]:+e.target.value})}/></label>;
- return <><button className="studio-btn rounded-full px-3 truncate max-w-[240px]" title={saved?label(saved):err} onClick={()=>{edit(saved?.context??{moduleId:modules[0]?.id,mode:'direct',dutId:'',externalRatio:1,efficiency:.9,dutRatedTorqueNm:10,torqueSensorLocation:'after_dut',divided:null,customRatio:1,customRated:1});measure('')}}>台架装夹 · {saved?label(saved):'设置'}</button>
+ return <><button className="studio-btn rounded-full px-3 truncate max-w-[240px]" title={saved?label(saved):err} onClick={()=>{edit(saved?.context??{moduleId:modules[0]?.id,mode:'direct',dutId:'',externalRatio:1,efficiency:.9,dutRatedTorqueNm:10,torqueSensorLocation:'after_dut',divided:null,customRatio:1,customRated:1});measure('')}}>台架装夹<span className="hidden min-[1440px]:inline"> · {saved?label(saved):'设置'}</span></button>
  {d&&<aside role="dialog" aria-label="台架装夹" className="fixed top-[44px] bottom-0 right-0 border-l border-gray-500/30 z-50 w-[440px] max-w-full overflow-auto shadow-xl p-6 space-y-4 text-sm whitespace-normal [&_button]:px-3 [&_button]:py-1.5 [&_select]:rounded-md [&_select]:border [&_select]:border-gray-500/40 [&_option]:bg-[var(--surface)] [&_select]:p-2 [&_select]:bg-transparent [&_input]:bg-transparent [&_input]:rounded-md [&_input]:border-gray-500/40 [&_input]:border [&_input]:p-1 [&_label]:block" style={{background:'var(--surface)',color:'var(--ink)'}}>
  <button className="float-right studio-btn" onClick={()=>edit(undefined)}>关闭</button><h2 className="text-lg font-semibold">台架装夹</h2>
  <label>动力模组 <select value={d.moduleId} onChange={e=>{measure('');edit({...d,moduleId:e.target.value,divided:null})}}>{options}</select></label>

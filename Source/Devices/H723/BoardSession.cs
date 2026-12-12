@@ -26,6 +26,7 @@ namespace MotorWorkbench
         private ushort controlSequence, heartbeatSequence, capsSequence;
         private uint runId, positionRequestRunId, stoppedPositionRunId;
         private bool starting, queueRunTelemetry, positionRun, positionRequestAborted, disposed;
+        private bool driveTelemetry;
         private CancellationToken positionCancellation;
         internal volatile Action ControlLost;
         private string failure;
@@ -94,7 +95,7 @@ namespace MotorWorkbench
         {
             lock (requestGate)
             {
-                BoardCaps found = BoardCaps.Decode(Request(BoardCaps.Request(capsSequence++)));
+                BoardCaps found = BoardCaps.Decode(Request(BoardCaps.Request(capsSequence++, driveTelemetry)));
                 lock (gate)
                 {
                     if (found.BootId == 0 || found.BootId != caps.BootId)
@@ -115,17 +116,18 @@ namespace MotorWorkbench
         public void Configure(BoardConfig config) { Execute(seq => config.Encode(seq)); }
         public void Plan(BoardStepPlan plan) { Execute(seq => plan.Encode(seq)); }
 
-        public BoardFeatures QueryFeatures(bool extended = false)
+        public BoardFeatures QueryFeatures(byte requestFormat = 0)
         {
             lock (requestGate)
             {
-                var request = new BoardFrame(capsSequence++, BoardMessage.GetFeatures, extended ? new byte[]{1} : new byte[0]);
+                var request = new BoardFrame(capsSequence++, BoardMessage.GetFeatures, requestFormat == 0 ? new byte[0] : new[] { requestFormat });
                 var features = BoardFeatures.Decode(Request(request));
                 if (features.BootId != Identity.BootId)
                 {
                     Fail("主控板已重启（BOOT_ID 变化）。");
                     throw new IOException(Failure);
                 }
+                driveTelemetry = requestFormat == BoardFeatures.DriveTempRequest && features.SupportsDriveTemp;
                 return features;
             }
         }

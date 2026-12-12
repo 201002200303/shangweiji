@@ -21,8 +21,12 @@ namespace MotorWorkbench
         public double? busW;
         public double? ntcC;
         public double? motorC;
+        public double? mosC;
+        public double? slopeCPerH;
         public double motorCmd;
         public string stage;
+        public string thermalPhase;
+        public double? fitSinceS;
         public double? lockedBrakeV;
         public string fault;
         public int stepIndex;
@@ -110,6 +114,7 @@ namespace MotorWorkbench
                 busW = busW,
                 ntcC = s.NtcAgeMs <= 300 ? Math.Round(s.NtcCentiC / 100.0, 2) : (double?)null,
                 motorC = s.MotorAgeMs <= 250 ? Math.Round(s.MotorCentiC / 100.0, 2) : (double?)null,
+                mosC = s.HasDriveTemp && s.MotorAgeMs <= 250 ? s.DriveCentiC / 100.0 : (double?)null,
                 motorCmd = Math.Round(motorCmd, 3),
                 stage = s.Stage.ToString(),
                 fault = s.Fault.ToString(),
@@ -137,15 +142,15 @@ namespace MotorWorkbench
         {
             var sb = new StringBuilder();
             var inv = CultureInfo.InvariantCulture;
-            sb.AppendLine("time_s,round,step,motor_cmd,target_torque_nm,dyn200_torque_nm,torque_err_nm,speed_rpm,angle_deg,phase_a,out_cmd_v,out_meas_v,bus_v,bus_a,bus_w,ntc_c,motor_c,stage,fault,locked_brake_v,global_round,group_round");
+            sb.AppendLine("time_s,round,step,motor_cmd,target_torque_nm,dyn200_torque_nm,torque_err_nm,speed_rpm,angle_deg,phase_a,out_cmd_v,out_meas_v,bus_v,bus_a,bus_w,ntc_c,motor_c,stage,fault,locked_brake_v,global_round,group_round,mos_c");
             foreach (var s in Capture().Samples)
             {
                 string err = Fmt(TrackingError(s));
-                sb.AppendFormat(inv, "{0:0.0000},{1},{2},{3:0.###},{4:0.####},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18},{19},{20},{1}\r\n",
+                sb.AppendFormat(inv, "{0:0.0000},{1},{2},{3:0.###},{4:0.####},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18},{19},{20},{1},{21}\r\n",
                     s.t, s.round, s.stepIndex + 1, s.motorCmd, s.targetTorque,
                     Fmt(s.torque), err, Fmt(s.speed), Fmt(s.angle), Fmt(s.phaseA),
                     Fmt(s.outCmdV), Fmt(s.outMeasV), Fmt(s.busV), Fmt(s.busA), Fmt(s.busW),
-                    Fmt(s.ntcC), Fmt(s.motorC), s.stage, s.fault, Fmt(s.lockedBrakeV), s.globalRound);
+                    Fmt(s.ntcC), Fmt(s.motorC), s.stage, s.fault, Fmt(s.lockedBrakeV), s.globalRound, Fmt(s.mosC));
             }
             return new UTF8Encoding(true).GetBytes(sb.ToString());
         }
@@ -158,7 +163,8 @@ namespace MotorWorkbench
             int count = samples.Length;
             double maxT = 0, minSignedT = double.MaxValue, maxSignedT = double.MinValue;
             double maxErr = 0, maxErrAt = 0, sumErr = 0, duration = count > 0 ? samples[count - 1].t : 0;
-            double maxSpd = 0, maxCur = 0, maxPower = 0, maxNtc = double.MinValue, maxMotorC = double.MinValue;
+            double maxSpd = 0, maxCur = 0, maxPower = 0;
+            double? maxNtc = null, maxMotorC = null, maxMosC = null;
             int errCnt = 0, autoLoadCnt = 0;
 
             var segments = new List<SegmentStat>();
@@ -185,8 +191,9 @@ namespace MotorWorkbench
                 if (s.speed.HasValue && Math.Abs(s.speed.Value) > maxSpd) maxSpd = Math.Abs(s.speed.Value);
                 if (s.phaseA.HasValue && Math.Abs(s.phaseA.Value) > maxCur) maxCur = Math.Abs(s.phaseA.Value);
                 if (s.busW.HasValue && Math.Abs(s.busW.Value) > maxPower) maxPower = Math.Abs(s.busW.Value);
-                if (s.ntcC.HasValue && s.ntcC.Value > maxNtc) maxNtc = s.ntcC.Value;
-                if (s.motorC.HasValue && s.motorC.Value > maxMotorC) maxMotorC = s.motorC.Value;
+                if (s.ntcC.HasValue && (!maxNtc.HasValue || s.ntcC.Value > maxNtc.Value)) maxNtc = s.ntcC;
+                if (s.motorC.HasValue && (!maxMotorC.HasValue || s.motorC.Value > maxMotorC.Value)) maxMotorC = s.motorC;
+                if (s.mosC.HasValue && (!maxMosC.HasValue || s.mosC.Value > maxMosC.Value)) maxMosC = s.mosC;
 
                 if (curSeg == null || curSeg.Round != s.round || curSeg.StepIndex != s.stepIndex)
                 {
@@ -253,7 +260,7 @@ namespace MotorWorkbench
             AppendKpi(sb, inv, "闭环跟踪误差", errLabel, errSub);
             AppendKpi(sb, inv, "峰值转速 / 电流", string.Format(inv, "{0:0.1} rpm", maxSpd), string.Format(inv, "相电流峰值 {0:0.2} A", maxCur));
             AppendKpi(sb, inv, "峰值功率 / 温度", string.Format(inv, "{0:0.1} W", maxPower),
-                string.Format(inv, "NTC {0} · 电机 {1}", maxNtc > -100 ? maxNtc.ToString("0.1", inv) + "°C" : "—", maxMotorC > -100 ? maxMotorC.ToString("0.1", inv) + "°C" : "—"));
+                string.Format(inv, "线圈 {0} · 驱动 MOS {1} · NTC {2}", Temperature(maxMotorC, inv), Temperature(maxMosC, inv), Temperature(maxNtc, inv)));
             sb.Append("</div>");
 
             if (count >= 2)
@@ -434,6 +441,7 @@ namespace MotorWorkbench
         }
 
         static string Fmt(double? v) { return v.HasValue ? v.Value.ToString("0.####", CultureInfo.InvariantCulture) : ""; }
+        static string Temperature(double? v, CultureInfo culture) { return v.HasValue ? v.Value.ToString("0.1", culture) + " °C" : "—"; }
 
         static double? TrackingError(ModernSampleDto s)
         {

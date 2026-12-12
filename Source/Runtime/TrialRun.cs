@@ -1,6 +1,9 @@
 using System;
 using System.IO;
+using System.Net;
+using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 
 namespace MotorWorkbench
 {
@@ -25,7 +28,9 @@ namespace MotorWorkbench
         internal System.Collections.Generic.Dictionary<string,object> Bench;
         protected virtual string EncoderPort {get{return null;}}
         protected virtual int? EncoderMode {get{return null;}}
+        protected virtual uint? PreviewMotorLimitMilliA {get{return null;}}
         protected virtual void SaveMeasurement() { File.WriteAllBytes(Path.Combine(Folder,"measurement.csv"),journal.Csv()); }
+        protected virtual bool AnalyzeInterruptedMeasurement {get{return false;}}
         H723Connection source;
         RunArchive archive;
         internal bool Preview, Accelerate;
@@ -39,8 +44,7 @@ namespace MotorWorkbench
         {
             journal = log;
             lease.Token.ThrowIfCancellationRequested();
-            source = Preview ? H723Connection.OpenVirtual(5, Accelerate) : lease.Board;
-            if (Preview) ConfigureVirtualBrake(source, false);
+            source = Preview ? OpenPreviewBoard(Accelerate) : lease.Board;
             var settings = source.ReadParams();
             archive = new RunArchive(RunArchive.Root,inputRecord,source,bench:Bench,mode:EncoderMode,port:EncoderPort,
                 calibration:new {source=source.IsVirtual?"虚拟板实读":"H723 实读",settings.LoadedFromFlash,settings.Feedforward});
@@ -67,39 +71,83 @@ namespace MotorWorkbench
         {
             if (archive == null) return;
             archive.Finish(stop, message, error);
-            if (Package == null || !stop.Confirmed || error != null || token.IsCancellationRequested) return;
+            if (Package == null) return;
+            bool cancelled=token.IsCancellationRequested;
+            bool completed=stop.Confirmed && error==null && !cancelled;
+            if (!completed && journal.Count==0) return;
+            string analysis=Package.analysis;
+            bool script=ExternalScriptAnalyzer.IsScript(analysis);
+            string directory=script ? Path.Combine(Folder,"analysis") : Path.Combine(Folder,"results",analysis);
             try
             {
-                string analysis=Package.analysis;
-                bool script=ExternalScriptAnalyzer.IsScript(analysis);
-                string directory=script ? Path.Combine(Folder,"analysis") : Path.Combine(Folder,"results",analysis);
+                if (!completed || script || analysis=="none") SaveMeasurement();
                 string summary;
-                if(script || analysis=="none")
-                {
-                    SaveMeasurement();
-                    summary=script ? ExternalScriptAnalyzer.Run(Package,Folder,directory) : "仅保存测量数据";
-                }
+                if (!completed && (!script || !AnalyzeInterruptedMeasurement))
+                    summary=SavePartialReport(directory,stop,cancelled,error);
+                else if (script) summary=ExternalScriptAnalyzer.Run(Package,Folder,directory);
+                else if (analysis=="none") summary="仅保存测量数据";
                 else summary=Analyze(directory);
-                string report=Path.Combine(directory,"report.html");
-                if(File.Exists(report))
-                {
-                    string html=File.ReadAllText(report);
-                    int body=html.IndexOf("<body>",StringComparison.OrdinalIgnoreCase);
-                    File.WriteAllText(report,html.Insert(body<0?html.Length:body+6,"<p>"+archive.Statistics+"</p>"));
-                    Report=report;
-                }
-                Summary=summary+" · "+archive.Statistics;
+                PublishReport(directory,summary);
             }
             catch (Exception ex)
             {
-                Summary = "分析失败，保留原始记录 · " + ex.Message+" · "+archive.Statistics;
+                string failure="分析失败，保留原始记录 · "+ex.Message;
+                Summary=failure+" · "+archive.Statistics;
                 File.WriteAllText(Path.Combine(Folder,"analysis-error.txt"),ex.ToString());
+                if (!completed)
+                    PublishReport(directory,SavePartialReport(directory,stop,cancelled,error)+" · "+failure);
             }
         }
 
-        internal static void ConfigureVirtualBrake(H723Connection connection, bool persist)
+        string SavePartialReport(string directory,BoardStopResult stop,bool cancelled,string error)
+        {
+            string reason=cancelled ? "操作者中途停止试验" : error ?? "试验提前结束";
+            string summary=reason+" · 已输出当前阶段报告";
+            Directory.CreateDirectory(directory);
+            var metrics=new {
+                summary,reason,conclusion=cancelled ? "aborted_cancelled" : "aborted_runtime",
+                sampleCount=journal.Count,stop=stop.State.ToString(),stopMessage=stop.Message
+            };
+            File.WriteAllText(Path.Combine(directory,"metrics.json"),new JavaScriptSerializer().Serialize(metrics));
+            string html=Encoding.UTF8.GetString(journal.Html());
+            File.WriteAllText(Path.Combine(directory,"report.html"),html.Replace("<body>","<body><p>"+
+                WebUtility.HtmlEncode(summary+" · "+stop.Message)+"</p>"));
+            return summary;
+        }
+
+        void PublishReport(string directory,string summary)
+        {
+            string report=Path.Combine(directory,"report.html");
+            if (File.Exists(report))
+            {
+                string html=File.ReadAllText(report);
+                int body=html.IndexOf("<body>",StringComparison.OrdinalIgnoreCase);
+                File.WriteAllText(report,html.Insert(body<0?html.Length:body+6,"<p>"+archive.Statistics+"</p>"));
+            }
+            else report="";
+            Summary=summary+" · "+archive.Statistics;
+            Report=report;
+        }
+
+        internal H723Connection OpenPreviewBoard(bool accelerate)
+        {
+            var board=H723Connection.OpenVirtual(5,accelerate);
+            try
+            {
+                ConfigureVirtualBrake(board,false,PreviewMotorLimitMilliA);
+                return board;
+            }
+            catch
+            {
+                board.Dispose();
+                throw;
+            }
+        }
+
+        internal static void ConfigureVirtualBrake(H723Connection connection, bool persist, uint? motorLimitMilliA = null)
         {
             var settings = connection.ReadParams().Clone();
+            if (motorLimitMilliA.HasValue) settings.MotorLimitMilliA = motorLimitMilliA.Value;
             settings.DynDecimals = 3;
             ushort full = settings.DacRangeMilliV;
             settings.Feedforward = new[] {

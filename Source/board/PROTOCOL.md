@@ -184,7 +184,7 @@ V1 v2.1.0 注册原生电机位置控制后，在 FEATURES 中报告 bit 3（掩
 | 06 | PC → MCU | GET_ANGLE | 0 B，查询不占用控制序号。 |
 | 87 | MCU → PC | ANGLE | 14 B，回显查询 SEQ。0 BOOT_ID u32，4 tick_ms u32，8 angle_age_ms u16，10 输出轴累计角度 i32。 |
 | 25 | PC → MCU | POSITION_COMMAND | 24 B。0 BOOT_ID u32，4 非零 RUN_ID u32，8 累计角度目标 i32 毫度，12 转速上限 u32 mrpm，16 电机相电流上限 u32 mA，20 制动扭矩目标幅值 u32 mN·m。 |
-| 88 | MCU → PC | POSITION_TELEMETRY | 59 B。沿用 9 B 遥测批头，COUNT 均为 1。单点的前 44 B 沿用原格式，44 angle_age_ms u16，46 输出轴累计角度 i32 毫度。 |
+| 88 | MCU → PC | POSITION_TELEMETRY | 59 B 或 61 B。沿用 9 B 遥测批头，COUNT 为 1。单点前 44 B 沿用原格式，44 angle_age_ms u16，46 输出轴累计角度 i32 毫度。61 B 载荷的单点在偏移 50 追加 drive_centi_c i16，单位 0.01 °C。 |
 
 POSITION_COMMAND 接受 ACK/NACK、重试缓存及已有控制序号规则。首条从停稳待机启动，ACK 回显所提交的 RUN_ID，其后用同一 RUN_ID 发 200 ms 独立递增 HEARTBEAT。每个目标距初始角度和接令时实际角度均须在 361° 内。速度上限范围为 1000～117000 mrpm，相电流限值必须大于等于 100 mA 且不超过板端已配置上限及协议可表示范围。换向前实测角度须进入原目标的 ±1°，实测转速幅值须不超过 500 mrpm。换目标沿用本轮速度、电流和扭矩设定。
 
@@ -202,6 +202,8 @@ V1 v2.2.0 增加 FEATURES bit 4（掩码 `0x10`）。主板在电机反馈新鲜
 ## v2.3.0 编排流接口（V1）
 
 空载荷 GET_FEATURES 的能力位 0x20 表示支持多模式流。带单字节 01 的 GET_CAPS 和 GET_FEATURES 返回原 13 字节响应，加偏移 13 的 u16 模式掩码和偏移 15 的 u16 最小指令间隔（毫秒）。模式 n 对应 bit n。V1 的 TIM6 为 5 ms，虚拟端也可报告 2 ms。空载荷查询保留 13 字节响应。
+
+能力位 0x40 表示可协商驱动 MOS 温度。读到该能力位的客户端用单字节 02 请求 GET_FEATURES，已支持多模式流的板卡返回同样的 17 字节响应，并在后续常规遥测的 0x88 中追加驱动 MOS 温度。没有独立 MOS 读数时使用 59 字节格式。空载荷 GET_CAPS 或旧式 GET_FEATURES 恢复旧遥测格式。已协商的客户端使用载荷 01 查询 GET_CAPS 以维持协商结果。0x80 的 44 字节样本及 0x84 曲线样本格式照旧。
 
 STREAM_SETPOINT（0x26）载荷固定 37 字节，小端。字段依次为 boot@0 u32、run@4 u32、mode@8 u8、绝对轴角@9 i32（mdeg）、转速@13 i32（mrpm）、电流@17 i32（mA）、电机前馈或纯力矩@21 i32（mN·m）、Kp@25 与 Kd@29 u32（系数 ×1000）、制动力矩幅值@33 u32（mN·m）。同一编排使用非零 run 和按帧递增的 16 位序号，允许回绕。成功不逐帧 ACK，错误返回对应序号的 NACK。活动流按 0x88 发布带累计轴角与数据龄的遥测。
 

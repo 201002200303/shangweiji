@@ -24,6 +24,10 @@ internal static class GuiRunner
     const string Version = "2.5.0";
     const string FirmwareVersion = "2.4.3";
     const int Port = 18921;
+    const string ThermalPlot = "document.querySelector('[data-experiment-scope] [data-scope-pane][data-channels~=motorC] .uplot')";
+    const string ThermalFitResult = "document.querySelector('[data-thermal-fit-result]')";
+    const string ThermalTelemetry = "document.querySelector('dl[aria-label=实时遥测]')";
+    static readonly string[] ThermalChannels = { "motorC", "mosC", "phaseA", "motorCmd", "torque" };
     static string BaseUrl { get { return "http://127.0.0.1:" + Port; } }
 
     static int Main(string[] args)
@@ -71,7 +75,7 @@ internal static class GuiRunner
             // Use the default triple layout for the acceptance screenshots.
             PostJson("/api/prefs", "{\"dark\":true,\"scope\":{\"layout\":\"triple\",\"windowS\":10}}");
             page.Command("Page.reload", null);
-            page.WaitFor("document.querySelectorAll('.uplot canvas').length > 0", "plan preview chart rendered");
+            page.WaitFor("Array.from(document.querySelectorAll('.uplot canvas')).some(canvas=>canvas.getClientRects().length)", "plan preview chart rendered");
             page.AssertLayout();
             page.Capture(outDir, "01_workbench_preview.png", "主工作区 · 组合与段编排和计划预览");
             Pass("T1 桌面窗口启动、WebView2 渲染、版本 v" + Version + " 一致性、布局和示波器配置持久化");
@@ -99,7 +103,7 @@ internal static class GuiRunner
                 "\"motorMode\":\"speed\",\"motorShape\":\"const\",\"motorStart\":20,\"motorEnd\":20,\"motorCurrentA\":2.0," +
                 "\"brakeMode\":\"closed_nm\",\"brakeShape\":\"ramp\",\"brakeStart\":1.0,\"brakeEnd\":2.5}]}]}";
             PostJson("/api/run/start", dualPayload);
-            page.WaitFor("document.querySelectorAll('.uplot canvas').length >= 3", "live oscilloscope rendered");
+            page.WaitFor("Array.from(document.querySelectorAll('.uplot canvas')).filter(canvas=>canvas.getClientRects().length).length >= 3", "live oscilloscope rendered");
             page.Capture(outDir, "02_live_uplot_scope.png", "运行中 · 三联同步 uPlot 实时示波器");
             WaitRunFinished(10000);
             var hist = GetJson("/api/history");
@@ -165,47 +169,58 @@ internal static class GuiRunner
             page.Capture(outDir,"07_limits.png","试验示波台 · 限值预检");
             Pass("T12 新版界面显示生效限制");
             page.ClickButton("试验库",false);
-            page.WaitFor("(() => {const s=document.querySelector('select[aria-label=试验包]');if(!s||s.disabled||!s.querySelector('option[value=stiffness]'))return false;s.value='stiffness';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()","stiffness package");
+            SetExperimentField(page, "select[aria-label=试验包]", "stiffness");
             page.WaitFor("document.querySelectorAll('[data-primary] input').length===3 && document.querySelector('[data-param=ff]').closest('details').open===false","three routine fields, tuning collapsed");
             page.Evaluate("document.querySelector('button[title=切换浅色外观]')?.click();Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='知道了')?.click();true");
             Thread.Sleep(450);
             page.Capture(outDir,"10_routine.png","日常试验 · 三项输入与保护摘要");
-            page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=运行设备]');s.value='board';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+            VerifyExperimentScope(page, outDir);
+            SetExperimentField(page, "select[aria-label=运行设备]", "board");
             page.WaitFor("document.querySelector('[data-param=port]')?.closest('details').open===true","output encoder setup");
             page.Evaluate("(()=>{const e=document.querySelector('[data-param=port]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'COM_TEST');e.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
             page.ClickButton("保存台架设置",false);
             page.WaitFor("document.body.innerText.includes('已保存到本机')","saved fixture");
             page.ClickButton("恢复示例",false);
             page.WaitFor("document.querySelector('[data-param=port]').value===''","defaults restored");
-            page.ClickButton("载入本机设置",false);
+            page.ClickButton("载入已存设置",false);
             page.WaitFor("document.querySelector('[data-param=port]').value==='COM_TEST'","restored fixture");
-            page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=运行设备]');s.value='demo';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
+            SetExperimentField(page, "select[aria-label=运行设备]", "demo");
             page.WaitFor("!document.querySelector('[data-param=port]')","no physical port in simulation");
             Pass("T13 日常三项输入、接线设置保存与恢复，演练免填串口");
-            page.ClickButton("先跑低载预检",false);
-            page.WaitFor("document.body.innerText.includes('保存最近一次运行报告')", "virtual stiffness report",30000);
-            Thread.Sleep(300);
-            page.Capture(outDir,"08_stiffness.png","试验库 · 低载合成演练");
-            page.WaitFor("document.querySelector('iframe[title=运行报告]')?.srcdoc.includes('单圈无法评价') === true","single-cycle report with no repeatability claim");
-
-            page.Evaluate("document.querySelector('iframe[title=运行报告]').scrollIntoView();true");
+            page.ClickButton("分析报告", false);
+            AssertExperimentTab(page, "分析报告");
+            StartLivePreview(page, "stiffness", "低载预检");
+            AssertExperimentTab(page, "实时波形");
+            page.WaitFor("Array.from(document.querySelectorAll('button')).some(b=>b.textContent.trim()==='停止试验'&&b.getClientRects().length)",
+                "stop button during low-load precheck");
+            page.Capture(outDir,"08_stiffness.png","试验库 · 低载演练实时波形");
+            page.WaitFor("document.querySelector('iframe[title=运行报告]')?.srcdoc.includes('单圈无法评价') === true","single-cycle report with no repeatability claim",30000);
+            AssertExperimentTab(page, "分析报告");
+            page.WaitFor("(() => {const r=document.querySelector('iframe[title=运行报告]')?.getBoundingClientRect();" +
+                "return !!r&&r.height>innerHeight/2&&r.bottom<=innerHeight+1;})()", "report fills its viewport");
+            page.WaitFor("document.querySelector('a[download][href=\"/api/experiments/report\"]')?.textContent.trim()==='下载报告'", "report download");
             Thread.Sleep(350);
             page.Capture(outDir,"09_stiffness_report.png","合成演练 · 刚度报告与曲线");
-            Pass("T14 双向刚度演练生成报告");
-            page.ClickButton("按当前装夹填入建议参数",false);
+            page.ClickButton("实时波形", false);
+            AssertExperimentTab(page, "实时波形");
+            page.ClickButton("分析报告", false);
+            AssertExperimentTab(page, "分析报告");
+            Pass("T14 双向刚度演练切换实时波形，完成后自动显示分析报告");
+            page.ClickButton("按当前装夹填入建议值",false);
             page.WaitFor("Math.abs(Number(document.querySelector('[data-param=ff]').value)-1/1.4)<1e-8","import direct");
             page.ClickButton("按草稿峰值与周期重算增益",false);
             page.WaitFor("!Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('按当前装夹填入')).disabled && !document.querySelector('[role=alert]')","recompute draft");
-            page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=试验包]');s.value='backlash';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
-            page.WaitFor("document.querySelector('[data-param=rated]')!=null && !document.querySelector('[data-param=rated]').closest('section').parentElement.querySelector('input[type=checkbox]')","direct start without confirmation");
-            page.ClickButton("启动演练",false);
+            SetExperimentField(page, "select[aria-label=试验包]", "backlash");
+            page.WaitFor("document.querySelector('[data-param=rated]')!=null && !document.querySelector('[aria-label=试验参数] input[type=checkbox]')", "direct start without confirmation");
+            page.ClickButton("开始演练",false);
             page.WaitFor("document.querySelector('iframe[title=运行报告]')?.srcdoc.includes('10 圈平均峰间角差')===true","Python backlash report",40000);
             page.Evaluate("document.querySelector('iframe[title=运行报告]').scrollIntoView();true");
             Thread.Sleep(450);
             page.Capture(outDir,"11_backlash.png","背隙 · Python 逐圈报告");
-            page.Evaluate("(()=>{const s=document.querySelector('select[aria-label=试验包]');s.value='stiffness';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()");
-            page.WaitFor("document.querySelector('[data-param=peak]')?.value==='10' && document.body.innerText.includes('已从')","draft retained");
+            SetExperimentField(page, "select[aria-label=试验包]", "stiffness");
+            page.WaitFor("document.querySelector('[data-param=peak]')?.value==='10' && document.body.innerText.includes('已按装夹填入')","draft retained");
             Pass("外部脚本十圈报告、显式导入、按草稿重算及跨包保留");
+            VerifyThermalEquilibrium(page, outDir);
             PostJson("/api/run/start", Json.Serialize(new {previewOnly=true,steps=new[]{
                 new {mode="sine_stall",durationS=4,sineStallPeakNm=20,sineStallPeriodS=4,stallLockV=6,stallMaxCurrentA=5}
             }}));
@@ -240,6 +255,411 @@ internal static class GuiRunner
             }
             RemoveTemporaryProfile(profile);
         }
+    }
+
+    static void VerifyExperimentScope(BrowserPage page, string outDir)
+    {
+        const string pack = "select[aria-label=试验包]";
+        const string scopeBounds = "document.querySelector('[data-experiment-scope]').getBoundingClientRect()";
+        const string paramsBounds = "document.querySelector('[aria-label=试验参数]')?.getBoundingClientRect()";
+        const string globalScopeKey = "localStorage.getItem('mwb_scope_prefs_v2')";
+        string browserPrefs = (string)page.Evaluate(globalScopeKey);
+        string savedPrefs = Json.Serialize(((Dictionary<string, object>)GetJson("/api/prefs")["prefs"])["scope"]);
+        string[] stiffness = { "targetTorque", "torque", "angle", "phaseA" };
+        page.ClickButton("实时波形", false);
+        AssertExperimentScope(page, "双联", "全部", 2, stiffness);
+        Assert(object.Equals(page.Evaluate("Array.from(document.querySelectorAll('[data-experiment-scope] button')).every(b=>b.textContent.trim()!=='拟合预测')"), true),
+            "thermal fitting control is scoped to the heat-balance experiment");
+        SetExperimentField(page, pack, "thermal-equilibrium");
+        AssertExperimentScope(page, "双联", "全部", 2, ThermalChannels);
+        page.ClickButton("拟合预测", false);
+        page.WaitFor("Array.from(document.querySelectorAll('[data-experiment-scope] [role=status]')).some(el=>" +
+            "el.textContent.trim()==='当前温升数据太少，请稍后再试')", "friendly fit message before any heating data");
+        page.WaitFor("(() => {const panes=Array.from(document.querySelectorAll('[data-experiment-scope] [data-scope-pane]'));" +
+            "return panes.map(p=>p.dataset.channels.split(/\\s+/).sort().join(' ')).join('|')==='motorCmd phaseA torque|mosC motorC';})()",
+            "thermal scope keeps temperature and load in separate panes");
+        page.ClickButton("板载 NTC", false);
+        AssertExperimentScope(page, "双联", "全部", 2, ThermalChannels.Concat(new[] { "ntcC" }).ToArray());
+        page.ClickButton("板载 NTC", false);
+        AssertExperimentScope(page, "双联", "全部", 2, ThermalChannels);
+        double splitWidth = Convert.ToDouble(page.Evaluate(scopeBounds + ".width"));
+        page.WaitFor("(() => {const s=" + scopeBounds + ";const p=" + paramsBounds + ";" +
+            "return p?.width>=399&&p.width<=431&&Math.abs(p.right-s.left)<=1&&Math.abs(s.right-innerWidth)<=1;})()",
+            "full-width experiment workspace with side-by-side parameters and scope");
+
+        page.WaitFor("(() => {const b=document.querySelector('[data-experiment-scope] button[data-channel=motorC]');" +
+            "if(!b)return false;b.click();return true;})()", "toggle motor temperature channel");
+        page.ClickButton("单图", false);
+        page.ClickButton("5s", false);
+        AssertExperimentScope(page, "单图", "5s", 1, ThermalChannels.Where(ch => ch != "motorC").ToArray());
+        page.Capture(outDir, "19_experiment_scope_override.png", "试验库 · 参数双栏与手动波形设置");
+
+        page.ClickButton("收起参数", false);
+        page.WaitFor("(() => {const s=" + scopeBounds + ";const p=" + paramsBounds + ";" +
+            "return (!p||p.width===0)&&Math.abs(s.left)<=1&&Math.abs(s.right-innerWidth)<=1&&s.width>" +
+            splitWidth.ToString(CultureInfo.InvariantCulture) + ";})()", "collapsed parameters give all the width to the scope");
+        page.ClickButton("恢复包默认通道", false);
+        AssertExperimentScope(page, "双联", "全部", 2, ThermalChannels);
+        page.Capture(outDir, "20_experiment_scope_restored.png", "试验库 · 收起参数并恢复热平衡默认双轨");
+
+        page.ClickButton("全屏", false);
+        page.WaitFor("(() => {const s=" + scopeBounds + ";" +
+            "return Math.abs(s.left)<=1&&Math.abs(s.top)<=1&&Math.abs(s.right-innerWidth)<=1&&Math.abs(s.bottom-innerHeight)<=1;})()",
+            "experiment scope overlays the viewport in fullscreen");
+        page.Capture(outDir, "21_experiment_scope_fullscreen.png", "试验库 · 波形全屏");
+        page.ClickButton("分屏", false);
+        page.ClickButton("展开参数", false);
+        page.WaitFor("(" + paramsBounds + ")?.width>0", "parameters drawer expands again");
+
+        page.ClickButton("单图", false);
+        SetExperimentField(page, pack, "load-sweep");
+        AssertExperimentScope(page, "三联", "全部", 3, "targetTorque", "torque", "speed", "phaseA", "outCmdV", "outMeasV");
+        SetExperimentField(page, pack, "backlash");
+        AssertExperimentScope(page, "双联", "全部", 2, stiffness);
+        SetExperimentField(page, pack, "stiffness");
+        AssertExperimentScope(page, "双联", "全部", 2, stiffness);
+        Assert((string)page.Evaluate(globalScopeKey) == browserPrefs, "experiment scope leaves global browser preferences untouched");
+        Assert(Json.Serialize(((Dictionary<string, object>)GetJson("/api/prefs")["prefs"])["scope"]) == savedPrefs,
+            "experiment scope leaves saved workbench preferences untouched");
+        Pass("试验库四包默认波形、独立手调与恢复、参数收起展开和全屏");
+    }
+
+    static void AssertExperimentScope(BrowserPage page, string layout, string window, int paneCount, params string[] channels)
+    {
+        AssertExperimentTab(page, "实时波形");
+        string expected = Json.Serialize(string.Join(" ", channels.OrderBy(ch => ch, StringComparer.Ordinal)));
+        page.WaitFor("(() => {const scope=document.querySelector('[data-experiment-scope]');if(!scope)return false;" +
+            "const toggles=Array.from(scope.querySelectorAll('button[data-channel]'));" +
+            "const enabled=toggles.filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>b.dataset.channel).sort().join(' ');" +
+            "const selected=Array.from(scope.querySelectorAll('button[aria-pressed=true]:not([data-channel])')).map(b=>b.textContent.trim());" +
+            "const panes=Array.from(scope.querySelectorAll('[data-scope-pane]'));" +
+            "return toggles.length===14&&enabled===" + expected +
+            "&&selected.includes(" + Json.Serialize(layout) + ")&&selected.includes(" + Json.Serialize(window) +
+            ")&&panes.length===" + paneCount + "&&panes.every(p=>{const r=p.querySelector('.uplot canvas')?.getBoundingClientRect();" +
+            "return r?.width>0&&r.height>0;});})()", layout + " / " + window + " / " + expected);
+    }
+
+    static void AssertExperimentTab(BrowserPage page, string caption)
+    {
+        page.WaitFor("Array.from(document.querySelectorAll('[role=tab][aria-selected=true]')).some(" +
+            "tab=>tab.textContent.trim()===" + Json.Serialize(caption) + "&&tab.getClientRects().length)", caption + " tab selected");
+    }
+
+    static void VerifyThermalEquilibrium(BrowserPage page, string outDir)
+    {
+        SetExperimentField(page, "select[aria-label=试验包]", "thermal-equilibrium");
+        page.WaitFor("document.querySelector('[data-param=mode]')?.value==='fixed-current' && " +
+            "Array.from(document.querySelectorAll('details summary > strong')).filter(s=>!s.closest('details').open&&" +
+            "['热平衡判定','台架与室温','安全保护','高级整定（一般不用改）'].includes(s.textContent.trim())).length===4",
+            "thermal experiment and collapsed settings");
+        page.WaitFor("document.querySelector('[data-param=ntcRole]')?.value==='ignore' && " +
+            "document.querySelector('[data-param=slipDeg]')?.value==='0' && document.querySelector('[data-param=slipRpm]')?.value==='10' && " +
+            "document.querySelector('[data-param=mosTripC]')?.value==='93' && " +
+            "document.querySelector('[data-param=currentA][aria-label=目标相电流]')?.value==='4' && " +
+            "!document.querySelector('[data-param=targetTorqueNm],[data-param=ktNmPerA],[data-param=minRunS]," +
+            "[data-param=fastPredict],[data-param=minFitS],[data-param=ntcTripC],[data-param=targetTempC],[data-param=mosLimitC]')",
+            "fixed-current defaults and only the applicable inputs");
+        page.Evaluate("document.querySelector('[data-param=ntcRole]').closest('details').querySelector('summary').click();true");
+        SetExperimentField(page, "[data-param=ntcRole]", "monitor");
+        page.WaitFor("document.querySelector('[data-param=ntcTripC][aria-label=\"板载 NTC 保护温度\"]')?.value==='85'",
+            "NTC protection temperature appears for external monitoring");
+        SetExperimentField(page, "[data-param=ntcTripC]", "");
+        SetExperimentField(page, "[data-param=ntcRole]", "ambient");
+        page.WaitFor("!document.querySelector('[data-param=ntcTripC]')", "ambient sensing hides the NTC protection temperature");
+        SetExperimentField(page, "[data-param=ntcRole]", "ignore");
+        page.Evaluate("document.querySelector('[data-param=ntcRole]').closest('details').querySelector('summary').click();true");
+        page.ClickButton("按当前装夹填入建议值", false);
+        page.WaitFor("document.querySelector('[data-param=currentA]')?.value==='8.8'", "rated stall phase-current suggestion");
+        SetExperimentField(page, "[data-param=sample]", "GUI-Thermal");
+        SetExperimentField(page, "[data-param=currentA]", "4");
+        page.ClickButton("预检参数", false);
+        page.WaitFor("document.body.innerText.includes('预检通过')", "thermal preflight against virtual board readback");
+        page.WaitFor("Array.from(document.querySelectorAll('[data-primary] [data-param]')).every(e=>{const r=e.getBoundingClientRect();" +
+            "const s=e.closest('section').getBoundingClientRect();return r.left>=s.left && r.right<=s.right && r.right<=innerWidth;})",
+            "thermal form controls fit the panel");
+        page.Evaluate("document.querySelector('select[aria-label=试验包]').parentElement.scrollIntoView({block:'start'});true");
+        page.AssertLayout();
+        page.Capture(outDir, "15_thermal_setup.png", "堵转热平衡 · 额定参数导入、恒流设定与预检");
+        VerifyThermalLive(page, outDir);
+        VerifyThermalReport(page, outDir, "国标热平衡达标", "16_thermal_fixed.png", "恒流测定 · 国标热平衡报告",
+            new[] { "FixedCurrent" });
+        VerifyThermalFitAfterStop(page, outDir);
+        Pass("堵转热平衡模式 A · 试验包、额定参数建议、可编辑设置、恒流闭环、停止确认和报告导出");
+
+        SetExperimentField(page, "[data-param=currentA]", "");
+        SetExperimentField(page, "[data-param=mode]", "target-temp");
+        page.WaitFor("document.querySelector('[data-param=startCurrentA]')?.value==='8.8' && " +
+            "document.querySelector('[data-param=maxCurrentA]')?.value==='8.8' && " +
+            "document.querySelector('[data-param=mosLimitC]')?.value==='90' && document.querySelector('[data-param=verifyS]')?.value==='1800' && " +
+            "document.querySelector('[data-param=approachMarginC][aria-label=\"提前切入控温温差\"]')?.value==='12' && " +
+            "!document.querySelector('[data-param=currentA],[data-param=settleProbeS],[data-param=probeFitS]')",
+            "target-temperature defaults and the fixture's rated current suggestions");
+        SetExperimentField(page, "[data-param=startCurrentA]", "5");
+        SetExperimentField(page, "[data-param=maxCurrentA]", "8");
+        // The virtual motor settles below 95 °C when its MOS regulates at 85 °C.
+        SetExperimentField(page, "[data-param=mosLimitC]", "85");
+        page.ClickButton("预检参数", false);
+        page.WaitFor("document.body.innerText.includes('预检通过')", "target-temperature thermal preflight");
+        VerifyThermalTargetLive(page, outDir);
+        string report = VerifyThermalReport(page, outDir, "目标温度热平衡达标", "17_thermal_target.png", "目标温度寻优 · 恒流复核报告",
+            new[] { "PreHeat", "SeekCurrent", "VerifyHold" });
+        Assert(report.Contains("驱动 MOS 限温主导热平衡"),
+            "target-temperature report identifies MOS as the limiting channel");
+        Assert(report.Contains("阶段分界 · 快速预热") &&
+            new[] { "控温寻流", "开环恒流复核" }.All(label => report.Contains("<title>" + label + " · ")),
+            "target-temperature report plots control phase boundaries");
+        var insideReport = (Dictionary<string, object>)page.Evaluate("(() => {const r=document.querySelector('iframe[title=运行报告]').getBoundingClientRect();" +
+            "return {x:r.left+r.width/2,y:(Math.max(r.top,0)+Math.min(r.bottom,innerHeight))/2};})()");
+        page.Command("Input.dispatchMouseEvent", new {
+            type = "mouseWheel", x = insideReport["x"], y = insideReport["y"], deltaX = 0, deltaY = 540
+        });
+        Thread.Sleep(300);
+        page.Capture(outDir, "18_thermal_chart.png", "目标温度寻优 · 温度、电流、扭矩与复核窗口曲线");
+        Pass("堵转热平衡模式 B · 预测 PI 控温寻流、MOS 主导开环恒流复核和报告导出");
+        VerifyRotaryThermal(page, outDir);
+    }
+
+    static void VerifyRotaryThermal(BrowserPage page, string outDir)
+    {
+        page.ClickButton("实时波形", false);
+        SetExperimentField(page, "[data-param=mode]", "fixed-current");
+        SetExperimentField(page, "[data-param=workMode]", "rotary");
+        string[] rotaryChannels = ThermalChannels.Concat(new[] { "speed" }).ToArray();
+        AssertExperimentScope(page, "双联", "全部", 2, rotaryChannels);
+        page.WaitFor("document.querySelector('[data-param=speedRpm]')?.value==='50' && " +
+            "document.querySelector('[data-param=loadTorqueNm]')?.value==='0' && " +
+            "document.querySelector('[data-param=rotaryCurrentLimitA]')?.value==='20' && " +
+            "!document.querySelector('[data-param=currentA],[data-param=volts],[data-param=slipRpm],[data-param=slipDeg]," +
+            "[data-param=startTorqueNm],[data-param=maxTorqueNm]')", "rotary mode A only shows applicable inputs");
+        page.Evaluate("document.querySelector('[data-experiment-scope] button[data-channel=speed]').click();true");
+        AssertExperimentScope(page, "双联", "全部", 2, ThermalChannels);
+        page.ClickButton("恢复包默认通道", false);
+        AssertExperimentScope(page, "双联", "全部", 2, rotaryChannels);
+        SetExperimentField(page, "[data-param=speedRpm]", "-73.5");
+        SetExperimentField(page, "[data-param=loadTorqueNm]", "5");
+        page.ClickButton("预检参数", false);
+        page.WaitFor("document.body.innerText.includes('预检通过')", "negative rotary speed and closed-loop load pass preflight");
+        page.AssertLayout();
+        page.Capture(outDir, "28_thermal_rotary_setup.png", "恒速转动带载 · 反转、闭环扭矩及默认转速波形");
+        string fixedReport = VerifyThermalReport(page, outDir, "国标热平衡达标", "29_thermal_rotary_fixed.png",
+            "恒速转动模式 A · 反转恒载热平衡报告", new[] { "FixedCurrent" });
+        Assert(fixedReport.Contains("<title>恒速 -73.5 rpm 带载") && fixedReport.Contains("<title>给定负载</title>"),
+            "mode A rotary report carries signed speed and torque trace");
+
+        SetExperimentField(page, "[data-param=mode]", "target-temp");
+        SetExperimentField(page, "[data-param=speedRpm]", "50");
+        SetExperimentField(page, "[data-param=mosLimitC]", "90");
+        page.WaitFor("document.querySelector('[data-param=startTorqueNm]')?.value==='5' && " +
+            "document.querySelector('[data-param=maxTorqueNm]')?.value==='15' && " +
+            "!document.querySelector('[data-param=loadTorqueNm],[data-param=startCurrentA],[data-param=maxCurrentA]')",
+            "rotary mode B shows torque-seeking inputs");
+        page.ClickButton("预检参数", false);
+        page.WaitFor("document.body.innerText.includes('预检通过')", "rotary torque seeking passes preflight");
+        string targetReport = VerifyThermalReport(page, outDir, "目标温度热平衡达标", "30_thermal_rotary_target.png",
+            "恒速转动模式 B · 50 rpm 最大持续转动扭矩与恒载复核", new[] { "PreHeat", "SeekCurrent", "VerifyHold" });
+        Assert(targetReport.Contains("<title>恒速 50 rpm 带载") && targetReport.Contains("最大持续转动扭矩") &&
+            targetReport.Contains("对应实测相电流") && targetReport.Contains("恒载复核"), "rotary mode B report labels the sustained load");
+
+        page.ClickButton("实时波形", false);
+        SetExperimentField(page, "[data-param=workMode]", "stall");
+        AssertExperimentScope(page, "双联", "全部", 2, ThermalChannels);
+        page.WaitFor("document.querySelector('[data-param=startCurrentA]')?.value==='5' && " +
+            "document.querySelector('[data-param=volts]') && " +
+            "!document.querySelector('[data-param=speedRpm],[data-param=startTorqueNm],[data-param=maxTorqueNm]," +
+            "[data-param=rotaryCurrentLimitA]')", "switching back restores the minimal stalled-motor form");
+        Pass("恒速转动带载模式 A/B · 工况参数切换、转速通道联动、反转负载、50 rpm 寻优及报告导出");
+    }
+
+    static void SetExperimentField(BrowserPage page, string selector, string value)
+    {
+        string find = "document.querySelector(" + Json.Serialize(selector) + ")";
+        string encoded = Json.Serialize(value);
+        page.WaitFor("(() => {const e=" + find + "; if(!e||e.matches(':disabled')||" +
+            "(e.tagName==='SELECT'&&!Array.from(e.options).some(o=>o.value===" + encoded + ")))return false;" +
+            "Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),'value').set.call(e," + encoded + ");" +
+            "e.dispatchEvent(new Event(e.tagName==='SELECT'?'change':'input',{bubbles:true})); return true;})()", "editable " + selector);
+        page.WaitFor(find + "?.value===" + encoded, selector + " retains edited value");
+    }
+
+    static void StartLivePreview(BrowserPage page, string packageId, string caption, string timing = "guiRealtime")
+    {
+        // Pace selected previews so the WebView can observe the run before it finishes.
+        page.Evaluate("window.mwbPreviewFetch = window.fetch; window.fetch = (url, init) => {" +
+            " if(url==='/api/experiments/start' && init?.method==='POST') {" +
+            "   const body=JSON.parse(init.body);" +
+            "   if (body.id===" + Json.Serialize(packageId) + " && body.simulate===true) {" +
+            "     init={...init,body:JSON.stringify({...body,[" + Json.Serialize(timing) + "]:true})};" +
+            "   }" +
+            " }" +
+            " return window.mwbPreviewFetch(url,init);" +
+            "};true");
+        try { page.ClickButton(caption, false); }
+        finally { page.Evaluate("window.fetch=window.mwbPreviewFetch; delete window.mwbPreviewFetch; true"); }
+    }
+
+    static void VerifyThermalLive(BrowserPage page, string outDir)
+    {
+        SetExperimentField(page, "[data-param=currentA]", "8");
+        page.ClickButton("预检参数", false);
+        page.WaitFor("document.body.innerText.includes('预检通过')", "thermal live preflight on the virtual board");
+        StartLivePreview(page, "thermal-equilibrium", "开始演练");
+        AssertExperimentScope(page, "双联", "全部", 2, ThermalChannels);
+        page.WaitFor("document.querySelector('dl[aria-label=实时遥测]')?.innerText.includes('恒流升温与判稳') && " +
+            "Array.from(document.querySelectorAll('button')).some(b=>b.getClientRects().length&&b.textContent.trim()==='停止试验')",
+            "thermal live readings in the fixed-current phase", 15000);
+        page.WaitFor("/^-?[0-9]+\\.[0-9]+ °C$/.test(document.querySelector('[data-thermal-mos]')?.textContent.trim()) && " +
+            "/^-?[0-9]+\\.[0-9]+ °C\\/h$/.test(document.querySelector('[data-thermal-slope]')?.textContent.trim())",
+            "numeric MOS temperature and live coil temperature slope", 15000);
+        page.Capture(outDir, "22_experiment_thermal_live.png", "堵转热平衡 · 恒流运行中的负载与温度波形");
+        page.WaitFor("Number(" + ThermalPlot + "?.dataset.xMax)>=45", "both heating curves past the startup ramp", 55000);
+        double liveEnd = Convert.ToDouble(page.Evaluate("Number(" + ThermalPlot + ".dataset.xMax)"));
+        AssertThermalFit(page, liveEnd);
+        page.Capture(outDir, "23_experiment_thermal_fit.png", "运行中拟合预测 · 线圈与驱动 MOS 温升外推和预计达标时刻");
+        page.ClickButton("停止试验", false);
+        WaitRunFinished(15000);
+        Assert((bool)GetJson("/api/state")["stopConfirmed"], "operator stop confirmed for the virtual H723");
+        SetExperimentField(page, "[data-param=currentA]", "4");
+    }
+
+    static void VerifyThermalTargetLive(BrowserPage page, string outDir)
+    {
+        StartLivePreview(page, "thermal-equilibrium", "开始演练", "guiPaced");
+        string stage = ThermalTelemetry + "?.firstElementChild?.querySelector('dd')?.textContent.trim()";
+        page.WaitFor(stage + "==='快速预热' && !" + ThermalFitResult,
+            "mode B preheat without a prediction overlay", 15000);
+        AssertExperimentScope(page, "双联", "全部", 2, ThermalChannels);
+        string seeking = stage + "==='控温寻流'";
+        page.WaitFor(seeking + " && " + DualThermalForecast("SeekCurrent"),
+            "mode B automatically displays coil and MOS projections and targets during current seeking", 45000);
+
+        string anchor = "Number(" + ThermalFitResult + "?.dataset.thermalFitAnchor)";
+        double firstAnchor = Convert.ToDouble(page.Evaluate(anchor));
+        double unzoomedEnd = ZoomThermalPlot(page, .2);
+        page.WaitFor("Number(" + ThermalPlot + "?.dataset.xMax)<" + unzoomedEnd.ToString(CultureInfo.InvariantCulture),
+            "manual zoom during mode B live fitting");
+        string viewport = "(() => {const p=" + ThermalPlot + "?.dataset;" +
+            "return p && [p.xMin,p.xMax,p.yMin,p.yMax].join(' / ');})()";
+        string zoomed = (string)page.Evaluate(viewport);
+        double previousAnchor = firstAnchor;
+        for (int update = 0; update < 2; update++)
+        {
+            page.WaitFor(seeking + " && " + DualThermalForecast("SeekCurrent") + " && " + anchor + ">" +
+                previousAnchor.ToString(CultureInfo.InvariantCulture), "next fit of new current-seeking samples", 12000);
+            previousAnchor = Convert.ToDouble(page.Evaluate(anchor));
+        }
+        Assert(object.Equals(page.Evaluate(viewport), zoomed), "mode B fit refresh preserves the manually zoomed axes");
+
+        page.AssertLayout();
+        page.Capture(outDir, "27_thermal_seek_live_fit.png", "模式 B · 控温寻流期间刷新双路拟合并保留手动缩放");
+
+        page.ClickButton("取消拟合", false);
+        string elapsed = "Number.parseFloat(" + ThermalTelemetry + "?.children[1]?.querySelector('dd')?.textContent)";
+        double cancelledAt = Convert.ToDouble(page.Evaluate(elapsed));
+        page.WaitFor(seeking + " && " + elapsed + ">=" +
+            (cancelledAt + 12).ToString(CultureInfo.InvariantCulture) + " && !" + ThermalFitResult +
+            " && !" + ThermalPlot + "?.hasAttribute('data-thermal-fit')",
+            "mode B stays cancelled as more samples arrive", 8000);
+        page.ClickButton("拟合预测", false);
+        page.WaitFor(DualThermalForecast("SeekCurrent"), "mode B resumes the prediction when requested");
+        page.ClickButton("停止试验", false);
+        WaitRunFinished(15000);
+        Assert((bool)GetJson("/api/state")["stopConfirmed"], "mode B live preview confirms operator stop");
+        page.WaitFor("document.querySelector('iframe[title=运行报告]')?.srcdoc.includes('aborted_cancelled') && " +
+            "document.querySelector('a[download][href=\"/api/experiments/report\"]')!=null", "operator stop opens the downloadable partial report");
+        Pass("堵转热平衡模式 B 实时波形 · 控温时自动打开并刷新双路拟合、目标参考线、缩放保持和手动取消");
+    }
+
+    static string VerifyThermalReport(BrowserPage page, string outDir, string conclusion, string screenshot, string caption,
+        string[] stages)
+    {
+        page.ClickButton("开始演练", false);
+        page.WaitFor("document.querySelector('iframe[title=运行报告]')?.srcdoc.includes(" + Json.Serialize(conclusion) +
+            ")===true", conclusion, 40000);
+        var state = GetJson("/api/state");
+        Assert((bool)state["stopConfirmed"] && string.IsNullOrEmpty((string)state["lastError"]), "thermal run confirms stop");
+        string folder = (string)state["archivePath"];
+        var rows = File.ReadLines(Path.Combine(folder, "measurement.csv")).Select(row => row.Split(',')).ToArray();
+        var actualStages = rows.Skip(1).Select(row => row[1]).Distinct().ToArray();
+        Assert(stages.SequenceEqual(actualStages.Where(s => s != "Lock")),
+            "thermal stages " + string.Join(", ", actualStages));
+        int coil = Array.IndexOf(rows[0], "coil_c"), mos = Array.IndexOf(rows[0], "mos_c");
+        Assert(coil >= 0 && mos >= 0 && rows.Skip(1).Any(row => row[mos].Length > 0 && row[mos] != row[coil]),
+            "thermal measurement CSV records independent coil and MOS readings");
+        page.WaitFor("document.querySelector('a[download][href=\"/api/experiments/report\"]')!=null", "thermal report download link");
+        string report = GetText("/api/experiments/report");
+        Assert(report.Contains(conclusion) && report.Contains("<svg") && report.Contains("<title>驱动 MOS</title>") &&
+            report.Contains("实测平衡 MOS 温度"), "thermal HTML download contains independent MOS trace and equilibrium reading");
+        File.WriteAllText(Path.Combine(outDir, Path.ChangeExtension(screenshot, ".html")), report, Encoding.UTF8);
+        page.Evaluate("document.querySelector('iframe[title=运行报告]').scrollIntoView({block:'start'});true");
+        Thread.Sleep(250);
+        page.AssertLayout();
+        page.Capture(outDir, screenshot, caption);
+        return report;
+    }
+
+    static void AssertThermalFit(BrowserPage page, double measuredEnd)
+    {
+        page.ClickButton("拟合预测", false);
+        page.WaitFor(DualThermalForecast() + " && Number(" + ThermalPlot + "?.dataset.xMax)>" +
+            measuredEnd.ToString(CultureInfo.InvariantCulture),
+            "coil and MOS forecasts share the extended uPlot X axis and fit in the summary strip");
+    }
+
+    static string DualThermalForecast(string phase = null)
+    {
+        string stageFit = phase == null ? "" : " && r.dataset.thermalFitPhase===" + Json.Serialize(phase) +
+            " && p.closest('[data-scope-pane]').dataset.thermalTargets==='motorC mosC'";
+        return "(() => {const p=" + ThermalPlot + ",r=" + ThermalFitResult + ";" +
+            "return Boolean(p?.dataset.thermalFit==='motorC mosC'" +
+            " && /线圈预计 [0-9.]+ °C \\(R² -?[0-9.]+\\)/.test(r?.textContent) && " +
+            "/MOS 预计 [0-9.]+ °C \\(R² -?[0-9.]+\\)/.test(r.textContent) && " +
+            "r.textContent.includes('预计达标') && r.scrollWidth<=r.clientWidth" + stageFit + ");})()";
+    }
+
+    static double ZoomThermalPlot(BrowserPage page, double anchorFraction = .5)
+    {
+        return Convert.ToDouble(page.Evaluate("(() => {const plot=" + ThermalPlot +
+            ",target=plot.querySelector('.u-over'),r=target.getBoundingClientRect(),xMax=Number(plot.dataset.xMax);" +
+            "target.dispatchEvent(new WheelEvent('wheel',{bubbles:true,cancelable:true,deltaY:-120," +
+            "clientX:r.left+r.width*" + anchorFraction.ToString(CultureInfo.InvariantCulture) +
+            ",clientY:r.top+r.height/2}));return xMax;})()"));
+    }
+
+    static void VerifyThermalFitAfterStop(BrowserPage page, string outDir)
+    {
+        page.ClickButton("实时波形", false);
+        page.Command("Emulation.setDeviceMetricsOverride", new { width = 1280, height = 800, deviceScaleFactor = 1, mobile = false });
+        try
+        {
+            page.WaitFor("innerWidth===1280 && (() => {const dl=document.querySelector('dl[aria-label=实时遥测]');" +
+                "const fields=Array.from(dl?.children||[]);return fields.length>=6 && " +
+                "fields.every(el=>el.offsetTop===fields[0].offsetTop && Array.from(el.children).every(cell=>cell.scrollWidth<=cell.clientWidth+1));})()",
+                "one row of unclipped thermal telemetry at 1280 px");
+            page.WaitFor("Array.from(document.querySelectorAll('header button')).some(b=>b.textContent.trim()==='急停' && " +
+                "b.getBoundingClientRect().right<=innerWidth && b.getBoundingClientRect().width>0)", "emergency stop visible at 1280 px");
+            AssertExperimentScope(page, "双联", "全部", 2, ThermalChannels);
+            if (object.Equals(page.Evaluate("!!document.querySelector('[data-thermal-fit-result]')"), true))
+                page.ClickButton("取消拟合", false);
+            page.WaitFor("Number(" + ThermalPlot + "?.dataset.xMax)>=1800 && !" + ThermalPlot + "?.hasAttribute('data-thermal-fit')",
+                "stopped thermal run retains the measured trace");
+            double measuredStart = Convert.ToDouble(page.Evaluate("Number(" + ThermalPlot + ".dataset.xMin)"));
+            double measuredEnd = Convert.ToDouble(page.Evaluate("Number(" + ThermalPlot + ".dataset.xMax)"));
+            AssertThermalFit(page, measuredEnd);
+            page.Capture(outDir, "25_experiment_thermal_fit_after_stop.png", "停机后拟合预测 · 全部实测温升及平衡参考线");
+            double predictedEnd = ZoomThermalPlot(page);
+            page.WaitFor("Number(" + ThermalPlot + "?.dataset.xMax)<" + predictedEnd.ToString(CultureInfo.InvariantCulture),
+                "manual zoom of the fitted temperature pane");
+            page.ClickButton("取消拟合", false);
+            page.WaitFor("!document.querySelector('[data-thermal-fit-result]') && !" + ThermalPlot + "?.hasAttribute('data-thermal-fit') && " +
+                "Math.abs(Number(" + ThermalPlot + "?.dataset.xMin)-" +
+                measuredStart.ToString(CultureInfo.InvariantCulture) + ")<0.01 && " +
+                "Math.abs(Number(" + ThermalPlot + "?.dataset.xMax)-" +
+                measuredEnd.ToString(CultureInfo.InvariantCulture) + ")<0.01",
+                "cancel removes the fit overlay and restores the measured uPlot X axis");
+            page.Capture(outDir, "24_experiment_thermal_fit_cleared.png", "取消拟合 · 恢复实测时间轴");
+        }
+        finally { page.Command("Emulation.clearDeviceMetricsOverride", null); }
+        Pass("热平衡实时遥测 · 驱动 MOS、温升斜率、NTC 默认关闭、运行中和停机后拟合、取消后恢复时间轴");
     }
 
     static void VerifyAutoLoad(BrowserPage page, string outDir)
@@ -440,11 +860,13 @@ internal static class GuiRunner
                    SampleNumber(saved, "motorLimitMa") == SampleNumber(parameters, "motorLimitMa"), "other protection fields retained");
             PostJson("/api/params", SafetyWrite(baseline, new { ntcTripC = oldThreshold }));
             page.ClickButton("标定向导", false);
+            page.WaitFor("document.body.innerText.includes('板卡实读 · 3 位')", "initial calibration readback settled");
             page.ClickButton("2 位 (0.01)", false);
             page.ClickButton("将小数位与方向写入板卡 Flash",false);
             page.WaitFor("document.body.innerText.includes('DYN-200 小数位已设为 2 位并写入 Flash')", "calibration parameter uses the same board identity guard");
             var calibrationParams = (Dictionary<string, object>)GetJson("/api/params")["params"];
             Assert(SampleNumber(calibrationParams, "dynDecimals") == 2, "calibration wizard retained parameter write");
+            page.WaitFor("document.body.innerText.includes('板卡实读 · 2 位')", "updated calibration readback settled");
             page.ClickButton("3 位 (0.001)", false);
             page.ClickButton("将小数位与方向写入板卡 Flash",false);
             page.WaitFor("document.body.innerText.includes('DYN-200 小数位已设为 3 位并写入 Flash')", "virtual torque decimals restored");
@@ -726,7 +1148,7 @@ internal static class GuiRunner
         public void ClickButton(string caption, bool prefix)
         {
             string match = prefix ? ".startsWith(" + Json.Serialize(caption) + ")" : " === " + Json.Serialize(caption);
-            WaitFor("(() => { const button = Array.from(document.querySelectorAll('button')).find(el => el.textContent.trim()" + match +
+            WaitFor("(() => { const button = Array.from(document.querySelectorAll('button')).find(el => el.getClientRects().length && el.textContent.trim()" + match +
                 "); if (!button || button.matches(':disabled')) return false; button.click(); return true; })()", "enabled button " + caption);
         }
 

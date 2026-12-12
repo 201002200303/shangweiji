@@ -6,6 +6,11 @@
   "description": "固定转速，依次切换各个负载目标。每个点保持指定时长，在末段窗口检查转速与扭矩，未稳定的点单独标记。仅统计运行工况，不计算效率。",
   "operation": "plan",
   "analysis": "segments",
+  "scope": {
+    "layout": "triple",
+    "windowS": 0,
+    "channels": [ "targetTorque", "torque", "speed", "phaseA", "outCmdV", "outMeasV" ]
+  },
   "parameters": [
     [ "speed", "电机转速", "rpm", 30 ],
     [ "current", "电机限流", "A", 2 ],

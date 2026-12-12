@@ -369,10 +369,12 @@ namespace MotorWorkbench
                 MotorAgeMs = Age(motorSeen, motorAt), TorqueAgeMs = Age(torqueSeen, torqueAt),
                 DacAgeMs = 0, PowerAgeMs = 0, NtcAgeMs = 0, SpeedMilliRpm = measuredSpeed, TorqueMilliNm = measuredTorque,
                 DacCommandMilliV = dac, DacMeasuredMilliV = DacMismatch ? (ushort)5000 : dac,
-                BusMilliV = PowerOk ? 48000u : 0u, MotorCentiC = 2500, NtcCentiC = Overtemperature ? (short)9500 : (short)2500
+                BusMilliV = PowerOk ? 48000u : 0u, MotorCentiC = MotorTemperature, NtcCentiC = NtcTemperature
             };
             sample.AngleAgeMs = Age(motorSeen, motorAt);
             sample.AngleMilliDegrees = (int)Math.Round(liveAngle);
+            sample.HasDriveTemp = driveTelemetry && motorSeen && MotorFeedbackEnabled;
+            sample.DriveCentiC = DriveTemperature;
             sample.MotorCurrentMilliA = InjectedCurrentMilliA ?? liveCurrent;
             sample.BusCurrentMilliA = Math.Abs(sample.MotorCurrentMilliA) / 2;
             Send(new BoardTelemetry { BootId = BootId, RunId = RunId, IsPosition = livePeriod != 0,

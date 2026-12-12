@@ -7,6 +7,11 @@
   "ratedFraction": 0.03,
   "operation": "signed-triangle",
   "analysis": "script:analyze.py",
+  "scope": {
+    "layout": "dual",
+    "windowS": 0,
+    "channels": [ "targetTorque", "torque", "angle", "phaseA" ]
+  },
   "parameters": [
     [ "sample", "样品编号", "", "" ],
     [ "port", "辅助编码器串口（可选）", "", "" ],

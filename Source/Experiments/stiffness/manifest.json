@@ -6,6 +6,11 @@
   "description": "测量加载时减速器两端的相对扭转，分别计算正向和负向刚度。",
   "operation": "signed-triangle",
   "analysis": "torsion-ols-v1",
+  "scope": {
+    "layout": "dual",
+    "windowS": 0,
+    "channels": [ "targetTorque", "torque", "angle", "phaseA" ]
+  },
   "parameters": [
     [ "sample", "样品编号", "", "" ],
     [ "port", "辅助编码器串口（可选）", "", "" ],

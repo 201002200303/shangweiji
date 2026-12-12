@@ -347,14 +347,14 @@ export const TrialWorkspace: React.FC<Props> = ({
 
         <div className="px-3.5 flex flex-col justify-center min-w-0" style={{ borderColor: 'var(--hairline)' }}>
           <div className="flex items-center justify-between text-[10.5px] whitespace-nowrap" style={{ color: 'var(--muted)' }}>
-            <span>温度 / 状态</span>
+            <span>NTC {fmtNum(latest?.ntcC, 1)}°</span>
             <span className="tabular font-medium" style={{ color: latest?.fault && latest.fault !== 'None' ? '#ef4444' : '#10b981' }}>
               {latest?.fault && latest.fault !== 'None' ? latest.fault : stageLabel}
             </span>
           </div>
-          <div className="flex items-baseline gap-2 tabular text-[13px] font-semibold whitespace-nowrap">
-            <span>NTC {fmtNum(latest?.ntcC, 1)}°</span>
-            <span className="ml-auto text-[11px] font-normal" style={{ color: 'var(--muted)' }}>电机 {fmtNum(latest?.motorC, 1)}°</span>
+          <div className="flex items-baseline justify-between gap-1 tabular text-[11px] font-semibold whitespace-nowrap">
+            <span>线圈 {fmtNum(latest?.motorC, 1)}°</span>
+            <span>MOS {fmtNum(latest?.mosC, 1)}°</span>
           </div>
         </div>
       </div>

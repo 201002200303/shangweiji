@@ -15,8 +15,17 @@ namespace MotorWorkbench
             {
                 case "plan": run=new ModernTrialExecutor(RecipeExpansion.Expand(input,simulate),true); break;
                 case "signed-triangle": run=new TorqueCycleRun(input,simulate); break;
+                case "thermal-equilibrium": run=new ThermalEquilibriumRun(input,simulate); break;
                 default: throw new ArgumentException("不支持的试验动作 · "+input.Definition.operation);
             }
+#if MWB_GUI_ACCEPTANCE
+            // Use the real-time clock when exercising live controls in WebView2.
+            if (run.Preview && ModernRequest.Bool(request,"guiRealtime",false))
+                run.Accelerate=false;
+            // Keep thermally accelerated previews observable in WebView2.
+            if (run.Preview && run is ThermalEquilibriumRun && ModernRequest.Bool(request,"guiPaced",false))
+                ((ThermalEquilibriumRun)run).PaceGuiSamples=true;
+#endif
             run.Package=input.Definition;
             return run;
         }

@@ -86,7 +86,7 @@ namespace MotorWorkbench
             {
                 var legacy = session.QueryFeatures();
                 if ((legacy.Capabilities & 32) == 0) throw new IOException("板卡未声明流式模式，主通道需要 H723 v2.3 或更高版本。");
-                Features = session.QueryFeatures(true);
+                Features = session.QueryFeatures(legacy.SupportsDriveTemp ? BoardFeatures.DriveTempRequest : BoardFeatures.ExtendedRequest);
                 if (PeriodMs < 1 || PeriodMs >= BoardProtocol.HeartbeatTimeoutMs || Features.ModeMask == 0)
                     throw new IOException("板卡报告的指令周期或控制模式无效。");
             }

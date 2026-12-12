@@ -149,7 +149,10 @@ namespace MotorWorkbench
             });
         }
 
-        public static BoardFrame Request(ushort seq) { return new BoardFrame(seq, BoardMessage.GetCaps, new byte[0]); }
+        public static BoardFrame Request(ushort seq, bool extended = false)
+        {
+            return new BoardFrame(seq, BoardMessage.GetCaps, extended ? new byte[] { 1 } : new byte[0]);
+        }
     }
 
     internal struct BoardHeartbeat
@@ -184,6 +187,8 @@ namespace MotorWorkbench
         public uint CurveMs, TargetMilliNm;
         public ushort AngleAgeMs;
         public int AngleMilliDegrees;
+        public bool HasDriveTemp;
+        public short DriveCentiC;
 
         public void Write(BinaryWriter w)
         {
@@ -227,6 +232,7 @@ namespace MotorWorkbench
                 {
                     w.Write(Samples[0].AngleAgeMs);
                     w.Write(Samples[0].AngleMilliDegrees);
+                    if (Samples[0].HasDriveTemp) w.Write(Samples[0].DriveCentiC);
                 }
             }));
         }
@@ -242,7 +248,8 @@ namespace MotorWorkbench
             int maximum = frame.Message == BoardMessage.EventAlarm || position ? 1 : curve ? 4 : MaxSamples;
             if (count < 1 || count > maximum)
                 throw new InvalidDataException("Invalid telemetry sample count.");
-            int sampleSize = BoardSample.Size + (curve ? 9 : position ? 6 : 0);
+            bool driveTemp = position && frame.Payload.Length == 9 + BoardSample.Size + 8;
+            int sampleSize = BoardSample.Size + (curve ? 9 : position ? (driveTemp ? 8 : 6) : 0);
             return BoardProtocol.Read(frame, frame.Message, 9 + count * sampleSize, r => {
                 var batch = new BoardTelemetry
                 {
@@ -266,6 +273,8 @@ namespace MotorWorkbench
                     {
                         sample.AngleAgeMs = r.ReadUInt16();
                         sample.AngleMilliDegrees = r.ReadInt32();
+                        sample.HasDriveTemp = driveTemp;
+                        if (driveTemp) sample.DriveCentiC = r.ReadInt16();
                     }
                     batch.Samples[i] = sample;
                 }
@@ -276,9 +285,12 @@ namespace MotorWorkbench
 
     internal struct BoardFeatures
     {
+        public const uint DriveTempCapability = 64;
+        public const byte ExtendedRequest = 1, DriveTempRequest = 2;
         public uint BootId, Capabilities;
         public byte BoardType, Flags, Major, Minor, Patch;
         public ushort ModeMask, PeriodMs;
+        public bool SupportsDriveTemp { get { return (Capabilities & DriveTempCapability) != 0; } }
         public bool SupportsCurve { get { return (Capabilities & 1) != 0; } }
         public bool SupportsOfflineRecipe { get { return (Capabilities & 2) != 0; } }
         public bool SupportsLiveStream { get { return (Capabilities & 4) != 0; } }

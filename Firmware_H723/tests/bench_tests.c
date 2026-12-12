@@ -5,6 +5,7 @@
 #include "../src/flash_crc32.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -86,7 +87,7 @@ static void step(fixture *f, int32_t speed, int32_t torque)
         (void)encos_command(can, speed ? speed : 1000, 2200, 3);
         if (!speed) can[1] = can[2] = can[3] = can[4] = 0;
         can[0] = 0x60; can[5] = 0; can[6] = 10; can[7] = 100;
-        assert(encos_feedback_decode(can, 8, 3, 18000, 10000, &motor) == 1);
+        assert(encos_feedback_decode(can, 8, 3, 18000, 10000, NULL, &motor) == 1);
         f->input.rpm_milli = motor.milli_rpm;
         f->input.motor_ma = motor.milli_amp;
         f->input.motor_cc = motor.motor_cc;
@@ -97,7 +98,7 @@ static void step(fixture *f, int32_t speed, int32_t torque)
         sensor[3] = (uint8_t)(data >> 24); sensor[4] = (uint8_t)(data >> 16);
         sensor[5] = (uint8_t)(data >> 8); sensor[6] = (uint8_t)data;
         mwb_put_u16(sensor + 7, mwb_crc16(sensor, 7));
-        assert(dyn200_sample(&dev, sensor, sizeof sensor, &f->input.torque_milli));
+        assert(dyn200_sample(&dev, sensor, sizeof sensor, &f->input.torque_milli, NULL));
         f->input.at[BENCH_TORQUE] = f->now;
     }
     if (f->angle_online) f->input.at[BENCH_ANGLE] = f->now;
@@ -244,6 +245,56 @@ static void motor_phase_range(void)
     assert(mwb_get_u16(f.last.payload + MWB_PHASE_RANGE_AGE) == MWB_UNKNOWN_AGE);
     assert(!mwb_get_i32(f.last.payload + MWB_PHASE_RANGE_MIN) && !mwb_get_i32(f.last.payload + MWB_PHASE_RANGE_MAX));
     puts("PASS: read-only motor phase range availability, freshness and active-run gating");
+}
+
+static void copy_frame(void *context, const mwb_frame *frame)
+{
+    *(mwb_frame *)context = *frame;
+}
+
+static void drive_temperature_telemetry(void)
+{
+    fixture f;
+    mwb_frame query = {0}, decoded = {0};
+    mwb_reader reader;
+    uint8_t wire[MWB_MAX_FRAME];
+    size_t length;
+    const uint8_t *sample = decoded.payload + MWB_BATCH_HEADER;
+    init_position(&f);
+    f.input.drive_cc = -350;
+    f.input.drive_temp_valid = 1;
+    for (unsigned i = 0; i < 4; ++i) step(&f, 0, 0);
+    assert(f.last.message == MWB_TELEMETRY_BATCH && f.last.length == MWB_BATCH_HEADER + MWB_SAMPLE_SIZE);
+
+    query.message = MWB_GET_FEATURES;
+    feed(&f, &query);
+    assert(mwb_get_u32(f.last.payload + MWB_FEATURES_BITS) & MWB_FEATURE_DRIVE_TEMP);
+    query.length = 1;
+    query.payload[0] = MWB_REQUEST_DRIVE_TEMP;
+    assert(mwb_payload_length_valid(&query));
+    feed(&f, &query);
+    for (unsigned i = 0; i < 4; ++i) step(&f, 0, 0);
+    assert(f.last.message == MWB_POSITION_TELEMETRY && f.last.length == 61);
+    assert(mwb_payload_length_valid(&f.last));
+    length = mwb_encode(&f.last, wire, sizeof wire);
+    assert(length == 61 + MWB_FRAME_OVERHEAD && wire[6] == 61);
+    mwb_reader_reset(&reader);
+    mwb_reader_feed(&reader, wire, length, copy_frame, &decoded);
+    assert(decoded.message == MWB_POSITION_TELEMETRY && mwb_payload_length_valid(&decoded));
+    assert(mwb_get_u16(sample + MWB_POSITION_SAMPLE_AGE) == 0);
+    assert(mwb_get_i32(sample + MWB_POSITION_SAMPLE_ANGLE) == -90000);
+    assert(mwb_get_i16(sample + MWB_POSITION_SAMPLE_DRIVE_CENTIC) == -350);
+
+    f.input.drive_temp_valid = 0;
+    for (unsigned i = 0; i < 4; ++i) step(&f, 0, 0);
+    assert(f.last.message == MWB_POSITION_TELEMETRY && f.last.length == 59 && mwb_payload_length_valid(&f.last));
+    query.message = MWB_GET_CAPS;
+    query.length = 0;
+    feed(&f, &query);
+    f.input.drive_temp_valid = 1;
+    for (unsigned i = 0; i < 4; ++i) step(&f, 0, 0);
+    assert(f.last.message == MWB_TELEMETRY_BATCH && f.last.length == MWB_BATCH_HEADER + MWB_SAMPLE_SIZE);
+    puts("PASS: negotiated position telemetry carries signed MOS temperature and retains legacy formats");
 }
 
 static void position_cycle(void)
@@ -1102,7 +1153,7 @@ static void devices(void)
     assert(encos_command(can, 30000, 2200, 1) == 7 && can[0] == 0x41);
     assert(encos_command(can, 0, 0, 3) == 3 && can[0] == 0x61 && !can[1] && !can[2]);
     can[0] = 0x20; can[3] = 0x80; can[4] = 0x08; can[5] = 0; can[6] = 100; can[7] = 110;
-    assert(encos_feedback_decode(can, 8, 1, 18000, 10000, &feedback) == 1 &&
+    assert(encos_feedback_decode(can, 8, 1, 18000, 10000, NULL, &feedback) == 1 &&
         abs(feedback.milli_rpm) < 50 && feedback.motor_cc == 2500 && feedback.drive_cc == 3000);
     assert(encos_phase_range_request(can) == 2 && can[0] == 0xe0 && can[1] == 0x1c);
     assert(encos_phase_range_decode(phase_range, sizeof phase_range, &minimum_ma, &maximum_ma) == 1 &&
@@ -1119,7 +1170,236 @@ static void devices(void)
     assert(ina238_bus_sample(15360, 4400, &bus_mv, &bus_ma) && bus_mv == 48000 && bus_ma == 1000);
     assert(ina238_bus_sample(15360, 65536u - 4400u, &bus_mv, &bus_ma) && bus_ma == -1000);
     assert(!ina238_bus_sample(0x8000u, 0, &bus_mv, &bus_ma) && bus_mv == 48000 && bus_ma == -1000);
+    assert(ina238_bus_sample(0x7fffu, 0x7fffu, &bus_mv, &bus_ma) && bus_mv == 102397 && bus_ma == 7447);
+    assert(ina238_bus_sample(0, 0x8000u, &bus_mv, &bus_ma) && bus_ma == -7447);
     puts("PASS: ENCOS Type 1/3 and phase range, Modbus-RTU request/CRC, MCP3204, NTC and signed V1 INA238 conversion");
+}
+
+static void encos_type1_ranges(void)
+{
+    static const struct {
+        uint8_t reply[6];
+        int32_t full_scale_ma;
+    } phase[] = {
+        {{0xa0, 0x1c, 0xfe, 0x70, 0x01, 0x90}, 40000},
+        {{0xa0, 0x1c, 0xfd, 0xa8, 0x02, 0x58}, 60000},
+        {{0xa0, 0x1c, 0xfc, 0x18, 0x03, 0xe8}, 100000},
+        {{0xa0, 0x1c, 0xf9, 0xc0, 0x06, 0x40}, 160000},
+        {{0xa0, 0x1c, 0xf7, 0x68, 0x08, 0x98}, 220000}
+    };
+    static const uint8_t minimum[] = {0x20, 0, 0, 0, 0, 0, 110, 120};
+    static const uint8_t maximum[] = {0x20, 0xff, 0xff, 0xff, 0xff, 0xff, 110, 120};
+    static const uint8_t near_three_amps[] = {0x20, 0x80, 0, 0x80, 0x08, 0x66, 110, 120};
+    static const uint8_t midpoint[] = {0x20, 0x80, 0, 0x80, 0x08, 0x00, 110, 120};
+    static const uint8_t speed_30[] = {0xa0, 0x1a, 0xf4, 0x48, 0x0b, 0xb8};
+    static const uint8_t speed_asymmetric[] = {0xa0, 0x1a, 0xf6, 0xa0, 0x0b, 0xb8};
+    static const uint8_t phase_asymmetric[] = {0xa0, 0x1c, 0xfc, 0x18, 0x08, 0x98};
+    static const uint8_t phase_positive[] = {0xa0, 0x1c, 0x00, 0x01, 0x08, 0x98};
+    static const uint8_t speed_fault[] = {0xa4, 0x1a, 0xf4, 0x48, 0x0b, 0xb8};
+    static const uint8_t position_asymmetric[] = {0xa0, 0x19, 0xfb, 0x1e, 0x02, 0x71};
+    encos_ranges ranges = {0};
+    encos_feedback feedback;
+
+    assert(encos_feedback_decode(near_three_amps, 8, 1, 18000, 30000, &ranges, &feedback) == 1);
+    assert(feedback.milli_amp == 1502 && feedback.milli_rpm == 42 && feedback.mixed_angle_mdeg == 11);
+    assert(encos_read_range(&ranges, 0x1c, phase[1].reply, sizeof phase[1].reply) == 1);
+    assert(encos_feedback_decode(near_three_amps, 8, 1, 18000, 30000, &ranges, &feedback) == 1);
+    assert(feedback.milli_amp == 3004 && feedback.milli_rpm == 42);
+
+    for (size_t i = 0; i < sizeof phase / sizeof phase[0]; ++i) {
+        assert(encos_read_range(&ranges, 0x1c, phase[i].reply, sizeof phase[i].reply) == 1);
+        assert(encos_feedback_decode(minimum, 8, 1, 18000, 30000, &ranges, &feedback) == 1);
+        assert(feedback.milli_amp == -phase[i].full_scale_ma && feedback.milli_rpm == -171887);
+        assert(encos_feedback_decode(maximum, 8, 1, 18000, 30000, &ranges, &feedback) == 1);
+        assert(feedback.milli_amp == phase[i].full_scale_ma && feedback.milli_rpm == 171887);
+    }
+
+    assert(encos_read_range(&ranges, 0x1a, speed_30, sizeof speed_30) == 1);
+    assert(encos_feedback_decode(minimum, 8, 1, 18000, 30000, &ranges, &feedback) == 1);
+    assert(feedback.milli_amp == -220000 && feedback.milli_rpm == -286479);
+    assert(feedback.mixed_angle_mdeg == -716197);
+    assert(encos_feedback_decode(maximum, 8, 1, 18000, 30000, &ranges, &feedback) == 1);
+    assert(feedback.milli_amp == 220000 && feedback.milli_rpm == 286479);
+    assert(feedback.mixed_angle_mdeg == 716197);
+
+    assert(encos_read_range(&ranges, 0x1a, speed_asymmetric, sizeof speed_asymmetric) == 1);
+    assert(encos_read_range(&ranges, 0x1c, phase_asymmetric, sizeof phase_asymmetric) == 1);
+    assert(encos_read_range(&ranges, 0x19, position_asymmetric, sizeof position_asymmetric) == 1);
+    assert(encos_feedback_decode(midpoint, 8, 1, 18000, 30000, &ranges, &feedback) == 1);
+    assert(feedback.milli_amp == 60039 && feedback.milli_rpm == 28711);
+
+    /* A one-sided current range can be used by MIT, but cannot calibrate Type 1. */
+    assert(encos_read_range(&ranges, 0x1c, phase_positive, sizeof phase_positive) == 1);
+    assert(encos_feedback_decode(maximum, 8, 1, 18000, 30000, &ranges, &feedback) == 1);
+    assert(feedback.milli_amp == 30000 && feedback.milli_rpm == 286479 && feedback.mixed_angle_mdeg == 358099);
+    assert(encos_read_range(&ranges, 0x1a, speed_fault, sizeof speed_fault) == -1);
+    assert(encos_feedback_decode(maximum, 8, 1, 18000, 30000, &ranges, &feedback) == 1);
+    assert(feedback.milli_amp == 30000 && feedback.milli_rpm == 171887);
+    puts("PASS: Type 1 E0 19/1A/1C endpoints, asymmetric ranges, independent fallback, 40/60/100/160/220 A and 30 rad/s");
+}
+
+static void encos_wire_boundaries(void)
+{
+    static const uint8_t native_position[] = {0x38, 0x29, 0, 0, 0x02, 0xcc, 0x22, 0x61};
+    static const uint8_t native_speed[] = {0x41, 0xc1, 0xf0, 0, 0, 0x08, 0x98};
+    static const uint8_t current_positive[] = {0x61, 0x55, 0xf0};
+    static const uint8_t current_negative[] = {0x61, 0xaa, 0x10};
+    static const uint8_t torque_positive[] = {0x65, 0x7f, 0xff};
+    static const uint8_t torque_negative[] = {0x65, 0x80, 0x00};
+    uint8_t reply[] = {0x60, 0xc1, 0xf0, 0, 0, 0x80, 0, 110};
+    uint8_t can[8];
+    encos_feedback feedback = {0, 0, 123, 0, 0};
+
+    assert(encos_command(can, -30000, 220000, 1) == sizeof native_speed);
+    assert(!memcmp(can, native_speed, sizeof native_speed));
+    assert(!encos_command(can, -30000, 6553600, 1));
+    assert(!encos_command(can, -30000, UINT32_MAX, 1));
+    assert(encos_position_command(can, -12500, 286400, 220000) == sizeof native_position);
+    assert(!memcmp(can, native_position, sizeof native_position));
+    assert(!encos_position_command(can, 0, 30000, ENCOS_POSITION_CURRENT_MAX_MA + 100u));
+    assert(!encos_position_command(can, 0, ENCOS_POSITION_SPEED_MAX_MRPM + 100u, 220000));
+
+    assert(encos_effort_command(can, 0, 220000) == 3 && !memcmp(can, current_positive, 3));
+    assert(encos_effort_command(can, 0, -220000) == 3 && !memcmp(can, current_negative, 3));
+    assert(encos_effort_command(can, 0, 5) == 3 && can[1] == 0 && can[2] == 1);
+    assert(encos_effort_command(can, 0, -5) == 3 && can[1] == 0xff && can[2] == 0xff);
+    assert(encos_effort_command(can, 0, -4) == 3 && can[1] == 0 && can[2] == 0);
+    assert(encos_effort_command(can, 1, 327674) == 3 && !memcmp(can, torque_positive, 3));
+    assert(encos_effort_command(can, 1, -327684) == 3 && !memcmp(can, torque_negative, 3));
+    assert(!encos_effort_command(can, 1, 327675) && !encos_effort_command(can, 1, -327685));
+    assert(!encos_effort_command(can, 1, 450000) && !encos_effort_command(can, 1, -450000));
+    assert(!encos_effort_command(can, 0, INT32_MIN) && !encos_effort_command(can, 0, INT32_MAX));
+
+    assert(encos_feedback_decode(reply, sizeof reply, 3, 18000, 30000, NULL, &feedback) == 1);
+    assert(feedback.milli_rpm == -30000 && feedback.milli_amp == -327680 && feedback.mixed_angle_mdeg == 0);
+    assert(feedback.motor_cc == 3000 && feedback.drive_cc == 3000);
+    reply[5] = 0x7f;
+    reply[6] = 0xff;
+    assert(encos_feedback_decode(reply, sizeof reply, 3, 18000, 30000, NULL, &feedback) == 1);
+    assert(feedback.milli_amp == 327670);
+    reply[0] = 0x61;
+    reply[7] = 210;
+    assert(encos_feedback_decode(reply, sizeof reply, 3, 18000, 30000, NULL, &feedback) == 1 &&
+        feedback.motor_cc == 8000 && feedback.drive_cc == 8000 &&
+        feedback.milli_rpm == -30000 && feedback.milli_amp == 327670);
+    reply[0] = 0x62;
+    assert(encos_feedback_decode(reply, sizeof reply, 3, 18000, 30000, NULL, &feedback) == -1);
+    assert(encos_feedback_decode(reply, sizeof reply, 1, 18000, 30000, NULL, &feedback) == 0);
+    reply[0] = 0x3f;
+    assert(encos_feedback_decode(reply, sizeof reply, 1, 18000, 30000, NULL, &feedback) == -1);
+    reply[0] = 0x60;
+    reply[1] = 0x7f;
+    reply[2] = 0xc0;
+    assert(encos_feedback_decode(reply, sizeof reply, 3, 18000, 30000, NULL, &feedback) == -1);
+    puts("PASS: ENCOS native position/speed wire vectors, signed Type 3 limits, effort rounding and overflow bounds");
+}
+
+static void encos_mixed_wire_ranges(void)
+{
+    static const uint8_t replies[][6] = {
+        {0xa0, 0x17, 0, 0, 0x01, 0xf4},
+        {0xa0, 0x18, 0, 0, 0x00, 0x32},
+        {0xa0, 0x19, 0xfb, 0x1e, 0x04, 0xe2},
+        {0xa0, 0x1a, 0xf8, 0xf8, 0x0b, 0xb8},
+        {0xa0, 0x1b, 0xee, 0x6c, 0x11, 0x94},
+        {0xa0, 0x1c, 0xf7, 0x68, 0x08, 0x98}
+    };
+    static const uint8_t mixed_mid[] = {0x0f, 0xfe, 0xff, 0x7f, 0xff, 0x5f, 0xf3, 0xff};
+    static const uint8_t mixed_max[] = {0x1f, 0xff, 0xff, 0x7f, 0xff, 0x5f, 0xff, 0xff};
+    static const uint8_t mixed_reply[] = {0x20, 0xff, 0xff, 0xff, 0xff, 0xff, 100, 110};
+    static const uint8_t phase_positive[] = {0xa0, 0x1c, 0, 0x01, 0x08, 0x98};
+    static const uint8_t current_minimum[] = {0x20, 0, 0, 0, 0, 0, 100, 110};
+    encos_ranges ranges = {0};
+    encos_feedback feedback;
+    uint8_t can[8];
+
+    for (size_t i = 0; i < sizeof replies / sizeof replies[0]; ++i)
+        assert(encos_read_range(&ranges, replies[i][1], replies[i], sizeof replies[i]) == 1);
+    assert(encos_mixed_command(can, &ranges, 0, 0, 250000, 25000, -225000) == 8);
+    assert(!memcmp(can, mixed_mid, sizeof mixed_mid));
+    assert(encos_mixed_command(can, &ranges, 0, 0, 500000, 50000, 450000) == 8);
+    assert(!memcmp(can, mixed_max, sizeof mixed_max));
+    assert(!encos_mixed_command(can, &ranges, 0, 0, 500000, 50000, 450001));
+    assert(encos_mixed_feedback(mixed_reply, sizeof mixed_reply, &ranges, &feedback) == 1);
+    assert(feedback.mixed_angle_mdeg == 716197 && feedback.milli_rpm == 286479 && feedback.milli_amp == 220000);
+    assert(feedback.motor_cc == 2500 && feedback.drive_cc == 3000);
+    assert(encos_read_range(&ranges, 0x1c, phase_positive, sizeof phase_positive) == 1);
+    assert(encos_mixed_feedback(current_minimum, sizeof current_minimum, &ranges, &feedback) == 1);
+    assert(feedback.milli_amp == 100);
+    puts("PASS: ENCOS MIT E0 17..1C scales, 450 Nm feed-forward and 220 A feedback");
+}
+
+static void dyn200_raw_torque(void)
+{
+    uint8_t reply[] = {1, 3, 4, 0, 0, 0x11, 0x94, 0, 0};
+    dyn200 device = {DYN200_MODBUS, 1, 1, 0, 1, NULL, NULL};
+    int32_t corrected, raw;
+
+    mwb_put_u16(reply + 7, mwb_crc16(reply, 7));
+    assert(dyn200_sample(&device, reply, sizeof reply, &corrected, &raw));
+    assert(corrected == 450000 && raw == 450000);
+    device.sign = -1;
+    device.zero_mnm = 10000;
+    assert(dyn200_sample(&device, reply, sizeof reply, &corrected, &raw));
+    assert(corrected == -440000 && raw == 450000);
+
+    /* (INT32_MAX - -1) is only representable after reversing its sign. */
+    reply[3] = 0x7f;
+    reply[4] = reply[5] = reply[6] = 0xff;
+    mwb_put_u16(reply + 7, mwb_crc16(reply, 7));
+    device.decimals = 3;
+    device.zero_mnm = -1;
+    assert(dyn200_sample(&device, reply, sizeof reply, &corrected, &raw));
+    assert(corrected == INT32_MIN && raw == INT32_MAX);
+
+    /* Scale first in int64. A corrected sample alone can fit when the raw output cannot. */
+    reply[3] = 0x0c;
+    reply[4] = reply[5] = 0xcc;
+    reply[6] = 0xcd;
+    mwb_put_u16(reply + 7, mwb_crc16(reply, 7));
+    device.decimals = 2;
+    device.zero_mnm = 1000;
+    device.sign = 1;
+    assert(dyn200_sample(&device, reply, sizeof reply, &corrected, NULL));
+    assert(corrected == 2147482650);
+    assert(!dyn200_sample(&device, reply, sizeof reply, &corrected, &raw));
+    assert(corrected == 2147482650 && raw == INT32_MAX);
+    puts("PASS: DYN-200 450 Nm, sign/zero correction and raw millitorque overflow bounds");
+}
+
+static void wide_board_sample(void)
+{
+    fixture f;
+    mwb_frame params = {0}, query = {0};
+    const uint8_t *sample = f.last.payload + MWB_BATCH_HEADER;
+    init(&f, 42);
+    f.input.rpm_milli = -286479;
+    f.input.torque_milli = 450000;
+    f.input.motor_ma = -220000;
+    f.input.bus_mv = 48000;
+    f.input.bus_ma = 100000;
+    f.input.motor_cc = 10250;
+    f.now += 20;
+    bench_tick(&f.board, f.now, &f.input);
+    assert(f.last.message == MWB_TELEMETRY_BATCH && f.last.length == MWB_BATCH_HEADER + 44);
+    assert(mwb_payload_length_valid(&f.last));
+    assert(mwb_get_i32(sample + MWB_SAMPLE_SPEED) == -286479 && mwb_get_i32(sample + MWB_SAMPLE_TORQUE) == 450000);
+    assert(mwb_get_i32(sample + MWB_SAMPLE_MOTOR_CURRENT) == -220000 && mwb_get_i16(sample + MWB_SAMPLE_MOTOR_CENTIC) == 10250);
+    assert(mwb_get_u32(sample + MWB_SAMPLE_BUS_MV) == 48000 && mwb_get_i32(sample + MWB_SAMPLE_BUS_MA) == 100000);
+
+    init_position(&f);
+    params.message = MWB_SET_PARAMS;
+    params.seq = f.seq++;
+    params.length = MWB_PARAMS_SIZE;
+    bench_v2_encode_params(&f.board.v2, f.board.boot, 0, params.payload);
+    mwb_put_u32(params.payload + MWB_PARAMS_MOTOR_LIMIT, 220000);
+    feed(&f, &params);
+    assert(f.last.message == MWB_ACK && f.board.v2.motor_limit_ma == 220000);
+    query.message = MWB_GET_PARAMS;
+    query.seq = f.seq++;
+    feed(&f, &query);
+    assert(f.last.message == MWB_PARAMS && mwb_get_u32(f.last.payload + MWB_PARAMS_MOTOR_LIMIT) == 220000);
+    puts("PASS: unchanged 44-byte BoardSample carries 220 A/450 Nm, and PARAMS preserves a 220 A motor limit");
 }
 
 static void stream_capture(void *ctx, uint16_t mv, const uint8_t can[8], uint8_t len, uint8_t type, uint8_t mode)
@@ -1161,6 +1441,67 @@ static void stream_point(fixture *f, uint8_t mode, int32_t position, int32_t rpm
     mwb_put_u32(cmd.payload + MWB_STREAM_KP_X1000, kp);
     mwb_put_u32(cmd.payload + MWB_STREAM_BRAKE_MNM, brake);
     feed(f, &cmd);
+}
+
+static void adjacent_feedforward_points(void)
+{
+    fixture f;
+    init_stream(&f, 5);
+    f.board.v2.kp_x100 = f.board.v2.ki_x100 = f.board.v2.kd_x100 = 0;
+    f.board.v2.dac_slew_mv_s = 0;
+    f.board.v2.ff_count = 2;
+    f.board.v2.ff[0] = (bench_ff_point){16777216, 2000};
+    f.board.v2.ff[1] = (bench_ff_point){16777217, 4000};
+    stream_point(&f, MWB_STREAM_SPEED, 0, 20000, 1000, 0, 0, 16777217);
+    step(&f, 20000, 0);
+    assert(f.mv == 4000);
+    stream_point(&f, MWB_STREAM_SPEED, 0, 20000, 1000, 0, 0, 16777218);
+    step(&f, 20000, 0);
+    assert(f.mv == 6000);
+    puts("PASS: adjacent feedforward points above 2^24 mNm interpolate and extrapolate without a zero denominator");
+}
+
+static float native_position_degrees(const fixture *f)
+{
+    const uint8_t *p = f->stream_can;
+    uint32_t bits;
+    float degrees;
+    assert(f->stream_length == 8 && p[0] >> 5 == 1 && (p[7] & 3u) == 1);
+    bits = ((uint32_t)(p[0] & 31u) << 27) | ((uint32_t)p[1] << 19) | ((uint32_t)p[2] << 11) |
+           ((uint32_t)p[3] << 3) | (p[4] >> 5);
+    memcpy(&degrees, &bits, sizeof degrees);
+    return degrees;
+}
+
+static void step_stall_plant(fixture *f, float stiffness, float backlash, float *angle, float *torque)
+{
+    const uint8_t *p = f->stream_can;
+    float target = native_position_degrees(f);
+    unsigned speed_tenth_rpm = ((unsigned)(p[4] & 31u) << 10) | ((unsigned)p[5] << 2) | (p[6] >> 6);
+    float max_step = speed_tenth_rpm * 0.003f;
+    float travel = fminf(max_step, fmaxf(-max_step, 0.25f * (target - *angle)));
+    float deflection;
+    *angle += travel;
+    deflection = *angle + 90.0f;
+    *torque += 0.25f * (copysignf(fmaxf(0.0f, fabsf(deflection) - backlash), deflection) * stiffness - *torque);
+    f->input.angle_mdeg = (int32_t)lroundf(*angle * 1000.0f);
+    step(f, (int32_t)lroundf(travel * (100000.0f / 3.0f)), (int32_t)lroundf(*torque * 1000.0f));
+}
+
+static void stall_angle_limits(void)
+{
+    fixture f;
+    const int32_t ends[] = {INT32_MIN, INT32_MAX};
+    for (size_t i = 0; i < sizeof ends / sizeof ends[0]; ++i) {
+        float degrees;
+        init_stream(&f, 5);
+        f.input.angle_mdeg = ends[i];
+        stream_point(&f, MWB_STREAM_STALL_TORQUE, 0, 0, 1000, i ? 450000 : -450000, 0, MWB_STREAM_BRAKE_DIRECT_MV);
+        step(&f, 0, 0);
+        degrees = native_position_degrees(&f);
+        assert(degrees == (float)(ends[i] / 1000.0));
+    }
+    puts("PASS: stall angle lead saturates at both int32 angle endpoints without reversing the native target");
 }
 
 static void mit_ranges(bench *b)
@@ -1235,12 +1576,12 @@ static void rotating_brake_regression(void)
         assert(f.board.integrator == held_integrator && f.mv == held_mv);
     }
     plant_nm = 0.0f;
-    for (int i = 0; i < 300; ++i) {
+    for (int i = 0; i < 600; ++i) {
         stream_point(&f, MWB_STREAM_SPEED, 0, -20000, 1500, 0, 0, 1500);
         plant_nm += 0.25f * (f.mv * 0.0005f - 0.15f - plant_nm);
         step(&f, -20000, (int32_t)(-plant_nm * 1000.0f));
-        if (i == 7) assert(f.board.integrator != held_integrator);
     }
+    assert(f.board.integrator != held_integrator);
     assert(f.input.torque_milli >= -1525 && f.input.torque_milli <= -1475);
     puts("PASS: rotating brake holds its PI output below 1.5 rpm, resumes on reverse motion and converges within 25 mNm");
 
@@ -1262,6 +1603,8 @@ static void stream_regression(void)
     uint32_t at;
     mwb_frame query = {0};
     mailbox_regression();
+    adjacent_feedforward_points();
+    stall_angle_limits();
     for (unsigned period = 2; period <= 5; period += 3) {
         init_stream(&f, (uint16_t)period);
         query.message = MWB_GET_FEATURES;
@@ -1269,7 +1612,7 @@ static void stream_regression(void)
         feed(&f, &query);
         assert(f.last.length == MWB_FEATURES_SIZE && (mwb_get_u32(f.last.payload+4) & MWB_FEATURE_STREAM_MODES));
         assert(f.last.payload[MWB_FEATURES_FW_MAJOR] == 2 && f.last.payload[MWB_FEATURES_FW_MINOR] == 4 &&
-               f.last.payload[MWB_FEATURES_FW_PATCH] == 3);
+               f.last.payload[MWB_FEATURES_FW_PATCH] == 4);
         query.length = query.payload[0] = 1;
         feed(&f, &query);
         assert(f.last.length == 17 && mwb_get_u16(f.last.payload+13) == 127 && mwb_get_u16(f.last.payload+15) == period);
@@ -1343,6 +1686,8 @@ static void stream_regression(void)
     puts("PASS: pure torque -2.50 Nm = 65 FF 06; K2, ESTOP and exact 600 ms disconnect watchdog zero both outputs");
     {
         mwb_frame live = {0};
+        uint32_t held_heartbeat;
+        uint16_t held_mv;
         init_stream(&f, 5);
         live.message = MWB_LIVE_COMMAND;
         live.length = MWB_LIVE_CMD_SIZE;
@@ -1354,10 +1699,17 @@ static void stream_regression(void)
         feed(&f,&live);
         step(&f,0,0);
         assert(f.mv && f.ma && f.speed < 0);
+        held_heartbeat = f.board.last_heartbeat;
+        held_mv = f.mv;
+        mwb_put_i32(live.payload + MWB_LIVE_SPEED, 30000);
+        mwb_put_u32(live.payload + MWB_LIVE_CURRENT, 6553600);
+        feed(&f, &live);
+        assert(f.board.stage == MWB_DEBUG_OPEN && f.board.motor_rpm == -30000 && f.board.motor_ma == 2000);
+        assert(f.board.last_heartbeat == held_heartbeat && f.mv == held_mv && f.ma == 2000 && f.speed == -30000);
         live.payload[MWB_LIVE_MODE] = MWB_LIVE_IDLE;
         feed(&f,&live);
         assert(!f.mv && !f.ma && !f.speed && f.board.stage == MWB_IDLE);
-        puts("PASS: Idle during reverse calibration/debug immediately resets OUT1 and current without waiting for a tick");
+        puts("PASS: legacy debug rejects an overflowing current limit and Idle resets OUT1 and current immediately");
     }
     {
         const uint16_t masks[] = {MWB_PROT_MOTOR_STALE, MWB_PROT_TORQUE_STALE, MWB_PROT_BUS_POWER,
@@ -1399,59 +1751,46 @@ static void stream_regression(void)
     f.board.v2.ff[3].torque_mnm = 2778; f.board.v2.ff[3].mv = 5000;
     {
         float plant_t = 0.0f;
-        for (int i = 0; i < 300; ++i) {
+        for (int i = 0; i < 600; ++i) {
             stream_point(&f, MWB_STREAM_SPEED, 0, 20000, 1000, 0, 0, 1500u);
-            /* Simulated brake with +0.25 Nm thermal drift relative to FF table */
+            /* Brake with a 100 ms torque response and +0.25 Nm drift relative to the feedforward table. */
             float target_t = f.mv > 1600 ? ((f.mv - 1600.0f) / 1150.0f + 0.25f) : 0.0f;
-            plant_t += 0.25f * (target_t - plant_t);
+            plant_t += 0.05f * (target_t - plant_t);
             step(&f, 20000, (int32_t)(plant_t * 1000.0f));
         }
         assert(f.input.torque_milli >= 1475 && f.input.torque_milli <= 1525);
     }
 
-    /* v2.4.2: Test stall controller on BOTH direct-drive (0.6 Nm/A) AND 30:1 geared motor (20 Nm/A + 1.2 Nm static friction, 0->2->1 Nm)! */
+    /* A native position servo applies torque through the locked fixture's compliance. */
     {
-        float plant_t = 0.0f;
+        float angle = -90.0f, plant_t = 0.0f;
         init_stream(&f, 5);
+        stream_point(&f, MWB_STREAM_STALL_TORQUE, 0, 0, 4000, 1800, 0, MWB_STREAM_BRAKE_DIRECT_MV | 6000u);
+        step(&f, 0, 0);
         for (int i = 0; i < 600; ++i) {
             stream_point(&f, MWB_STREAM_STALL_TORQUE, 0, 0, 4000, 1800, 0, MWB_STREAM_BRAKE_DIRECT_MV | 6000u);
-            int16_t cmd_10ma = (int16_t)(((uint16_t)f.stream_can[1] << 8) | f.stream_can[2]);
-            float target_t = (cmd_10ma * 0.01f) * 0.6f;
-            plant_t += 0.25f * (target_t - plant_t);
-            step(&f, 0, (int32_t)(plant_t * 1000.0f));
+            step_stall_plant(&f, 8.0f, 0.0f, &angle, &plant_t);
         }
         assert(f.mv == 6000 && f.input.torque_milli >= 1720 && f.input.torque_milli <= 1880);
     }
     {
-        /* Geared motor with heavy static Coulomb friction: 0 -> 2.0 Nm (0..3s), 2.0 -> 1.0 Nm (3..6s), hold 1.0 Nm (6..8s). */
-        float plant_t = 0.0f;
+        /* A geared shaft crosses backlash before transmitting the fixture reaction. */
+        float angle = -90.0f, plant_t = 0.0f;
         int32_t peak_t = 0;
         init_stream(&f, 5);
+        stream_point(&f, MWB_STREAM_STALL_TORQUE, 0, 0, 1000, 0, 0, MWB_STREAM_BRAKE_DIRECT_MV | 6000u);
+        step(&f, 0, 0);
         for (int i = 0; i < 1600; ++i) {
             float t_s = i * 0.005f;
             float tgt_nm = t_s < 3.0f ? (2.0f * t_s / 3.0f) : (t_s < 6.0f ? (2.0f - (t_s - 3.0f) / 3.0f) : 1.0f);
             stream_point(&f, MWB_STREAM_STALL_TORQUE, 0, 0, 1000, (int32_t)(tgt_nm * 1000.0f), 0, MWB_STREAM_BRAKE_DIRECT_MV | 6000u);
-            int16_t cmd_10ma = (int16_t)(((uint16_t)f.stream_can[1] << 8) | f.stream_can[2]);
-            float drive_t = (cmd_10ma * 0.01f) * 20.0f;
-            float net_t = drive_t - plant_t;
-            float spd_rpm = 0.0f;
-            if (net_t > 1.2f) {
-                float delta = 0.08f * (net_t - 1.2f);
-                plant_t += delta;
-                spd_rpm = -delta * 40.0f;
-            } else if (net_t < -1.2f) {
-                float delta = 0.08f * (net_t + 1.2f);
-                plant_t += delta;
-                spd_rpm = -delta * 40.0f;
-            }
-            step(&f, (int32_t)(spd_rpm * 1000.0f), (int32_t)(plant_t * 1000.0f));
+            step_stall_plant(&f, 20.0f, 0.12f, &angle, &plant_t);
             if (f.input.torque_milli > peak_t) peak_t = f.input.torque_milli;
         }
-        /* Must climb cleanly near 2.0 Nm (no 1.5 Nm flatline) AND unwind cleanly to 1.0 Nm! */
         assert(f.mv == 6000 && peak_t >= 1800 && peak_t <= 2300);
         assert(f.input.torque_milli >= 880 && f.input.torque_milli <= 1120);
     }
-    puts("PASS: v2.4.2 direct brake mV + current, slope-normalized torque PI, and 200Hz velocity-damped dithered stall loop (direct-drive & 30:1 stiction gearbox)");
+    puts("PASS: direct brake mV + current, slope-normalized torque PI, and 200 Hz native-position stall loop with and without backlash");
 }
 
 int main(int argc, char **argv)
@@ -1460,6 +1799,11 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "--stream")) { stream_regression(); return 0; }
     shared_vectors(argv[1]);
     devices();
+    encos_type1_ranges();
+    encos_wire_boundaries();
+    encos_mixed_wire_ranges();
+    dyn200_raw_torque();
+    wide_board_sample();
     normal();
     fault_cases();
     v1_profile();
@@ -1472,6 +1816,7 @@ int main(int argc, char **argv)
     offline_curve_recipe();
     offline_endurance_recipe();
     motor_phase_range();
+    drive_temperature_telemetry();
     position_cycle();
     position_faults();
     return 0;

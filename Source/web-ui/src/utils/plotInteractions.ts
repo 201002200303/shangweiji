@@ -16,13 +16,9 @@ export function attachPlotInteractions(
 ): () => void {
   const over = u.over;
   const root = u.root;
-  let isZoomed = false;
 
   const setZoomed = (next: boolean) => {
-    if (isZoomed !== next) {
-      isZoomed = next;
-      opts?.onZoomStateChange?.(next);
-    }
+    opts?.onZoomStateChange?.(next);
   };
 
   const resetZoom = () => {

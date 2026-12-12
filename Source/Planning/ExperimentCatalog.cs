@@ -9,6 +9,13 @@ using System.Web.Script.Serialization;
 
 namespace MotorWorkbench
 {
+    internal sealed class ExperimentScope
+    {
+        public string layout { get; set; }
+        public int? windowS { get; set; }
+        public string[] channels { get; set; }
+    }
+
     internal sealed class ExperimentDefinition
     {
         public int schema { get; set; }
@@ -23,6 +30,7 @@ namespace MotorWorkbench
         public string analysis { get; set; }
         public object[][] parameters { get; set; }
         public string[] stages { get; set; }
+        public ExperimentScope scope { get; set; }
         public Dictionary<string,object> recipe { get; set; }
         public string previewText { get; set; }
         public string runText { get; set; }
@@ -45,7 +53,7 @@ namespace MotorWorkbench
             if (d.schema != 1 || string.IsNullOrWhiteSpace(d.id) || string.IsNullOrWhiteSpace(d.version) ||
                 d.parameters == null || d.stages == null || d.parameters.Any(p => p.Length != 4) ||
                 d.parameters.Select(p => (string)p[0]).Distinct().Count() != d.parameters.Length ||
-                !(d.operation=="signed-triangle" || d.operation=="plan" && d.recipe!=null) ||
+                !(d.operation=="signed-triangle" || d.operation=="thermal-equilibrium" || d.operation=="plan" && d.recipe!=null) ||
                 !(d.analysis=="none" || ExternalScriptAnalyzer.IsScript(d.analysis) ||
                   d.operation=="signed-triangle" && d.analysis=="torsion-ols-v1" ||
                   d.operation=="plan" && d.analysis=="segments"))

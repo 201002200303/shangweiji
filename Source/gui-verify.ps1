@@ -1,12 +1,13 @@
 ﻿param([string]$OutputDirectory = (Join-Path $PSScriptRoot 'validation\gui-acceptance'))
 $ErrorActionPreference = 'Stop'
 
-# Build the shipping executable.
-& (Join-Path $PSScriptRoot 'build.ps1') -OutputDirectory (Split-Path $PSScriptRoot -Parent)
+# Build in the test workspace so the release executable can stay open during acceptance.
+$env:MWB_TEST_DATA=Join-Path $env:TEMP ("mwb-gui-"+[guid]::NewGuid().ToString("N"))
+$buildDirectory = Join-Path $env:MWB_TEST_DATA 'build'
+& (Join-Path $PSScriptRoot 'build.ps1') -OutputDirectory $buildDirectory -GuiAcceptance
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$env:MWB_TEST_DATA=Join-Path $env:TEMP ("mwb-gui-"+[guid]::NewGuid().ToString("N"))
-$exePath = Join-Path (Split-Path $PSScriptRoot -Parent) 'MotorWorkbench-v2.5.0.exe'
+$exePath = Join-Path $buildDirectory 'MotorWorkbench-v2.5.0.exe'
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
 # 2. Compile GuiRunner.exe (real desktop window + HTTP/API + Screenshot acceptance)

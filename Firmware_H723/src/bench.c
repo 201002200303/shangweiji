@@ -6,7 +6,6 @@ enum {
     POSITION_REST_MRPM = 500, POSITION_ARRIVAL_MDEG = 1000,
     POSITION_MAX_TRAVEL_MDEG = 360000 + POSITION_ARRIVAL_MDEG,
     POSITION_LOAD_MIN_MRPM = 1000, POSITION_MAX_SPEED_MRPM = 117000,
-    POSITION_MAX_CURRENT_MA = 409500,
     POSITION_FEEDBACK_MAX_AGE_MS = 200, POSITION_STALL_MS = 2000,
     POSITION_BUS_SENSE_MAX_MV = 85000
 };
@@ -40,7 +39,8 @@ int bench_limits_valid(const bench_limits *l)
            l->safe_torque_mnm > 0 && l->safe_torque_mnm < l->trip_mnm &&
            l->trip_mnm <= l->sensor_range_mnm && l->sensor_range_mnm <= INT32_MAX &&
            l->max_speed_mrpm > 0 && l->max_speed_mrpm <= INT32_MAX &&
-           l->max_motor_ma >= 100 && l->max_motor_ma <= 6553500 && l->max_motor_cc > 0 && l->max_ntc_cc > 0 &&
+           l->max_motor_ma >= 100 && l->max_motor_ma <= ENCOS_SPEED_CURRENT_MAX_MA &&
+           l->max_motor_cc > 0 && l->max_ntc_cc > 0 &&
            isfinite(l->kp) && isfinite(l->ki) && isfinite(l->kd) &&
            l->kp > 0 && l->kp <= 10000 && l->ki >= 0 && l->ki <= 10000 && l->kd >= 0 && l->kd <= 1000;
 }
@@ -131,12 +131,18 @@ static void publish(bench *b, uint8_t message)
     mwb_put_i32(p + MWB_SAMPLE_BUS_MA, b->input.bus_ma);
     mwb_put_i16(p + MWB_SAMPLE_MOTOR_CENTIC, b->input.motor_cc);
     mwb_put_i16(p + MWB_SAMPLE_NTC_CENTIC, b->input.ntc_cc);
-    if (message == MWB_TELEMETRY_BATCH && (b->live_mode == MWB_LIVE_POSITION || b->live_mode == MWB_LIVE_STREAM))
+    if (message == MWB_TELEMETRY_BATCH && (b->live_mode == MWB_LIVE_POSITION ||
+        b->live_mode == MWB_LIVE_STREAM || (b->drive_temp_telemetry && !b->run_curve)))
     {
         frame.message = MWB_POSITION_TELEMETRY;
         frame.length = MWB_BATCH_HEADER + MWB_POSITION_SAMPLE_SIZE;
         mwb_put_u16(p + MWB_POSITION_SAMPLE_AGE, age(b, BENCH_ANGLE));
         mwb_put_i32(p + MWB_POSITION_SAMPLE_ANGLE, b->input.angle_mdeg);
+        if (b->drive_temp_telemetry && b->input.drive_temp_valid)
+        {
+            frame.length = MWB_BATCH_HEADER + MWB_POSITION_DRIVE_SAMPLE_SIZE;
+            mwb_put_i16(p + MWB_POSITION_SAMPLE_DRIVE_CENTIC, b->input.drive_cc);
+        }
     }
     else if (message == MWB_TELEMETRY_BATCH && b->run_curve)
     {
@@ -280,7 +286,7 @@ int bench_v2_decode_params(bench_v2_params *out, const uint8_t *p, uint8_t lengt
         v.can_id == 0 || v.can_id >= 0x7ff ||
         v.dyn_baud < 9600 || v.dyn_baud > 115200 ||
         v.dyn_poll_ms < 10 || v.dyn_poll_ms > 500 ||
-        v.motor_limit_ma > 6553500u ||
+        v.motor_limit_ma > ENCOS_SPEED_CURRENT_MAX_MA ||
         (v.dac_range_mv != 5000 && v.dac_range_mv != 10000) ||
         v.dac_limit_mv > v.dac_range_mv || v.dac_bias_mv > v.dac_range_mv ||
         v.ff_count > MWB_FF_MAX_POINTS)
@@ -355,37 +361,38 @@ static uint16_t effective_dac_limit(const bench_v2_params *p)
 
 static float feedforward_mv(const bench_v2_params *p, uint32_t target_mnm)
 {
-    float t0, v0, t1, v1;
+    uint32_t t0, t1;
+    float v0, v1;
     if (target_mnm == 0) return 0.0f;
     if (p->ff_count == 0) return (float)p->dac_bias_mv;
     if (target_mnm <= p->ff[0].torque_mnm)
     {
         if (p->ff[0].torque_mnm == 0) return (float)p->ff[0].mv;
-        t0 = 0.0f; v0 = (float)p->dac_bias_mv;
-        t1 = (float)p->ff[0].torque_mnm; v1 = (float)p->ff[0].mv;
-        return v0 + (v1 - v0) * ((float)target_mnm - t0) / (t1 - t0);
+        v0 = (float)p->dac_bias_mv;
+        v1 = (float)p->ff[0].mv;
+        return v0 + (v1 - v0) * (float)target_mnm / (float)p->ff[0].torque_mnm;
     }
     for (unsigned i = 0; i + 1u < p->ff_count; ++i)
     {
         if (target_mnm <= p->ff[i + 1].torque_mnm)
         {
-            t0 = (float)p->ff[i].torque_mnm; v0 = (float)p->ff[i].mv;
-            t1 = (float)p->ff[i + 1].torque_mnm; v1 = (float)p->ff[i + 1].mv;
-            return v0 + (v1 - v0) * ((float)target_mnm - t0) / (t1 - t0);
+            t0 = p->ff[i].torque_mnm; v0 = (float)p->ff[i].mv;
+            t1 = p->ff[i + 1].torque_mnm; v1 = (float)p->ff[i + 1].mv;
+            return v0 + (v1 - v0) * (float)(target_mnm - t0) / (float)(t1 - t0);
         }
     }
     if (p->ff_count == 1)
     {
         if (p->ff[0].torque_mnm == 0) return (float)p->ff[0].mv;
-        t0 = 0.0f; v0 = (float)p->dac_bias_mv;
-        t1 = (float)p->ff[0].torque_mnm; v1 = (float)p->ff[0].mv;
+        t0 = 0; v0 = (float)p->dac_bias_mv;
+        t1 = p->ff[0].torque_mnm; v1 = (float)p->ff[0].mv;
     }
     else
     {
-        t0 = (float)p->ff[p->ff_count - 2].torque_mnm; v0 = (float)p->ff[p->ff_count - 2].mv;
-        t1 = (float)p->ff[p->ff_count - 1].torque_mnm; v1 = (float)p->ff[p->ff_count - 1].mv;
+        t0 = p->ff[p->ff_count - 2].torque_mnm; v0 = (float)p->ff[p->ff_count - 2].mv;
+        t1 = p->ff[p->ff_count - 1].torque_mnm; v1 = (float)p->ff[p->ff_count - 1].mv;
     }
-    return v1 + (v1 - v0) * ((float)target_mnm - t1) / (t1 - t0);
+    return v1 + (v1 - v0) * (float)(target_mnm - t1) / (float)(t1 - t0);
 }
 
 static float feedforward_slope(const bench_v2_params *p, uint32_t target_mnm)
@@ -559,6 +566,8 @@ static void regulate_stall_current(bench *b)
             /* Anti-windup lead clamp: prevents slamming blind into gear tooth wall across all waveforms (const/ramp/triangle/pulse/sine). */
             if (b->stall_pos_deg > meas_angle_deg + (double)lead_clamp_deg) b->stall_pos_deg = meas_angle_deg + (double)lead_clamp_deg;
             if (b->stall_pos_deg < meas_angle_deg - (double)lead_clamp_deg) b->stall_pos_deg = meas_angle_deg - (double)lead_clamp_deg;
+            if (b->stall_pos_deg > INT32_MAX / 1000.0) b->stall_pos_deg = INT32_MAX / 1000.0;
+            if (b->stall_pos_deg < INT32_MIN / 1000.0) b->stall_pos_deg = INT32_MIN / 1000.0;
         }
 
         {
@@ -1278,6 +1287,8 @@ static uint8_t handle_zero_torque(bench *b)
 static void handle_live_command(bench *b, const uint8_t *p)
 {
     uint8_t mode;
+    int32_t speed;
+    uint32_t current;
     if (!b->v2_enabled || mwb_get_u32(p) != b->boot) return;
     if (b->stage == MWB_FAULT_LATCHED) return;
     mode = p[MWB_LIVE_MODE];
@@ -1297,14 +1308,16 @@ static void handle_live_command(bench *b, const uint8_t *p)
     if (b->stop_pressed || b->k2_stopped || b->offline_running ||
         b->live_mode == MWB_LIVE_POSITION || b->live_mode == MWB_LIVE_STREAM) return;
     if (mode != MWB_LIVE_DEBUG && mode != MWB_LIVE_TORQUE) return;
+    speed = mwb_get_i32(p + MWB_LIVE_SPEED);
+    current = speed ? mwb_get_u32(p + MWB_LIVE_CURRENT) : 0;
+    if (speed && !current) current = b->v2.motor_limit_ma;
+    if (current > ENCOS_SPEED_CURRENT_MAX_MA) return;
     b->last_heartbeat = b->now;
     b->run = mwb_get_u32(p + MWB_LIVE_RUN);
     if (b->run == 0) b->run = 1;
     b->live_mode = mode;
-    b->motor_rpm = mwb_get_i32(p + MWB_LIVE_SPEED);
-    b->motor_ma = mwb_get_u32(p + MWB_LIVE_CURRENT);
-    if (b->motor_ma == 0 && b->motor_rpm != 0) b->motor_ma = b->v2.motor_limit_ma;
-    if (b->motor_rpm == 0) b->motor_ma = 0;
+    b->motor_rpm = speed;
+    b->motor_ma = current;
     b->live_target_mnm = mwb_get_u32(p + MWB_LIVE_TARGET_TORQUE);
     b->live_direct_mv = mwb_get_u16(p + MWB_LIVE_DAC_MV);
     if (p[MWB_LIVE_FLAGS] & 1u) clear_pid(b);
@@ -1369,7 +1382,7 @@ static uint8_t handle_position_command(bench *b, const uint8_t *p)
         (!active && (b->stage != MWB_IDLE || busy(b) || b->brake_mv != 0))) return MWB_WRONG_STATE;
     if (!run || (active && b->run != run)) return MWB_WRONG_REFERENCE;
     if (speed < POSITION_LOAD_MIN_MRPM || speed > POSITION_MAX_SPEED_MRPM ||
-        current < 100u || current > POSITION_MAX_CURRENT_MA || current > params->motor_limit_ma ||
+        current < 100u || current > ENCOS_POSITION_CURRENT_MAX_MA || current > params->motor_limit_ma ||
         !near_i32(target, origin, POSITION_MAX_TRAVEL_MDEG) ||
         !near_i32(target, b->input.angle_mdeg, POSITION_MAX_TRAVEL_MDEG) ||
         !position_load_valid(params, load)) return MWB_UNSAFE_PLAN;
@@ -1470,7 +1483,7 @@ static uint8_t stream_setpoint(bench *b, const mwb_frame *frame)
         break;
     case MWB_STREAM_SPEED:
         if (current < 0 || (uint32_t)current > b->v2.motor_limit_ma ||
-            (speed && current < 100) || current > 6553500) break;
+             (speed && current < 100) || current > ENCOS_SPEED_CURRENT_MAX_MA) break;
         reply = speed ? b->v2.can_reply_type : 1;
         length = encos_command(data, speed, (uint32_t)current, reply);
         break;
@@ -1553,9 +1566,11 @@ static void receive(void *context, const mwb_frame *frame)
     const uint8_t *p = frame->payload;
     uint8_t status;
     int extended = b->stream_output && frame->length == 1 && p[0] == 1;
+    int drive_temp = b->position_output && frame->length == 1 && p[0] == MWB_REQUEST_DRIVE_TEMP;
     if (frame->message == MWB_GET_CAPS && (frame->length == 0 || extended))
     {
         mwb_frame caps = {0};
+        if (!extended) b->drive_temp_telemetry = 0;
         caps.seq = frame->seq;
         caps.message = MWB_CAPS;
         caps.length = MWB_CAPS_SIZE;
@@ -1580,12 +1595,13 @@ static void receive(void *context, const mwb_frame *frame)
         }
         return;
     }
-    if (b->board_type == MWB_BOARD_V1 && frame->message == MWB_GET_FEATURES && (!frame->length || extended))
+    if (b->board_type == MWB_BOARD_V1 && frame->message == MWB_GET_FEATURES && (!frame->length || extended || drive_temp))
     {
         mwb_frame features = {0};
         uint32_t bits = MWB_FEATURE_CURVE | MWB_FEATURE_OFFLINE_RECIPE |
             (b->v2_enabled ? MWB_FEATURE_LIVE_STREAM : 0u) |
-            (b->position_output ? (MWB_FEATURE_POSITION | MWB_FEATURE_MOTOR_PHASE_RANGE) : 0u);
+            (b->position_output ? (MWB_FEATURE_POSITION | MWB_FEATURE_MOTOR_PHASE_RANGE | MWB_FEATURE_DRIVE_TEMP) : 0u);
+        b->drive_temp_telemetry = drive_temp;
         features.seq = frame->seq;
         if (b->stream_output) bits |= MWB_FEATURE_STREAM_MODES;
         features.message = MWB_FEATURES;
@@ -1597,8 +1613,8 @@ static void receive(void *context, const mwb_frame *frame)
                                                (b->configured && !b->offline_running ? MWB_FEATURE_CONFIGURED : 0);
         features.payload[MWB_FEATURES_FW_MAJOR] = b->v2_enabled ? 2 : 1;
         features.payload[MWB_FEATURES_FW_MINOR] = b->stream_output ? 4 : (b->v2_enabled ? (b->position_output ? 2 : 0) : 2);
-        features.payload[MWB_FEATURES_FW_PATCH] = b->stream_output ? 3 : 0;
-        if (extended) extend_caps(b, &features);
+        features.payload[MWB_FEATURES_FW_PATCH] = b->stream_output ? 4 : 0;
+        if (b->stream_output && (extended || drive_temp)) extend_caps(b, &features);
         b->io.transmit(b->io.context, &features, 1);
         return;
     }

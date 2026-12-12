@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 typedef struct {
+    /* Bounded Type 1 shaft angle. Use E0 01 for cumulative position. */
     int32_t milli_rpm, milli_amp, mixed_angle_mdeg;
     int16_t motor_cc, drive_cc;
 } encos_feedback;
@@ -21,6 +22,7 @@ int encos_mixed_feedback(const uint8_t *data, size_t n, const encos_ranges *rang
 size_t encos_effort_command(uint8_t out[8], int torque_mode, int32_t millivalue);
 
 enum {
+    ENCOS_SPEED_CURRENT_MAX_MA = 6553500,
     ENCOS_POSITION_SPEED_MAX_MRPM = 3276700,
     ENCOS_POSITION_CURRENT_MAX_MA = 409500
 };
@@ -34,7 +36,7 @@ size_t encos_phase_range_request(uint8_t out[8]);
 /* Return 1 for a valid range, 0 for an unrelated frame, -1 for a drive fault or invalid range. */
 int encos_phase_range_decode(const uint8_t *data, size_t n, int32_t *minimum_ma, int32_t *maximum_ma);
 int encos_feedback_decode(const uint8_t *data, size_t n, uint8_t type, uint32_t speed_rad_s_milli,
-                          uint32_t phase_range_ma, encos_feedback *out);
+                          uint32_t phase_range_ma, const encos_ranges *ranges, encos_feedback *out);
 
 enum dyn200_mode { DYN200_MODBUS, DYN200_HEX6, DYN200_HEX8 };
 typedef int (*dyn200_decode)(const uint8_t *frame, size_t length, void *context, int32_t *torque_mnm);
@@ -48,7 +50,8 @@ typedef struct {
 } dyn200;
 
 void dyn200_request(const dyn200 *device, uint8_t out[8]);
-int dyn200_sample(const dyn200 *device, const uint8_t *in, size_t length, int32_t *torque_mnm);
+/* raw_mnm is optional and returns the reading before zero/sign correction. */
+int dyn200_sample(const dyn200 *device, const uint8_t *in, size_t length, int32_t *torque_mnm, int32_t *raw_mnm);
 uint16_t mcp3204_dc_out_mv(const uint8_t data[3]);
 int ntc_temperature_cc(uint16_t raw, int16_t *out);
 int ina238_bus_sample(uint16_t bus_raw, uint16_t shunt_raw, uint32_t *mv, int32_t *ma);

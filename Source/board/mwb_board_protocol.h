@@ -26,6 +26,7 @@ enum mwb_message {
 enum {
     MWB_FEATURE_CURVE = 1u, MWB_FEATURE_OFFLINE_RECIPE = 2u, MWB_FEATURE_LIVE_STREAM = 4u,
     MWB_FEATURE_POSITION = 8u, MWB_FEATURE_MOTOR_PHASE_RANGE = 16u, MWB_FEATURE_STREAM_MODES = 32u,
+    MWB_FEATURE_DRIVE_TEMP = 64u, MWB_REQUEST_DRIVE_TEMP = 2u,
     MWB_BOARD_V1 = 1, MWB_BOARD_V2 = 2
 };
 enum { MWB_FEATURE_LOCAL_ARMED = 1u, MWB_FEATURE_CONFIGURED = 2u };
@@ -122,6 +123,7 @@ enum {
     MWB_PHASE_RANGE_TICK = 4, MWB_PHASE_RANGE_AGE = 8, MWB_PHASE_RANGE_MIN = 10,
     MWB_PHASE_RANGE_MAX = 14, MWB_PHASE_RANGE_SIZE = 18, MWB_PHASE_RANGE_MAX_AGE_MS = 2500,
     MWB_POSITION_SAMPLE_AGE = 44, MWB_POSITION_SAMPLE_ANGLE = 46, MWB_POSITION_SAMPLE_SIZE = 50,
+    MWB_POSITION_SAMPLE_DRIVE_CENTIC = 50, MWB_POSITION_DRIVE_SAMPLE_SIZE = 52,
     MWB_ZERO_TORQUE_SIZE = 4,
     MWB_FF_MAX_POINTS = 11, MWB_FF_POINT_SIZE = 6,
     MWB_PARAMS_FLAGS = 4, MWB_PARAMS_DYN_ADDR = 5, MWB_PARAMS_DYN_DECIMALS = 6,
@@ -267,7 +269,10 @@ static inline int mwb_payload_length_valid(const mwb_frame *frame)
 {
     uint8_t count;
     switch (frame->message) {
-    case MWB_GET_CAPS: case MWB_GET_FEATURES: return !frame->length || (frame->length == 1 && frame->payload[0] == 1);
+    case MWB_GET_CAPS: return !frame->length || (frame->length == 1 && frame->payload[0] == 1);
+    case MWB_GET_FEATURES:
+        return !frame->length || (frame->length == 1 &&
+            (frame->payload[0] == 1 || frame->payload[0] == MWB_REQUEST_DRIVE_TEMP));
     case MWB_GET_SAVED_RECIPE: case MWB_GET_PARAMS:
     case MWB_GET_ANGLE: case MWB_GET_MOTOR_PHASE_RANGE: return frame->length == 0;
     case MWB_HEARTBEAT: return frame->length == MWB_HEARTBEAT_SIZE;
@@ -280,7 +285,8 @@ static inline int mwb_payload_length_valid(const mwb_frame *frame)
     case MWB_ANGLE: return frame->length == MWB_ANGLE_SIZE;
     case MWB_MOTOR_PHASE_RANGE: return frame->length == MWB_PHASE_RANGE_SIZE;
     case MWB_POSITION_TELEMETRY:
-        return frame->length == MWB_BATCH_HEADER + MWB_POSITION_SAMPLE_SIZE &&
+        return (frame->length == MWB_BATCH_HEADER + MWB_POSITION_SAMPLE_SIZE ||
+                frame->length == MWB_BATCH_HEADER + MWB_POSITION_DRIVE_SAMPLE_SIZE) &&
                frame->payload[MWB_BATCH_COUNT] == 1;
     case MWB_STEP_PLAN: return frame->length == MWB_PLAN_SIZE;
     case MWB_CURVE_PLAN:

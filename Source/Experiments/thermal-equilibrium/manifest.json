@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "id": "thermal-equilibrium",
+  "version": "1.0.0",
+  "name": "电机热平衡",
+  "description": "可测量恒流堵转或恒速转动时的线圈与驱动 MOS 热平衡，也可按目标温度寻优并复核持续电流或扭矩。",
+  "operation": "thermal-equilibrium",
+  "analysis": "script:analyze.py",
+  "scope": {
+    "layout": "dual",
+    "windowS": 0,
+    "channels": [ "motorC", "mosC", "phaseA", "motorCmd", "torque" ]
+  },
+  "parameters": [
+    [ "sample", "样品编号", "", "" ],
+    [ "workMode", "运行工况", "", "stall" ],
+    [ "mode", "试验模式", "", "fixed-current" ],
+    [ "speedRpm", "目标转速", "rpm", 50 ],
+    [ "currentA", "目标相电流", "A", 4 ],
+    [ "loadTorqueNm", "目标负载扭矩（0 为空载）", "N·m", 0 ],
+    [ "targetTempC", "目标线圈温度", "°C", 95 ],
+    [ "startCurrentA", "额定堵转电流", "A", 5 ],
+    [ "maxCurrentA", "最大允许电流", "A", 8 ],
+    [ "startTorqueNm", "额定转动扭矩", "N·m", 5 ],
+    [ "maxTorqueNm", "最大允许负载扭矩", "N·m", 15 ],
+    [ "rotaryCurrentLimitA", "转动相电流上限", "A", 20 ],
+    [ "windowS", "稳定观察窗口", "s", 1800 ],
+    [ "slopeLimitKPerH", "温度稳定判断阈值", "°C/h", 2 ],
+    [ "holdStableS", "稳定确认保持时间", "s", 120 ],
+    [ "verifyS", "热平衡验证期", "s", 1800 ],
+    [ "maxRunS", "最长运行时间", "s", 14400 ],
+    [ "volts", "制动器抱死电压 (OUT1)", "V", 6.5 ],
+    [ "settle", "抱死稳压等待", "s", 0.8 ],
+    [ "ambientC", "当前室温", "°C", 25 ],
+    [ "ntcRole", "板载 NTC 用途", "", "ignore" ],
+    [ "ntcTripC", "板载 NTC 保护温度", "°C", 85 ],
+    [ "coilTripC", "线圈最高保护温度", "°C", 101.5 ],
+    [ "mosTripC", "驱动 MOS 最高保护温度", "°C", 93 ],
+    [ "mosLimitC", "驱动 MOS 控温目标", "°C", 90 ],
+    [ "maxRateCPerMin", "温升过快保护", "°C/min", 20 ],
+    [ "slipRpm", "防打滑转速上限（0 不限）", "rpm", 10 ],
+    [ "slipDeg", "防打滑角度上限（0 不限）", "°", 0 ],
+    [ "slewAps", "电流爬坡速率", "A/s", 1 ],
+    [ "age", "通信超时保护", "ms", 250 ],
+    [ "derateHoldS", "驱动降流保护时长", "s", 10 ],
+    [ "freezeS", "温度卡死保护（0 不限）", "s", 300 ],
+    [ "preheatFactor", "预热加速倍率", "", 1.15 ],
+    [ "approachMarginC", "提前切入控温温差", "°C", 12 ]
+  ],
+  "stages": [ "稳压抱死或空载起速", "快速预热", "控温寻流或控温寻载", "开环恒流复核或开环恒载复核", "停止确认与报告" ],
+  "runText": "OUT1 {volts} V · 线圈 {coilTripC}°C / MOS {mosTripC}°C 中止",
+  "sections": [
+    {
+      "title": "热平衡判定",
+      "keys": [ "windowS", "slopeLimitKPerH", "holdStableS", "verifyS", "maxRunS" ],
+      "summary": "阈值 {slopeLimitKPerH} °C/h · 观察 {windowS} s · 保持 {holdStableS} s",
+      "help": "恒流或恒载测定按观察窗口内的双温斜率判稳。温度寻优使用最长 180 s 的稳定窗口，确认后锁定电流或负载，在验证期内复核双温斜率及主导温度。GB/T 755 默认 2 °C/h，即每半小时不超过 1 °C。"
+    },
+    {
+      "title": "台架与室温",
+      "keys": [ "volts", "settle", "ambientC", "ntcRole", "ntcTripC" ],
+      "summary": "抱死 {volts} V · 室温 {ambientC}°C",
+      "save": true
+    },
+    {
+      "title": "安全保护",
+      "keys": [ "coilTripC", "mosTripC", "mosLimitC", "maxRateCPerMin", "slipRpm", "slipDeg", "rotaryCurrentLimitA" ],
+      "summary": "线圈 {coilTripC}°C / MOS {mosTripC}°C 中止",
+      "save": true
+    },
+    {
+      "title": "高级整定（一般不用改）",
+      "keys": [ "slewAps", "age", "derateHoldS", "freezeS", "preheatFactor", "approachMarginC" ],
+      "summary": "爬坡 {slewAps} A/s · 通信超时 {age} ms",
+      "save": true
+    }
+  ]
+}

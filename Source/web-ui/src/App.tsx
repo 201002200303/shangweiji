@@ -267,7 +267,12 @@ export default function App() {
     return subscribeStream(
       (s) => setState(s),
       (batch) => {
-        setSamples((prev) => (prev.length > 15000 ? prev.slice(prev.length - 12000).concat(batch) : prev.concat(batch)));
+        if (!batch.length) return;
+        setSamples((prev) => {
+          // 各轮试验从零计时，首批新数据替换上一轮。
+          if (prev.length && batch[0].t < prev[prev.length - 1].t) return batch;
+          return prev.length > 15000 ? prev.slice(-12000).concat(batch) : prev.concat(batch);
+        });
       }
     );
   }, [refreshPresets]);
@@ -366,7 +371,7 @@ export default function App() {
     <div className="h-screen w-screen flex flex-col overflow-hidden" style={{ background: 'var(--floor)', color: 'var(--ink)' }}>
       {/* Slim 44px Studio Header */}
       <header className="h-[44px] shrink-0 px-3.5 hairline-b flex items-center justify-between gap-4" style={{ background: 'var(--chrome)' }}>
-        <div className="flex items-center gap-5 h-full">
+        <div className="flex items-center gap-3 min-[1440px]:gap-5 h-full">
           <div className="flex items-center gap-2 whitespace-nowrap">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" className="shrink-0">
               <rect x="2.5" y="2.5" width="19" height="19" rx="4.5" stroke="currentColor" strokeWidth="1.7" opacity="0.85" />
@@ -391,7 +396,7 @@ export default function App() {
                 <button
                   key={item.id}
                   onClick={() => switchTab(item.id as TabKey)}
-                  className="relative h-full px-3 flex items-center gap-1.5 transition-colors duration-75"
+                  className="relative h-full px-2 min-[1440px]:px-3 flex items-center gap-1.5 transition-colors duration-75"
                   style={{ color: active ? 'var(--ink)' : 'var(--muted)', fontWeight: active ? 600 : 500 }}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" style={{ opacity: active ? 1 : 0.7 }} />
@@ -434,9 +439,9 @@ export default function App() {
                 title="查看板卡当前 Flash 参数，或将本机标定方案写入板卡 Flash"
               >
                 <Cpu className="w-3 h-3 shrink-0" />
-                <span>
-                  Flash · {params ? `${(params.motorLimitMa / 1000).toFixed(1)}A / ${params.feedforward.length}点` : (state.connected ? '读取中' : '未连接')}
-                </span>
+                <span>Flash<span className="hidden min-[1440px]:inline"> · {params
+                  ? `${(params.motorLimitMa / 1000).toFixed(1)}A / ${params.feedforward.length}点`
+                  : (state.connected ? '读取中' : '未连接')}</span></span>
               </button>
               {flashOpen && (
                 <div className="absolute right-0 top-[30px] z-50 w-[330px] p-3 rounded-lg hairline shadow-xl text-xs space-y-2.5" style={{ background: 'var(--surface)' }}>
@@ -548,7 +553,7 @@ export default function App() {
       </div>}
       <main className="flex-1 min-h-0 overflow-hidden">
         <div className={tab === 'experiments' ? 'h-full' : 'hidden'}>
-          <ExperimentLibrary state={state} stop={handleStopRun}/>
+          <ExperimentLibrary state={state} samples={samples} dark={dark} visible={tab === 'experiments'} stop={handleStopRun}/>
         </div>
         {tab === 'trial' && (
           <TrialWorkspace

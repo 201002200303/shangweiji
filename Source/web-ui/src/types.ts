@@ -12,8 +12,12 @@ export interface Sample {
   busW: number | null;
   ntcC: number | null;
   motorC: number | null;
+  mosC: number | null;
+  slopeCPerH?: number | null;
   motorCmd: number;
   stage: string;
+  thermalPhase?: string | null;
+  fitSinceS?: number | null;
   fault: string;
   stepIndex: number;
   round: number;
@@ -78,6 +82,7 @@ export interface AppState extends StopOutcome {
   envelope?: {maxTorqueNm:number;maxCurrentA:number;maxVoltageV:number;expiresUtc:string}|null;
   analysisStatus?: string;
   hasReport?: boolean;
+  runId?: string;
   latest: Sample | null;
   runElapsedS: number;
   runTotalS: number;
@@ -303,8 +308,9 @@ export const CHANNELS: ChannelMeta[] = [
   { key: 'busV', label: '母线电压', unit: 'V', color: '#2dd4bf', pane: 2, defaultOn: false },
   { key: 'busA', label: '母线电流', unit: 'A', color: '#facc15', pane: 2, defaultOn: false },
   { key: 'busW', label: '母线功率', unit: 'W', color: '#fb923c', pane: 2, defaultOn: false },
-  { key: 'ntcC', label: '板载 NTC', unit: '°C', color: '#f43f5e', pane: 2, defaultOn: true },
-  { key: 'motorC', label: '电机温度', unit: '°C', color: '#ec4899', pane: 2, defaultOn: false }
+  { key: 'motorC', label: '线圈温度', unit: '°C', color: '#ec4899', pane: 2, defaultOn: false },
+  { key: 'mosC', label: '驱动 MOS', unit: '°C', color: '#f59e0b', pane: 2, defaultOn: true },
+  { key: 'ntcC', label: '板载 NTC', unit: '°C', color: '#f43f5e', pane: 2, defaultOn: false }
 ];
 
 function uid() { return Math.random().toString(36).slice(2, 9); }

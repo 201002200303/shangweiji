@@ -24,21 +24,23 @@ static uint8_t expected_type = 1;
 static uint8_t motor_pending, stop_pending;
 static int32_t motor_target;
 static uint32_t motor_limit;
-#ifdef MWB_H723_V1
 enum {
-    ANGLE_QUERY_PERIOD_MS = 20, MOTOR_QUERY_REPLY_TIMEOUT_MS = 15,
-    PHASE_RANGE_QUERY_PERIOD_MS = 500, PHASE_RANGE_MOTOR_MAX_AGE_MS = 100,
-    PHASE_RANGE_REST_MRPM = 500
+    MOTOR_QUERY_ANGLE = 0x01, MOTOR_QUERY_SPEED_RANGE = 0x1a, MOTOR_QUERY_PHASE_RANGE = 0x1c,
+    MOTOR_QUERY_REPLY_TIMEOUT_MS = 15, MOTOR_RANGE_FEEDBACK_MAX_AGE_MS = 100
 };
-enum motor_query { MOTOR_QUERY_NONE, MOTOR_QUERY_ANGLE, MOTOR_QUERY_PHASE_RANGE, MOTOR_QUERY_MIT_RANGE };
-static enum motor_query motor_query_pending;
+static uint8_t motor_query_pending, next_range_index;
+static uint32_t next_range_query, motor_query_requested_at;
+#ifdef MWB_H723_V1
+enum { ANGLE_QUERY_PERIOD_MS = 20, MOTOR_RANGE_QUERY_PERIOD_MS = 40 };
+static const uint8_t range_queries[] = {MOTOR_QUERY_PHASE_RANGE, MOTOR_QUERY_SPEED_RANGE, 0x17, 0x18, 0x19, 0x1b};
 static uint8_t motor_position_mode;
 static uint8_t stream_can[8], stream_dlc, stream_reply, stream_mode, expected_mixed;
 static uint16_t queued_stream_seq;
-static uint8_t range_code, next_range_index;
-static uint32_t next_mit_range_query;
 static int32_t motor_position_target;
-static uint32_t motor_position_speed, next_angle_query, next_phase_range_query, motor_query_requested_at;
+static uint32_t motor_position_speed, next_angle_query;
+#else
+enum { MOTOR_RANGE_QUERY_PERIOD_MS = 250 };
+static const uint8_t range_queries[] = {MOTOR_QUERY_PHASE_RANGE, MOTOR_QUERY_SPEED_RANGE};
 #endif
 static uint16_t last_dac_cmd, spi_cmd;
 static uint32_t dac_changed, spi_cmd_at, next_torque, next_spi, next_ntc;
@@ -53,7 +55,7 @@ static uint8_t transceiver_on;
 static uint8_t ina[2], i2c_reg = 4, have_shunt;
 static volatile uint8_t i2c_done;
 static uint32_t next_ina, shunt_at;
-static int32_t latest_shunt_ma;
+static uint16_t latest_shunt_raw;
 #endif
 
 static void valid(enum bench_source source, uint32_t now)
@@ -243,7 +245,7 @@ static void pump_motor(void)
         type = moving ? profile.motor_type : 1;
         length = (uint8_t)encos_command(data, motor_target, motor_limit, type);
     }
-    if (motor_mailbox_offer(&mailbox, moving ? MOTOR_TX_COMMAND : MOTOR_TX_STOP, data, length))
+    if (length && motor_mailbox_offer(&mailbox, moving ? MOTOR_TX_COMMAND : MOTOR_TX_STOP, data, length))
     {
         expected_type = type;
         motor_pending = 0;
@@ -309,64 +311,6 @@ static void stream_output(void *unused, uint16_t mv, const uint8_t can[8], uint8
     motor_pending = 1;
 }
 
-static int can_query_phase_range(uint32_t now)
-{
-    return controller.stage == MWB_IDLE && !controller.offline_running && !last_dac_cmd &&
-           !motor_position_mode && !stream_dlc && motor_target == 0 && motor_limit == 0 && !inputs.drive_fault &&
-           (inputs.valid & (1u << BENCH_MOTOR)) && now - inputs.at[BENCH_MOTOR] <= PHASE_RANGE_MOTOR_MAX_AGE_MS &&
-           inputs.rpm_milli >= -PHASE_RANGE_REST_MRPM && inputs.rpm_milli <= PHASE_RANGE_REST_MRPM;
-}
-
-static void pump_motor_queries(uint32_t now)
-{
-    uint8_t data[8] = {0};
-    enum motor_query query;
-    if (controller.stage == MWB_IDLE && (!(inputs.valid & (1u << BENCH_MOTOR)) ||
-        now - inputs.at[BENCH_MOTOR] > PHASE_RANGE_MOTOR_MAX_AGE_MS))
-        controller.drive_ranges.valid_mask = 0;
-    if (motor_query_pending != MOTOR_QUERY_NONE && now - motor_query_requested_at >= MOTOR_QUERY_REPLY_TIMEOUT_MS)
-    {
-        if (motor_query_pending == MOTOR_QUERY_PHASE_RANGE) invalidate(BENCH_PHASE_RANGE);
-        motor_query_pending = MOTOR_QUERY_NONE;
-    }
-    if ((motor_query_pending == MOTOR_QUERY_PHASE_RANGE || motor_query_pending == MOTOR_QUERY_MIT_RANGE) &&
-        !can_query_phase_range(now))
-        motor_query_pending = MOTOR_QUERY_NONE;
-    if (motor_query_pending != MOTOR_QUERY_NONE || motor_pending || stop_pending ||
-        HAL_FDCAN_IsTxBufferMessagePending(&motor_can, FDCAN_TX_BUFFER0)) return;
-    if ((int32_t)(now - next_angle_query) >= 0)
-    {
-        query = MOTOR_QUERY_ANGLE;
-        (void)encos_angle_request(data);
-    }
-    else if ((int32_t)(now - next_phase_range_query) >= 0 &&
-             next_angle_query - now >= MOTOR_QUERY_REPLY_TIMEOUT_MS && can_query_phase_range(now))
-    {
-        query = MOTOR_QUERY_PHASE_RANGE;
-        (void)encos_phase_range_request(data);
-        next_phase_range_query = now + PHASE_RANGE_QUERY_PERIOD_MS;
-    }
-    else if ((int32_t)(now - next_mit_range_query) >= 0 && next_angle_query - now >= MOTOR_QUERY_REPLY_TIMEOUT_MS &&
-             can_query_phase_range(now))
-    {
-        /* Rotate even after a missing reply, keeping the phase-range diagnostic independent. */
-        range_code = (uint8_t)(0x17 + next_range_index);
-        next_range_index = (uint8_t)((next_range_index + 1u) % 5u);
-        data[0] = 0xe0;
-        data[1] = range_code;
-        query = MOTOR_QUERY_MIT_RANGE;
-        next_mit_range_query = now + 40;
-    }
-    else return;
-
-    if (motor_mailbox_offer(&mailbox, MOTOR_TX_QUERY, data, 2))
-    {
-        motor_query_requested_at = now;
-        motor_query_pending = query;
-        if (query == MOTOR_QUERY_ANGLE) next_angle_query = now + ANGLE_QUERY_PERIOD_MS;
-    }
-}
-
 static int position_angle_continuous(int32_t angle, uint32_t now)
 {
     int64_t change, allowance;
@@ -380,27 +324,100 @@ static int position_angle_continuous(int32_t angle, uint32_t now)
 }
 #endif
 
+static int can_query_motor_ranges(uint32_t now)
+{
+#ifdef MWB_H723_V1
+    if (motor_position_mode || stream_dlc) return 0;
+#endif
+    /* Poll only with zero output. The decoded speed can be biased before the real range arrives. */
+    return (controller.stage == MWB_IDLE || controller.stage == MWB_COMPLETE) &&
+           !controller.offline_running && !last_dac_cmd && motor_target == 0 && motor_limit == 0 &&
+           !inputs.drive_fault && (inputs.valid & (1u << BENCH_MOTOR)) &&
+           now - inputs.at[BENCH_MOTOR] <= MOTOR_RANGE_FEEDBACK_MAX_AGE_MS;
+}
+
+static void reset_motor_ranges(uint32_t now)
+{
+    controller.drive_ranges.valid_mask = 0;
+    next_range_index = 0;
+    next_range_query = now;
+    if (motor_query_pending != MOTOR_QUERY_ANGLE) motor_query_pending = 0;
+    invalidate(BENCH_PHASE_RANGE);
+    controller.input.valid &= (uint8_t)~(1u << BENCH_PHASE_RANGE);
+}
+
+static void pump_motor_queries(uint32_t now)
+{
+    uint8_t data[8] = {0xe0};
+    uint8_t query = 0;
+    if (motor_query_pending && now - motor_query_requested_at >= MOTOR_QUERY_REPLY_TIMEOUT_MS)
+    {
+        if (motor_query_pending == MOTOR_QUERY_PHASE_RANGE) invalidate(BENCH_PHASE_RANGE);
+        motor_query_pending = 0;
+    }
+    if (motor_query_pending && motor_query_pending != MOTOR_QUERY_ANGLE && !can_query_motor_ranges(now))
+        motor_query_pending = 0;
+    if (motor_query_pending || motor_pending || stop_pending || can_pending()) return;
+#ifdef MWB_H723_V1
+    if ((int32_t)(now - next_angle_query) >= 0) query = MOTOR_QUERY_ANGLE;
+#endif
+    if (!query && (int32_t)(now - next_range_query) >= 0 && can_query_motor_ranges(now))
+        query = range_queries[next_range_index];
+    if (!query) return;
+    data[1] = query;
+
+    if (motor_mailbox_offer(&mailbox, MOTOR_TX_QUERY, data, 2))
+    {
+        motor_query_requested_at = now;
+        motor_query_pending = query;
+#ifdef MWB_H723_V1
+        if (query == MOTOR_QUERY_ANGLE)
+        {
+            next_angle_query = now + ANGLE_QUERY_PERIOD_MS;
+            return;
+        }
+#endif
+        /* Retry an unanswered field on the next pass without blocking the other ranges. */
+        next_range_index = (uint8_t)((next_range_index + 1u) % sizeof range_queries);
+        next_range_query = now + MOTOR_RANGE_QUERY_PERIOD_MS;
+    }
+}
+
 static void buzz(void *unused, int active)
 {
     (void)unused;
     HAL_GPIO_WritePin(GPIOG, GPIO_PIN_3, active ? GPIO_PIN_SET : GPIO_PIN_RESET);
 }
 
+static uint32_t last_can_recover_ms;
+
 static void read_motor(uint32_t now)
 {
     FDCAN_ProtocolStatusTypeDef status = {0};
-    if (HAL_FDCAN_GetProtocolStatus(&motor_can, &status) != HAL_OK || status.BusOff)
+    int bus_down = HAL_FDCAN_GetProtocolStatus(&motor_can, &status) != HAL_OK ||
+                   status.BusOff || (motor_can.Instance->CCCR & FDCAN_CCCR_INIT) != 0u;
+    if (bus_down)
     {
         inputs.drive_fault = 1;
         invalidate(BENCH_MOTOR);
+        motor_query_pending = 0;
+        reset_motor_ranges(now);
 #ifdef MWB_H723_V1
-        motor_query_pending = MOTOR_QUERY_NONE;
-        controller.drive_ranges.valid_mask = 0;
         invalidate(BENCH_ANGLE);
-        invalidate(BENCH_PHASE_RANGE);
 #endif
+        if ((controller.stage == MWB_IDLE || controller.stage == MWB_COMPLETE || controller.stage == MWB_FAULT_LATCHED) &&
+            (uint32_t)(now - last_can_recover_ms) >= 200u)
+        {
+            last_can_recover_ms = now;
+            cancel_motor_can();
+            (void)HAL_FDCAN_Stop(&motor_can);
+            (void)HAL_FDCAN_Start(&motor_can);
+        }
         return;
     }
+    /* Drop the old motor's scales before decoding the first reply after a feedback gap. */
+    if (controller.drive_ranges.valid_mask && (!(inputs.valid & (1u << BENCH_MOTOR)) ||
+        now - inputs.at[BENCH_MOTOR] > MOTOR_RANGE_FEEDBACK_MAX_AGE_MS)) reset_motor_ranges(now);
     for (unsigned i = 0; i < 4 && HAL_FDCAN_GetRxFifoFillLevel(&motor_can, FDCAN_RX_FIFO0); ++i)
     {
         FDCAN_RxHeaderTypeDef header;
@@ -410,62 +427,60 @@ static void read_motor(uint32_t now)
         if (HAL_FDCAN_GetRxMessage(&motor_can, FDCAN_RX_FIFO0, &header, data) != HAL_OK) break;
         if (header.Identifier != profile.motor_id || header.IdType != FDCAN_STANDARD_ID ||
             header.RxFrameType != FDCAN_DATA_FRAME) continue;
-#ifdef MWB_H723_V1
         if (header.DataLength == FDCAN_DLC_BYTES_6)
         {
-            int32_t angle;
-            if (motor_query_pending == MOTOR_QUERY_NONE ||
+            uint8_t query = motor_query_pending;
+            if (!query ||
                 now - motor_query_requested_at >= MOTOR_QUERY_REPLY_TIMEOUT_MS) continue;
-            if (motor_query_pending == MOTOR_QUERY_PHASE_RANGE)
+#ifdef MWB_H723_V1
+            if (query == MOTOR_QUERY_ANGLE)
             {
-                int32_t minimum, maximum;
-                if (!can_query_phase_range(now)) { motor_query_pending = MOTOR_QUERY_NONE; continue; }
-                ok = encos_phase_range_decode(data, 6, &minimum, &maximum);
-                (void)encos_read_range(&controller.drive_ranges, 0x1c, data, 6);
-                if (ok) motor_query_pending = MOTOR_QUERY_NONE;
-                if (ok > 0)
+                int32_t angle;
+                ok = encos_angle_decode(data, 6, &angle);
+                if (ok) motor_query_pending = 0;
+                if (ok > 0 && position_angle_continuous(angle, now))
                 {
-                    inputs.phase_range_min_ma = minimum;
-                    inputs.phase_range_max_ma = maximum;
-                    valid(BENCH_PHASE_RANGE, now);
+                    inputs.angle_mdeg = angle;
+                    valid(BENCH_ANGLE, now);
                 }
-                else if (ok < 0) invalidate(BENCH_PHASE_RANGE);
+                else if (ok)
+                {
+                    invalidate(BENCH_ANGLE);
+                    if ((data[0] & 31u) >= 2u) inputs.drive_fault = 1;
+                }
                 continue;
             }
-            if (motor_query_pending == MOTOR_QUERY_MIT_RANGE)
+#endif
+            if (!can_query_motor_ranges(now))
             {
-                if (!can_query_phase_range(now) || encos_read_range(&controller.drive_ranges, range_code, data, 6))
-                    motor_query_pending = MOTOR_QUERY_NONE;
+                motor_query_pending = 0;
                 continue;
             }
-            ok = encos_angle_decode(data, 6, &angle);
-            if (ok != 0) motor_query_pending = MOTOR_QUERY_NONE;
-            if (ok > 0 && position_angle_continuous(angle, now))
+            ok = encos_read_range(&controller.drive_ranges, query, data, 6);
+            if (ok) motor_query_pending = 0;
+            if (ok && query == MOTOR_QUERY_PHASE_RANGE)
             {
-                inputs.angle_mdeg = angle;
-                valid(BENCH_ANGLE, now);
-            }
-            else if (ok != 0)
-            {
-                invalidate(BENCH_ANGLE);
-                if (data[0] & 31u) inputs.drive_fault = 1;
+                if (ok > 0 && encos_phase_range_decode(data, 6, &inputs.phase_range_min_ma, &inputs.phase_range_max_ma) > 0)
+                    valid(BENCH_PHASE_RANGE, now);
+                else invalidate(BENCH_PHASE_RANGE);
             }
             continue;
         }
-#endif
         if (header.DataLength != FDCAN_DLC_BYTES_8) continue;
 #ifdef MWB_H723_V1
         if (expected_mixed)
             ok = encos_mixed_feedback(data, sizeof data, &controller.drive_ranges, &feedback);
         else
 #endif
-            ok = encos_feedback_decode(data, sizeof data, expected_type, profile.speed_range_mrad_s, profile.phase_range_ma, &feedback);
+            ok = encos_feedback_decode(data, sizeof data, expected_type, profile.speed_range_mrad_s,
+                                       profile.phase_range_ma, &controller.drive_ranges, &feedback);
         if (ok < 0) { inputs.drive_fault = 1; continue; }
         if (!ok) continue;
         inputs.rpm_milli = feedback.milli_rpm;
         inputs.motor_ma = feedback.milli_amp;
         inputs.motor_cc = feedback.motor_cc;
         inputs.drive_cc = feedback.drive_cc;
+        inputs.drive_temp_valid = (data[0] >> 5) == 1;
         inputs.drive_fault = 0;
         valid(BENCH_MOTOR, now);
     }
@@ -499,10 +514,9 @@ static void read_torque(uint32_t now)
     {
         int32_t value;
         torque_rx_done = torque_busy = 0;
-        if (dyn200_sample(&profile.sensor, torque_in, sizeof torque_in, &value))
+        if (dyn200_sample(&profile.sensor, torque_in, sizeof torque_in, &value, &inputs.raw_torque_milli))
         {
             inputs.torque_milli = value;
-            inputs.raw_torque_milli = value * profile.sensor.sign + profile.sensor.zero_mnm;
             valid(BENCH_TORQUE, now);
         }
     }
@@ -571,15 +585,15 @@ static void read_power(uint32_t now)
             uint8_t le[2] = {ina[1], ina[0]};
             if (i2c_reg == 4)
             {
-                latest_shunt_ma = (int32_t)mwb_get_i16(le) * 5 / 22; /* 5 uV/LSB, R106=22 mOhm */
+                latest_shunt_raw = mwb_get_u16(le);
                 shunt_at = now;
                 have_shunt = 1;
             }
             else if (have_shunt && now - shunt_at <= 40)
             {
-                inputs.bus_mv = (uint32_t)mwb_get_u16(le) * 25 / 8;
-                inputs.bus_ma = latest_shunt_ma;
-                valid(BENCH_POWER, now);
+                if (ina238_bus_sample(mwb_get_u16(le), latest_shunt_raw, &inputs.bus_mv, &inputs.bus_ma))
+                    valid(BENCH_POWER, now);
+                else invalidate(BENCH_POWER);
             }
         }
         else { invalidate(BENCH_POWER); have_shunt = 0; }
@@ -599,7 +613,7 @@ static void read_power(uint32_t now)
         HAL_GPIO_ReadPin(GPIOD, GPIO_PIN_11) == GPIO_PIN_SET &&
         (profile.bus_min_mv == 0 || inputs.bus_mv >= profile.bus_min_mv) &&
         (profile.bus_max_mv == 0 || inputs.bus_mv <= profile.bus_max_mv) &&
-        (profile.bus_max_ma == 0 || (inputs.bus_ma >= -(int32_t)profile.bus_max_ma && inputs.bus_ma <= (int32_t)profile.bus_max_ma));
+        (profile.bus_max_ma == 0 || (inputs.bus_ma >= -(int64_t)profile.bus_max_ma && inputs.bus_ma <= (int64_t)profile.bus_max_ma));
 }
 
 static void read_ntc(uint32_t now)
@@ -634,13 +648,11 @@ static void apply_v2_cb(void *unused, const bench_v2_params *params)
     h723_reconfigure_peripherals(params);
     if (previous_id != profile.motor_id)
     {
-        motor_query_pending = MOTOR_QUERY_NONE;
-        next_phase_range_query = control_tick;
-        controller.drive_ranges.valid_mask = 0;
+        motor_query_pending = 0;
+        reset_motor_ranges(control_tick);
         invalidate(BENCH_ANGLE);
-        invalidate(BENCH_PHASE_RANGE);
         invalidate(BENCH_MOTOR);
-        controller.input.valid &= (uint8_t)~(1u << BENCH_PHASE_RANGE);
+        controller.input.valid &= (uint8_t)~((1u << BENCH_ANGLE) | (1u << BENCH_MOTOR));
     }
 }
 #endif
@@ -700,8 +712,8 @@ void h723_runtime(uint32_t boot)
             (void)HAL_IWDG_Refresh(&watchdog);
         }
         pump_motor();
-#ifdef MWB_H723_V1
         pump_motor_queries(now);
+#ifdef MWB_H723_V1
         read_power(now); /* Run the bounded software-I2C transaction after CAN dispatch. */
 #endif
         pump_tx();

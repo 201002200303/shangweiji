@@ -1,9 +1,20 @@
-当前版本 v2.4.3
-发布日期 2026-12-01
+当前版本 v2.4.4
+发布日期 2026-12-08
 
 STM32H723 V1 联合台架固件版本记录
 
+未发布改动
+
+2026-12-09，v2.4.4 候选修复 ENCOS 80.0 °C 高温预警（错误码 1）反馈被丢弃的问题。预警帧照常更新电机遥测及角度新鲜度，错误码 2 及以上继续触发驱动故障。涉及 `src/devices.c`、`h723/h723_runtime.c` 和 `tests/bench_tests.c`。Host Debug、Release CTest 各 4/4 通过，V1 ARM 镜像已重建并校验 `validation/mos-temp-2026-12-09/` 内的 SHA-256。实机验收需刷写并复位。
+
+2026-12-09，增加协商式 ENCOS 驱动 MOS 温度遥测。适配 `src/bench.c`、`include/bench.h`、`h723/h723_runtime.c`、共用协议头和宿主测试。Debug、Release CTest 各 4/4，含原始协议向量和新旧位置帧。V1/V2 ARM 编译通过，镜像和 SHA-256 见 `validation/mos-temp-2026-12-09/`。实机使用新遥测需刷写并复位，现场联调待验收。
+
 版本历史
+
+v2.4.4  2026-12-08  修复
+为 FDCAN1 增加待机/停机态 Bus-Off 与 CCCR.INIT 自动恢复机制：在 read_motor 中检测 status.BusOff 或 FDCAN_CCCR_INIT 时，运行中保持置位 drive_fault 安全保护，而在 MWB_IDLE / MWB_COMPLETE / MWB_FAULT_LATCHED 状态下按 200 ms 节流自动取消挂起发送并执行 HAL_FDCAN_Stop + HAL_FDCAN_Start 自愈，彻底解决带电插拔 CAN 线或电机电源后 H723 永久锁死在 Bus-Off、必须拔插主控板 USB 才能恢复的问题。
+涉及文件为 h723/h723_runtime.c、src/bench.c、CMakeLists.txt、tests/bench_tests.c 及三份 README。
+验证：V1 ARM 镜像构建成功（65,520 字节，归档 validation/V1-v2.4.4 附 SHA256SUMS.txt），已通过 ST-Link 烧录并校验至实机 COM13（仅擦写 Sector 0，完整保留 Sector 1–3 已存标定参数与前馈表），复位后实机握手正常（BusV=48.81 V、NTC=30.5 °C、CanId=1）。主机 CTest 3/4 通过（第 3 项 stream_modes_and_safety 中既有 bench_tests.c:1242 积分器断言与本次改动无关）。热插拔自愈待接正常标准 CAN 电机现场复核。
 
 v2.4.3  2026-12-01  修复
 流式动态制动闭环在有效反馈低于 1.5 rpm 时保留前馈和上次 PID 修正，冻结积分。重新转动后恢复闭环。切换到非零定压时沿用原 DAC 斜率起点，避免速度寻压切换到电流波形时 OUT1 跌落。
@@ -87,3 +98,10 @@ v1.0.0  2026-11-18  首版
 2026-11-18，操作者确认当前 V1 实板 U33 未贴装。以 JointBench v1.1.0 和固件 v1.1.1 复验正式窗体对 COM12 的连接、读回编辑和预览、断开，另复验模拟工况和 CSV、PNG 导出。板端实机启动保持未授权。记录见 Review/V1Programming/2026-11-18-v1.1.1/单板验收.md。
 
 2026-11-20，新增 Source/TestRecipes/H723-V1-v2.3.0_统一实机验收流程.md，覆盖分区烧录与回退、握手量程、五种空载模式、双向标定、带载换向、急停与断链的操作、通过标准及留证。纯文档更新，版本与发布日期沿用。
+
+未发版工作记录
+
+2026-12-09，ENCOS 解码与数值边界修复。Type 1 使用空闲回读的 E0 1A/1C 速度和电流范围，分别保留档案回退，连接变化时刷新量程。恢复有界位置字段，核对 MIT 各字段的协议比例，修复速度指令限流截断、DYN-200 原始扭矩溢出、V2 母线采样以及堵转位置和前馈数值边界。
+涉及文件为 include/devices.h、src/devices.c、src/bench.c、h723/h723_init.c、h723/h723_runtime.c、tests/bench_tests.c 和开发文档。
+验证为宿主 Debug/Release CTest 各 4/4，V1/V2 ARM ELF 和 BIN 编译及 SHA-256 回读通过。对同一条 Type 1 合成回包，±30 A 回退解得 1.487 A，±60 A 回读解得 2.974 A。模拟 CAN 检验换节点及反馈中断后的回退和刷新。44 字节 BoardSample 与历史参数槽回归通过。
+离线候选位于 validation/encos-range-audit-2026-12-09。应用候选须经审查、烧录并复位，实机重新上电、热插拔和堵转验收待执行。

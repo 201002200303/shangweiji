@@ -6,7 +6,35 @@ namespace MotorWorkbench
     internal sealed partial class VirtualBoard
     {
         internal const double BrakeMilliNmPerMilliV = 5.5;
+        internal const double ThermalFastForward = 100;
+        internal const double DefaultThermalKtNmPerA = 2.5;
+        const double ThermalRotaryIdleA = .5;
         internal bool VirtualTorsionFixture;
+        double thermalTimeScale, thermalKt, thermalAmbientC = 25, thermalCoilC = 25, thermalMosC = 25;
+        bool driveTelemetry;
+
+        internal void UseThermalFixture(double ambientC, double ktNmPerA, bool accelerate)
+        {
+            thermalMosC = thermalCoilC = thermalAmbientC = ambientC;
+            thermalKt = ktNmPerA;
+            thermalTimeScale = accelerate ? ThermalFastForward : 1;
+        }
+
+        // ENCOS reports half-degree steps with a 102.5 °C upper saturation.
+        static short QuantizedTemperature(double c) { return (short)(50 * Math.Max(-50, Math.Min(205, Math.Round(c * 2)))); }
+        short MotorTemperature { get { return QuantizedTemperature(thermalCoilC); } }
+        short DriveTemperature { get { return QuantizedTemperature(thermalMosC); } }
+        short NtcTemperature { get { return Overtemperature ? (short)9500 :
+            (short)Math.Max(short.MinValue,Math.Min(short.MaxValue,Math.Round(100 * thermalAmbientC))); } }
+
+        void UpdateThermalModel(double seconds)
+        {
+            if (thermalTimeScale == 0) return;
+            double amps = (InjectedCurrentMilliA ?? liveCurrent) * .001;
+            double time = seconds * thermalTimeScale, ampsSquared = amps * amps;
+            thermalCoilC += (thermalAmbientC + 2.8 * ampsSquared - thermalCoilC) * (1 - Math.Exp(-time / 450));
+            thermalMosC += (thermalAmbientC + 2.5 * ampsSquared - thermalMosC) * (1 - Math.Exp(-time / 300));
+        }
         readonly int livePeriod;
         BoardV2Params liveParams, flashParams;
         public int? InjectedCurrentMilliA { get; set; }
@@ -38,6 +66,9 @@ namespace MotorWorkbench
             ResetLivePid();
             brakeTarget = 0; brakeDirect = false; directTargetMv = 0; positionLocked = false; positionLockOrigin = 0;
             stallTargetMnm = stallLimitMa = 0; stallIntegral = stallKt = stallCmdMa = 0; stallKtReady = false; stallSampleAt = null;
+            thermalTimeScale = 0;
+            thermalMosC = thermalCoilC = thermalAmbientC = 25;
+            driveTelemetry = false;
         }
 
         public void PressK2()
@@ -55,15 +86,17 @@ namespace MotorWorkbench
             switch (f.Message)
             {
                 case BoardMessage.GetCaps:
+                    if (p.Length == 0) driveTelemetry = false;
                     if (p.Length != 1 || p[0] != 1) return false;
                     Send(new BoardCaps { BootId=BootId, RunId=RunId, Stage=Stage, Fault=Fault,
                         HasControlSequence=lastControl!=null, LastControlSequence=lastControl==null ? (ushort)0 : lastControl.Sequence,
                         ModeMask=127,PeriodMs=(ushort)livePeriod }.Encode(f.Sequence));
                     break;
                 case BoardMessage.GetFeatures:
-                    if (p.Length != 0 && !(p.Length == 1 && p[0] == 1)) return true;
+                    if (p.Length != 0 && !(p.Length == 1 && (p[0] == BoardFeatures.ExtendedRequest || p[0] == BoardFeatures.DriveTempRequest))) return true;
+                    driveTelemetry = p.Length == 1 && p[0] == BoardFeatures.DriveTempRequest;
                     Send(new BoardFrame(f.Sequence, BoardMessage.Features, BoardProtocol.Payload(w => {
-                        w.Write(BootId); w.Write(4u | 16u | 32u); w.Write((byte)1); w.Write((byte)3);
+                        w.Write(BootId); w.Write(4u | 16u | 32u | BoardFeatures.DriveTempCapability); w.Write((byte)1); w.Write((byte)3);
                         w.Write((byte)2); w.Write((byte)4); w.Write((byte)3);
                         if (p.Length == 1) { w.Write((ushort)127); w.Write((ushort)livePeriod); }
                     })));
@@ -369,7 +402,11 @@ namespace MotorWorkbench
                     torque+=mixedKp*(positionTarget-liveAngle)*Math.PI/180000+mixedKd*(mixedVelocity*Math.PI/30000-omega);
                 torque=Math.Max(-30,Math.Min(30,torque));
                 liveCurrent=(int)Math.Round(torque*1000);
-                if (VirtualTorsionFixture && liveMode == H723Mode.Current) torque *= 2.5;
+                if (liveMode == H723Mode.Current)
+                {
+                    if (thermalTimeScale > 0) torque *= thermalKt;
+                    else if (VirtualTorsionFixture) torque *= 2.5;
+                }
                 double brakeCap = directMv * BrakeMilliNmPerMilliV * .001;
                 // The brake can absorb the torque needed to stop within this tick, up to its slip limit.
                 const double inertia = .03, friction = .025;
@@ -395,8 +432,14 @@ namespace MotorWorkbench
                 positionLocked = false;
                 plantSpeed += (SpeedCommandMilliRpm - plantSpeed)*Math.Min(1,dt*32);
                 plantTorque += (Math.Sign(plantSpeed)*directMv*BrakeMilliNmPerMilliV - plantTorque)*Math.Min(1,dt*18);
+                if (thermalTimeScale > 0 && Stage == BoardStage.LiveTrack && liveMode == H723Mode.Speed)
+                {
+                    double loadA = Math.Abs(plantTorque) * .001 / thermalKt;
+                    liveCurrent = Math.Sign(SpeedCommandMilliRpm) * (int)Math.Round(Math.Min(CurrentLimitMilliA, (loadA + ThermalRotaryIdleA)*1000));
+                }
             }
             liveAngle += plantSpeed * 6 * dt;
+            UpdateThermalModel(dt);
             if (MotorFeedbackEnabled) { motorAt=now; motorSeen=true; measuredSpeed=InjectedSpeedMilliRpm ?? (int)Math.Round(plantSpeed); }
             if (TorqueFeedbackEnabled && (!torqueSeen || now-torqueAt >= liveParams.DynPollMs))
             {
@@ -408,8 +451,8 @@ namespace MotorWorkbench
             bool badPower=!PowerOk || liveParams.BusMinMilliV>48000 ||
                 (liveParams.BusMaxMilliV!=0 && liveParams.BusMaxMilliV<48000) ||
                 (liveParams.BusMaxMilliA!=0 && Math.Abs((long)(InjectedCurrentMilliA??liveCurrent))/2>liveParams.BusMaxMilliA);
-            bool badTemp=(liveParams.NtcTripCentiC>0 && (Overtemperature?9500:2500)>=liveParams.NtcTripCentiC) ||
-                         (liveParams.MotorTripCentiC>0 && 2500>=liveParams.MotorTripCentiC);
+            bool badTemp=(liveParams.NtcTripCentiC>0 && NtcTemperature>=liveParams.NtcTripCentiC) ||
+                         (liveParams.MotorTripCentiC>0 && (MotorTemperature>=liveParams.MotorTripCentiC || DriveTemperature>=liveParams.MotorTripCentiC));
             if ((mask & BoardProtectionMask.BusPower) != 0 && badPower) Latch(BoardFault.Power);
             else if ((mask & BoardProtectionMask.Overtemp) != 0 && badTemp) Latch(BoardFault.Overtemperature);
             else if ((mask & BoardProtectionMask.DacMismatch) != 0 && Stage==BoardStage.LiveTrack &&

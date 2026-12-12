@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Web.Script.Serialization;
 
 namespace MotorWorkbench
 {
@@ -7,6 +10,7 @@ namespace MotorWorkbench
     {
         internal static void Run()
         {
+            CheckExperimentScopes();
             var manual=new ManualDrive().Update(new System.Collections.Generic.Dictionary<string,object>{
                 {"mode","current"},{"currentA",101}},null);
             if(manual.Current!=101) throw new Exception("manual current parser");
@@ -51,6 +55,52 @@ namespace MotorWorkbench
             env.Revoke();
             try { env.Require(); throw new Exception("revocation"); } catch(InvalidOperationException) {}
             Console.WriteLine("PASS jitter reset / sustained stop, travel, DAC tolerance, saturated capture, revoke");
+        }
+
+        static void CheckExperimentScopes()
+        {
+            var packages = ExperimentCatalog.List().ToDictionary(package => package.id);
+            CheckScope(packages["thermal-equilibrium"], "dual", "motorC", "mosC", "phaseA", "motorCmd", "torque");
+            CheckScope(packages["stiffness"], "dual", "targetTorque", "torque", "angle", "phaseA");
+            CheckScope(packages["backlash"], "dual", "targetTorque", "torque", "angle", "phaseA");
+            CheckScope(packages["load-sweep"], "triple", "targetTorque", "torque", "speed", "phaseA", "outCmdV", "outMeasV");
+
+            var json = new JavaScriptSerializer();
+            var manifest = (Dictionary<string, object>)json.DeserializeObject(json.Serialize(packages["load-sweep"]));
+            var scope = (Dictionary<string, object>)manifest["scope"];
+            if (!Equals(scope["layout"], "triple") || !Equals(scope["windowS"], 0) ||
+                !((object[])scope["channels"]).SequenceEqual(packages["load-sweep"].scope.channels))
+                throw new Exception("serialized experiment scope");
+
+            string id = "scope-regression-" + Guid.NewGuid().ToString("N");
+            string dir = Path.Combine(ExperimentCatalog.Folder, id);
+            string file = Path.Combine(dir, "manifest.json");
+            Directory.CreateDirectory(dir);
+            try
+            {
+                manifest["id"] = id;
+                manifest.Remove("scope");
+                File.WriteAllText(file, json.Serialize(manifest));
+                if (ExperimentCatalog.List().Single(package => package.id == id).scope != null)
+                    throw new Exception("legacy manifest without a scope");
+
+                manifest["scope"] = new { layout = "future-layout", channels = new[] { "future-channel", "speed" }, futureSetting = true };
+                File.WriteAllText(file, json.Serialize(manifest));
+                var future = ExperimentCatalog.List().Single(package => package.id == id).scope;
+                if (future == null || future.layout != "future-layout" || future.windowS.HasValue ||
+                    !future.channels.SequenceEqual(new[] { "future-channel", "speed" }))
+                    throw new Exception("optional scope fields and future values");
+            }
+            finally { File.Delete(file); Directory.Delete(dir); }
+            Console.WriteLine("PASS experiment scope presets, serialized catalog, legacy and future manifests");
+        }
+
+        static void CheckScope(ExperimentDefinition package, string layout, params string[] channels)
+        {
+            var scope = package.scope;
+            if (scope == null || scope.layout != layout || scope.windowS != 0 ||
+                scope.channels == null || !scope.channels.SequenceEqual(channels))
+                throw new Exception("experiment scope preset: " + package.id);
         }
     }
 }
