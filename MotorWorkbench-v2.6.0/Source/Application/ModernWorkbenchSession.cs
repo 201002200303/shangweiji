@@ -1,0 +1,773 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Ports;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Request = MotorWorkbench.ModernRequest;
+
+namespace MotorWorkbench
+{
+    internal sealed class ModernWorkbenchSession : IDisposable
+    {
+        enum Activity { None, Trial, Calibration, Debug }
+
+        readonly object gate = new object();
+        readonly object connectionGate = new object();
+        readonly BoardActivityCoordinator coordinator = new BoardActivityCoordinator();
+        readonly ModernDeviceSettings deviceSettings = new ModernDeviceSettings();
+        readonly string url;
+        readonly Thread telemetryThread;
+        volatile bool disposed;
+        bool transitioning;
+
+        H723Connection board;
+        long connectionId;
+        string transport = "none", portName = "";
+        readonly BenchPlans plans=new BenchPlans();
+        string activePreset { get { return plans.Name; } }
+        string status = "就绪 · 请选择串口或虚拟 H723 板卡连接", lastError = "";
+        BoardStopResult lastStop = BoardStopResult.NotStarted;
+        string motionBlock = "";
+        SessionEnvelope envelope;
+        void Revoke()
+        {
+            if(envelope!=null) envelope.Revoke();
+            if(board!=null) board.OnControlLost(null);
+            envelope=null;
+        }
+        void RefreshEnvelope()
+        {
+            if(envelope!=null && (!envelope.Valid || board==null)) Revoke();
+        }
+        string runId = "";
+        BoardActivityCoordinator.Lease active;
+        Activity activity;
+        TrialRun trial;
+        BrakeCalibrationRunner calibration = new BrakeCalibrationRunner();
+
+        volatile ManualDrive manual = new ManualDrive();
+
+        public readonly ModernRunJournal Journal = new ModernRunJournal();
+
+        public ModernWorkbenchSession(string url)
+        {
+            this.url = url;
+            if (plans.LoadError!=null) lastError=plans.LoadError;
+            telemetryThread = new Thread(PollTelemetry) { IsBackground = true, Name = "MWB-Telemetry" };
+            telemetryThread.Start();
+        }
+
+        public static string[] AvailablePorts()
+        {
+            try { return SerialPort.GetPortNames().OrderBy(p => p.Length).ThenBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray(); }
+            catch { return new string[0]; }
+        }
+
+        internal object Bench(Dictionary<string,object> req){
+            lock(gate){
+                var t=plans.Current;
+                if(req!=null&&req.ContainsKey("context"))t=JointModuleProfile.Json.ConvertToType<Transmission>(req["context"]);
+                if(req!=null&&Request.Bool(req,"measure",false)){
+                    var value=req["measured"];
+                    JointModuleProfile.Measure(Request.Str(req,"measureId",t.moduleId),value==null?(double?)null:Convert.ToDouble(value));
+                }
+                if (t.SameFixture(plans.Current)) t.calibratedKtNmPerA=plans.Current.calibratedKtNmPerA;
+                var result=t.Resolve(req==null?120:Request.Dbl(req,"period",120),req==null?1:Request.Dbl(req,"fraction",1),
+                    req!=null&&req.ContainsKey("peak")?(double?)Request.Dbl(req,"peak",0):null,
+                    req!=null&&req.ContainsKey("frozen")?JointModuleProfile.Json.ConvertToType<Transmission.Imported>(req["frozen"]):null);
+                if(req!=null&&Request.Bool(req,"save",false) && !t.SameFixture(plans.Current)){
+                    plans.Edit(t);
+                    calibration=new BrakeCalibrationRunner();
+                }
+                return new {ok=true,bench=result,auxEncoder=aux==null?null:aux.View()};
+            }
+        }
+        FlangeEncoder aux;
+        internal Func<string,byte,FlangeEncoder> OpenEncoder=(name,mode)=>new FlangeEncoder(name,mode,null);
+        DateTime monitorUntil, nextAngle;
+        public void Monitor(){lock(gate)monitorUntil=DateTime.UtcNow.AddSeconds(3);}
+        public object Auxiliary(string action,Dictionary<string,object> req){
+            lock(gate){
+                if(action=="zero"){if(aux==null)throw new IOException("辅助编码器未连接");aux.Zero();}
+                else if(action=="connect"||action=="disconnect"){
+                    string name=Request.Str(req,"port","").Trim();
+                    int mode=action!="connect"?1:(int)Request.Encoded(req,"vescMode",1,4);
+                    if(action=="connect"&&(name==""||name.Equals(portName,StringComparison.OrdinalIgnoreCase)||!(mode==1||mode==2||mode==4)))throw new ArgumentException("请选择独立串口及模式 1、2 或 4");
+                    var old=aux;aux=null;if(old!=null)old.Dispose();
+                    if(action=="connect")aux=OpenEncoder(name,(byte)mode);
+                }else throw new ArgumentException("未知辅助通道操作");
+                return new {ok=true};
+            }
+        }
+        public object Snapshot()
+        {
+            var ports = AvailablePorts();
+            lock (gate)
+            {
+                RefreshEnvelope();
+                var p = trial == null ? new RunProgress() : trial.Snapshot();
+                string failure = board == null ? null : board.Failure;
+                bool connected = board != null && failure == null;
+                if (failure != null) calibration.InvalidateVerification();
+                var c = calibration.Snapshot();
+                bool running = activity == Activity.Trial;
+                return new
+                {
+                    ok = true, envelope, version = "2.6.1", url, connected, transport, port = portName, ports,
+                    connectionId = !connected ? (long?)null : connectionId,
+                    bootId = !connected ? (uint?)null : board.Features.BootId,
+                    firmware = board == null ? "" : board.Features.Version,
+                    modeMask = board == null ? 0 : (int)board.Features.ModeMask,
+                    periodMs = board == null ? 5 : board.PeriodMs,
+                    supportsStall = board != null && board.Supports(H723Mode.StallTorque),
+                    auxEncoder=aux==null?null:aux.View(),channels=board==null?null:board.Channels(),activePreset, running, previewMode = trial != null && trial.Preview,
+                    analysisStatus = trial == null ? "" : trial.Summary, hasReport = trial != null && trial.Report.Length != 0,
+                    calibrating = activity == Activity.Calibration, debugging = activity == Activity.Debug,
+                    debugSpeedRpm=manual.Speed, debugCurrentA=manual.Current, debugDacMv=(int)manual.Voltage,
+                    status = failure ?? (running && lastStop.State != BoardStopState.Unconfirmed ? p.Message : status),
+                    runId, lastError = failure ?? lastError, motionBlock, archivePath = trial == null ? "" : trial.Folder, latest = Journal.Latest, historyCount = Journal.Count,
+                    stopResult = lastStop.State.ToString(), stopConfirmed = lastStop.Confirmed, stopMessage = lastStop.Message,
+                    runElapsedS = Math.Round(p.ElapsedS, 2), runTotalS = Math.Round(p.TotalS, 2),
+                    runStepIndex = p.StepIndex, runRound = p.Round, globalRound = p.GlobalRound, groupRound = p.GroupRound, runGroupName = p.GroupName, runStepName = p.StepName,
+                    lockStage = running ? p.LockStage : null, lockedBrakeV = running ? p.LockedV : null,
+                    lockedTargetNm = running ? p.TargetNm : null, lockElapsedS = running ? Math.Round(p.LockElapsedS, 2) : 0,
+                    lockTimeoutS = running ? p.LockTimeoutS : null,
+                    calFit=c.Fit,scannedAt=c.ScannedAt, scanId=c.ScanId, calStopReason=c.StopReason, scanCurve=c.Curve, calMessage = failure ?? c.Message, calProgress = c.Progress, calPoints = c.Points, calVerify = c.Verification
+                };
+            }
+        }
+
+        public object HandleConnect(Dictionary<string, object> req)
+        {
+            string kind = Request.Str(req, "transport", "h723-virtual");
+            string port = Request.Str(req, "port", "COM13");
+            TransitionBoard(() =>
+            {
+                var next = H723Connection.Open(kind == "h723-virtual" ? "virtual" : port);
+                try { if (next.IsVirtual && !next.ReadParams().LoadedFromFlash) TrialRun.ConfigureVirtualBrake(next, true); }
+                catch { next.Dispose(); throw; }
+                return next;
+            }, kind, port);
+            return Snapshot();
+        }
+
+        public object HandleDisconnect()
+        {
+            TransitionBoard(null, "none", "");
+            return Snapshot();
+        }
+
+        void TransitionBoard(Func<H723Connection> open, string kind, string port)
+        {
+            lock (connectionGate)
+            {
+                H723Connection previous;
+                lock (gate) { transitioning = true; previous = board; Revoke(); }
+                try
+                {
+                    var result = coordinator.StopAndWait(previous);
+                    if (coordinator.Current != null)
+                        throw new IOException("旧板卡活动尚未收尾，稍后重试连接操作。");
+                    lock (gate)
+                    {
+                        board = null;
+                        calibration=new BrakeCalibrationRunner();
+                        transport = "none";
+                        portName = "";
+                        Journal.Publish(null);
+                        SetStatus("已断开连接", result, lastError);
+                    }
+                    if (previous != null)
+                    {
+                        try { previous.Dispose(); }
+                        catch (Exception ex)
+                        {
+                            lock (gate) SetStatus("已断开连接 · 关闭链路异常", result, ex.Message);
+                        }
+                    }
+                    if (open == null) return;
+
+                    var next = open();
+                    string blocked = "";
+                    try { next.ConfirmIdle(); }
+                    catch (Exception ex) { blocked = RecoveryMessage(ex.Message); }
+                    lock (gate)
+                    {
+                        board = next;
+                        motionBlock = blocked;
+                        connectionId++;
+                        transport = kind;
+                        portName = next.IsVirtual ? "虚拟 H723 (v" + next.Features.Version + ")" : port;
+                        status = string.Format("已连接 {0} · 固件 v{1} · {2} ms", portName, next.Features.Version, next.PeriodMs);
+                        lastError = "";
+                        lastStop = BoardStopResult.NotStarted;
+                        var sample = next.Latest;
+                        if (sample.HasValue) Journal.Publish(ModernRunJournal.ToSample(sample.Value, 0, 0, 0, -1, 0));
+                    }
+                }
+                finally { lock (gate) transitioning = false; }
+            }
+        }
+
+        public object HandleEstop()
+        {
+            lock (connectionGate)
+            {
+                H723Connection current;
+                lock (gate) { transitioning = true; current = board; Revoke(); }
+                try
+                {
+                    var result = coordinator.StopAndWait(current);
+                    lock (gate)
+                    {
+                        if (result.Confirmed) motionBlock = "";
+                        SetStatus("已请求急停", result, lastError);
+                    }
+                }
+                finally { lock (gate) transitioning = false; }
+            }
+            return Snapshot();
+        }
+
+        BoardActivityCoordinator.Lease Acquire(bool required = true, bool useBoard = true)
+        {
+            if (disposed || transitioning)
+                throw new InvalidOperationException("正在切换连接或停机，请等待收尾完成。");
+            if (active != null)
+                throw new InvalidOperationException("板卡活动进行中，请等待收尾完成。");
+            if (required && board == null) throw new InvalidOperationException("请先连接 H723 串口或虚拟板卡。");
+            return coordinator.Acquire(useBoard ? board : null);
+        }
+
+        BoardActivityCoordinator.Lease Start(Activity kind, string message, bool preview = false)
+        {
+            if (!preview && motionBlock.Length != 0) throw new InvalidOperationException(motionBlock);
+            var lease = Acquire(!preview, !preview);
+            active = lease;
+            if (kind == Activity.Trial) runId = Guid.NewGuid().ToString("N");
+            activity = kind;
+            lastError = "";
+            lastStop = BoardStopResult.NotStarted;
+            status = message;
+            return lease;
+        }
+
+        static string RecoveryMessage(string reason)
+        {
+            return "实机启动受限 · 板卡未确认 Idle 且无故障。请核对现场与连接，排除故障后按需清故障，再用停止确认或重新连接核验。原因 · " + reason;
+        }
+
+        void SetStatus(string message, BoardStopResult result, string error)
+        {
+            lastStop = result;
+            if (result.State == BoardStopState.Unconfirmed) motionBlock = RecoveryMessage(result.Message);
+            lastError = error ?? "";
+            status = result.State == BoardStopState.NotStarted ? message : message + " · " + result.Message;
+        }
+
+        void EndActivity(BoardActivityCoordinator.Lease lease, BoardStopResult result, string message, string error)
+        {
+            lock (gate)
+            {
+                if (!ReferenceEquals(active, lease)) return;
+                if (result.Confirmed && ReferenceEquals(lease.Board, board)) motionBlock = "";
+                if (activity == Activity.Calibration && (error != null || lease.Token.IsCancellationRequested))
+                    calibration.Finish(error == null ? message : message + " · " + error);
+                if(result.State==BoardStopState.Unconfirmed) Revoke();
+                active = null;
+                activity = Activity.None;
+                SetStatus(message, result, error);
+            }
+        }
+
+        internal object StopRunById(string id)
+        {
+            if (string.IsNullOrEmpty(id)) throw new ArgumentException("停止需要当前运行编号");
+            return Stop(Activity.Trial,"试验已停止",id);
+        }
+
+        object Stop(Activity kind, string message, string expectedId = null)
+        {
+            BoardActivityCoordinator.Lease lease;
+            lock (gate)
+            {
+                if (expectedId != null && (activity != kind || expectedId != runId))
+                    throw new InvalidOperationException("运行编号已变化或活动已结束，未停止其他试验");
+                lease = activity == kind ? active : null;
+            }
+            var result = lease == null ? BoardStopResult.NotStarted : lease.CancelAndWait();
+            if (lease != null && !lease.IsComplete)
+                lock (gate) { if (ReferenceEquals(active, lease)) SetStatus("正在停止", result, null); }
+            return new { ok = true, stopResult = result.State.ToString(), stopConfirmed = result.Confirmed, stopMessage = result.Message };
+        }
+
+        void RunWorker(BoardActivityCoordinator.Lease lease, Func<string> run, string cancelled, string failed, Action release = null,
+            Action<BoardStopResult, string, string> archive = null)
+        {
+            string message = failed, error = null;
+            try { message = run(); }
+            catch (OperationCanceledException ex)
+            {
+                message = cancelled;
+                if (!lease.Token.IsCancellationRequested) error = ex.Message;
+            }
+            catch (Exception ex) { error = ex.Message; }
+            finally
+            {
+                RunSupervisor.Finish(gate, lease, error, release, (result, failure) =>
+                    EndActivity(lease, result, failure == null ? message : message + " · " + failure, failure),
+                    (result, failure) => { if (archive != null) archive(result, message, failure); });
+            }
+        }
+
+        T WithBoard<T>(Func<H723Connection, long, T> use, bool required = true)
+        {
+            BoardActivityCoordinator.Lease lease;
+            long id;
+            lock (gate) { lease = Acquire(required); id = connectionId; }
+            try
+            {
+                lease.Token.ThrowIfCancellationRequested();
+                return use(lease.Board, id);
+            }
+            finally { lease.Complete(); }
+        }
+
+        public object HandleClearFault()
+        {
+            return WithBoard((b, id) =>
+            {
+                b.ClearFault();
+                lock (gate) { lastError = ""; status = "故障已清除"; }
+                return Snapshot();
+            });
+        }
+
+        public object HandleZeroTorque()
+        {
+            return WithBoard((b, id) =>
+            {
+                lock(gate) calibration.InvalidateVerification();
+                b.ZeroTorque();
+                var p = b.ReadParams();
+                lock (gate) status = string.Format("DYN-200 调零完成 · 零偏 {0} mN·m", p.DynZeroMilliNm);
+                return new { ok = true, dynZeroMilliNm = p.DynZeroMilliNm, dynDecimals = (int)p.DynDecimals, state = Snapshot() };
+            });
+        }
+
+        public object HandlePhaseRange()
+        {
+            return WithBoard((b, id) =>
+            {
+                var r = b.PhaseRange();
+                return new { ok = true, minA = Math.Round(r.MinMilliA / 1000.0, 3), maxA = Math.Round(r.MaxMilliA / 1000.0, 3), ageMs = (int)r.AgeMs };
+            });
+        }
+
+        public object HandleGetParams() { return WithBoard(deviceSettings.Read); }
+
+        public object HandleSetParams(Dictionary<string, object> req)
+        {
+            return WithBoard((b, id) =>
+            {
+                var saved = deviceSettings.Write(b, id, req, () => {
+                    lock(gate) {
+                        if(req.ContainsKey("dynSign")||req.ContainsKey("dynDecimals")) calibration=new BrakeCalibrationRunner();
+                        else calibration.InvalidateVerification();
+                    }
+                });
+                lock (gate) status = Request.Bool(req, "persist", true) ? "设备参数已写入 Flash 并校验通过" : "设备参数已应用到 RAM";
+                return saved;
+            });
+        }
+
+        readonly object debugGate = new object();
+        long lastPress, heldPress;
+
+        public object HandleDebug(Dictionary<string, object> req)
+        {
+            // Serialize press/release through completion. A release can arrive before its own press.
+            lock (debugGate)
+            {
+                bool hold = Request.Bool(req,"holdMode",false);
+                bool heartbeat = Request.Bool(req,"heartbeat",false);
+                bool enabled = Request.Bool(req,"active",false);
+                long press = hold ? Request.Encoded(req,"pressId",1,9007199254740991L) : 0;
+                if (hold)
+                {
+                    lock (gate)
+                    {
+                        if (board==null || Request.Str(req,"connectionId","")!=connectionId.ToString() ||
+                            Request.Str(req,"bootId","")!=board.Features.BootId.ToString()) return Snapshot();
+                        if (heartbeat)
+                        {
+                            if (enabled && press==heldPress && activity==Activity.Debug && !active.Token.IsCancellationRequested)
+                                manual=manual.Renew();
+                            return Snapshot();
+                        }
+                        if (enabled && press<=lastPress) return Snapshot();
+                        lastPress=Math.Max(lastPress,press);
+                        if (!enabled && press!=heldPress) return Snapshot();
+                    }
+                }
+                else if (heartbeat) throw new ArgumentException("点动续期需要按下编号");
+                var result=ApplyDebug(req);
+                heldPress=enabled ? press : 0;
+                return result;
+            }
+        }
+
+        object ApplyDebug(Dictionary<string,object> req)
+        {
+            if (!Request.Bool(req, "active", false))
+            {
+                Stop(Activity.Debug, "手动调试已停止");
+                return Snapshot();
+            }
+            H723Connection current;
+            ManualDrive prior;
+            lock (gate)
+            {
+                current=board; prior=manual;
+                if (Request.Bool(req,"holdMode",false) && Request.Str(req,"connectionId","")!=connectionId.ToString())
+                    return Snapshot();
+            }
+            var next=prior.Update(req,current);
+            lock (gate)
+            {
+                if (current!=board || prior!=manual) throw new InvalidOperationException("连接或调试指令已变化，请重新操作");
+                bool start=activity!=Activity.Debug;
+                if (start && Request.Bool(req,"heartbeat",false)) throw new InvalidOperationException("点动已结束，心跳不能重新启动，请重新操作");
+                var lease=start ? Start(Activity.Debug,"正在启动手动调试") : active;
+                lease.Token.ThrowIfCancellationRequested();
+                manual=next;
+                status=next.Message;
+                if (start) Task.Run(()=>RunWorker(lease,()=>ManualDrive.Run(lease,()=>manual),"手动调试已停止","手动调试异常停止"));
+            }
+            return Snapshot();
+        }
+
+        void PollTelemetry()
+        {
+            var clock = Stopwatch.StartNew();
+            while (!disposed)
+            {
+                Thread.Sleep(40);
+                lock (gate)
+                {
+                    RefreshEnvelope();
+                    if (board == null || activity == Activity.Trial || activity == Activity.Calibration) continue;
+                    if(activity==Activity.None && board.Supports(H723Mode.Position) && DateTime.UtcNow<monitorUntil && DateTime.UtcNow>=nextAngle){
+                        nextAngle=DateTime.UtcNow.AddMilliseconds(200);
+                        try{WithBoard((b,id)=>{b.PollAngle();return true;});}catch(Exception ex){status="空闲测角 · "+ex.Message;}
+                    }
+                    var sample = board.Latest;
+                    if (sample.HasValue)
+                        Journal.Publish(ModernRunJournal.ToSample(sample.Value, clock.Elapsed.TotalSeconds, 0,
+                            activity == Activity.Debug ? manual.Speed : 0, -1, 0), false, activity == Activity.Debug);
+                }
+            }
+        }
+
+        internal byte[] ReadReport(string expectedId=null)
+        {
+            string path;
+            lock (gate)
+            {
+                if (expectedId!=null && expectedId!=runId)
+                    throw new InvalidOperationException("试验编号已变化，请刷新报告");
+                path = trial == null ? "" : trial.Report;
+            }
+            if (path.Length == 0) throw new InvalidOperationException("暂无报告");
+            return File.ReadAllBytes(path);
+        }
+
+        internal object Grant(Dictionary<string,object> request)
+        {
+            lock(gate)
+            {
+                if(Request.Bool(request,"revoke",false)) Revoke();
+                else
+                {
+                    if(board==null || transitioning) throw new InvalidOperationException("请先连接板卡");
+                    var next=new SessionEnvelope(request);
+                    Revoke();
+                    board.OnControlLost(next.Revoke);
+                    envelope=next;
+                }
+                return new {ok=true,envelope};
+            }
+        }
+
+        internal object ConnectAutomation(Dictionary<string,object> request,SessionEnvelope startup)
+        {
+            string port=Request.Str(request,"port","").Trim();
+            if(port=="") throw new ArgumentException("请指定板卡串口或 virtual");
+            lock(connectionGate)
+            {
+                lock(gate) if(board!=null && board.Failure==null && (board.IsVirtual?port=="virtual":portName==port)) return Snapshot();
+                if(startup!=null) startup.Require();
+                request["transport"]=port=="virtual"?"h723-virtual":"h723";
+                HandleConnect(request);
+                lock(gate)
+                {
+                    if(startup!=null) { startup.Require(); board.OnControlLost(startup.Revoke); envelope=startup; }
+                    return Snapshot();
+                }
+            }
+        }
+
+        internal TrialRun CompileExperiment(Dictionary<string,object> request)
+        {
+            var run=ExperimentCommands.Compile(request);
+            object snapshot;
+            if(request.TryGetValue("bench",out snapshot))run.Bench=snapshot as Dictionary<string,object>;
+            lock(gate){
+                var cycle=run as TorqueCycleRun;
+                if(cycle!=null&&!run.Preview&&board!=null&&!board.IsVirtual&&aux!=null)cycle.Use(aux);
+            }
+            return run;
+        }
+
+        internal object StartAutomation(Dictionary<string,object> request)
+        {
+            lock(gate)
+            {
+                RefreshEnvelope();
+                if(envelope==null) throw new InvalidOperationException("自动化托管未开启、已到期或已撤销");
+                request["simulate"]=false;
+                var run=CompileExperiment(request);
+                run.Envelope=envelope;
+                return Submit(run);
+            }
+        }
+
+        public object ReviewPlan(Dictionary<string,object> request)
+        {
+            return Inspect(new ModernTrialExecutor(request,false),false);
+        }
+
+        object Inspect(TrialRun run, bool package)
+        {
+            if (package && run.Preview)
+            {
+                using (var demo=run.OpenPreviewBoard(true))
+                {
+                    return new {ok=true,review=run.Review(demo,demo.ReadParams())};
+                }
+            }
+            return WithBoard((b,id)=>{
+                var settings=b.ReadParams();
+                lock (gate)
+                {
+                    var review=run.Review(b,settings);
+                    if (motionBlock.Length!=0) review.errors.Add(motionBlock);
+                    return new {ok=true,connectionId=id,review};
+                }
+            });
+        }
+
+        internal object Experiment(Dictionary<string,object> request,bool inspect)
+        {
+            var run=CompileExperiment(request);
+            if (inspect)
+            {
+                if(!run.Preview && Request.Bool(request,"automation",false))
+                {
+                    lock(gate)
+                    {
+                        RefreshEnvelope();
+                        run.Envelope=envelope;
+                    }
+                }
+                return Inspect(run,true);
+            }
+            lock (gate)
+            {
+                if(!run.Preview && (board==null || board.IsVirtual ||
+                    (request.ContainsKey("connectionId") && Request.Str(request,"connectionId","")!=connectionId.ToString())))
+                    throw new InvalidOperationException("请连接所选实机板卡，或切换到离线演练");
+                return Submit(run);
+            }
+        }
+
+        public object HandleRunStart(Dictionary<string,object> request)
+        {
+            return Submit(new ModernTrialExecutor(request,false));
+        }
+
+        object Submit(TrialRun run)
+        {
+            lock (gate)
+            {
+                if(!run.Preview && run.Package!=null)
+                    WithBoard((b,key)=>{run.Review(b,b.ReadParams()).Require(); return true;});
+                if (run.Bench!=null)
+                    run.Bench=JointModuleProfile.Json.Deserialize<Dictionary<string,object>>(JointModuleProfile.Json.Serialize(run.Bench));
+                var fixture=run.Preview ? null : VirtualFixture();
+                var lease=Start(Activity.Trial,"试验准备中",run.Preview);
+                string id=runId;
+                trial=run;
+                Journal.Begin(activePreset,run.Preview ? "离线演练 · 虚拟 H723" : portName,id);
+                Task.Run(()=>RunWorker(lease,()=>{
+                    if (fixture!=null) lease.Board.Simulate(fixture);
+                    return run.Run(lease,Journal,id);
+                },
+                    "试验已停止","试验异常停止",run.Release,
+                    (stop,message,error)=>run.Finish(stop,message,error,lease.Token)));
+                return new {ok=true,runId=id,totalS=Math.Round(run.Snapshot().TotalS,2)};
+            }
+        }
+
+        public object HandleRunStop() { return Stop(Activity.Trial, "试验已停止"); }
+
+        // Freeze a virtual plant at launch. Loading a local plan never issues a board command.
+        Action<VirtualBoard> VirtualFixture()
+        {
+            if (board==null || !board.IsVirtual) return null;
+            var t=JointModuleProfile.Json.Deserialize<Transmission>(plans.Current.Identity());
+            t.Resolve(120,1,null);
+            double gain=t.effectiveKt??VirtualBoard.DefaultCalibrationKtNmPerA;
+            double brake=t.brakeRatedNm>0 ? t.brakeRatedNm.Value/10.0 : VirtualBoard.BrakeMilliNmPerMilliV;
+            return v=>v.ConfigureCalibrationFixture(gain,VirtualBoard.DefaultCalibrationIdleA,brake);
+        }
+
+        public object HandleCalibrateStart(Dictionary<string, object> req)
+        {
+            BoardActivityCoordinator.Lease lease;
+            Action<VirtualBoard> fixture;
+            var runner = new BrakeCalibrationRunner();
+            runner.Finish("正在初始化自动扫点...");
+            lock (gate)
+            {
+                fixture=VirtualFixture();
+                runner.Fixture=JointModuleProfile.Json.Deserialize<Transmission>(plans.Current.Identity());
+                runner.ConnectionId=connectionId;
+                lease = Start(Activity.Calibration, "标定扫描进行中");
+                calibration = runner;
+            }
+            Task.Run(() => RunWorker(lease, () => {
+                if (fixture!=null) lease.Board.Simulate(fixture);
+                return runner.Scan(lease,req,Journal);
+            }, "标定已取消", "标定失败"));
+            return new { ok = true };
+        }
+
+        public object HandleCalibrateStop() { return Stop(Activity.Calibration, "标定已取消"); }
+
+        public object HandleCalibrateVerify(Dictionary<string, object> req)
+        {
+            BoardActivityCoordinator.Lease lease;
+            BrakeCalibrationRunner runner;
+            Action<VirtualBoard> fixture;
+            lock (gate)
+            {
+                fixture=VirtualFixture();
+                lease = Start(Activity.Calibration, "正在校验闭环");
+                runner = calibration;
+                runner.ConnectionId=connectionId;
+                runner.InvalidateVerification();
+            }
+            string error = null;
+            BoardStopResult stop = BoardStopResult.NotStarted;
+            object result;
+            try {
+                if (fixture!=null) lease.Board.Simulate(fixture);
+                result = runner.Verify(lease, req);
+            }
+            catch (Exception ex) { error = ex.Message; throw; }
+            finally
+            {
+                stop = RunSupervisor.Finish(gate, lease, error, null, (resultStop, failure) => {
+                    if (!resultStop.Confirmed || failure!=null) runner.InvalidateVerification();
+                    EndActivity(lease, resultStop, failure == null ? runner.Snapshot().Message : "闭环验证失败", failure);
+                });
+            }
+            if (!stop.Confirmed) throw new IOException(stop.Message);
+            return result;
+        }
+
+        public object GetPresets()
+        {
+            lock (gate) return new { presets=SerializePresets(WorkbenchPresets.LoadAll()), activePreset };
+        }
+
+        public object HandleSavePreset(Dictionary<string, object> req)
+        {
+            if (Request.Str(req,"source","")=="board")
+                return WithBoard((b,id)=>{
+                    if (Request.Str(req,"connectionId","")!=id.ToString() || Request.Str(req,"bootId","")!=b.Features.BootId.ToString())
+                        throw new ArgumentException("板卡连接已变化，请重新读取运行表。");
+                    return SaveLocal(req,b.ReadParams());
+                });
+            return SaveLocal(req,null);
+        }
+
+        object SaveLocal(Dictionary<string,object> req,BoardV2Params running)
+        {
+            lock(gate){
+                var all=plans.Save(req,calibration,running);
+                calibration=new BrakeCalibrationRunner();
+                return new {ok=true,presets=SerializePresets(all),activePreset};
+            }
+        }
+
+        public object HandleApplyPreset(Dictionary<string, object> req)
+        {
+            lock(gate){
+                var preset=plans.Select(Request.Str(req,"name",""));
+                calibration=new BrakeCalibrationRunner();
+                status="本机台架方案 · "+activePreset+" · 板卡未改变";
+                return new {ok=true,activePreset,preset=SerializePreset(preset)};
+            }
+        }
+
+        public object HandleDeletePreset(string name)
+        {
+            lock (gate)
+            {
+                string previous=activePreset;
+                var all = plans.Delete(name);
+                if (previous!=activePreset) calibration=new BrakeCalibrationRunner();
+                return new { ok = true, presets = SerializePresets(all), activePreset };
+            }
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            try { TransitionBoard(null, "none", ""); }
+            catch (IOException) { }
+            telemetryThread.Join(250); if(aux!=null)aux.Dispose();
+        }
+
+        static object[] SerializePresets(List<BenchPreset> list) { return list.Select(SerializePreset).ToArray(); }
+
+        static Dictionary<string, object> SerializePreset(BenchPreset p)
+        {
+            return new Dictionary<string, object>
+            {
+                { "calibratedAt", p.CalibratedAt }, { "calibrationSource", p.CalibrationSource }, { "name", p.Name },
+                { "note", p.Note }, { "context",p.setup.context }, { "dynSign",p.setup.dynSign },
+                { "calFit",p.setup.calFit },{ "speedRpm",p.setup.speedRpm },{ "bidirectional",p.setup.bidirectional },
+                { "maxMv",p.setup.maxMv },{ "stepMv",p.setup.stepMv },{ "verifyTargetNm",p.setup.verifyTargetNm },
+                { "dynDecimals", (int)p.DynDecimals },
+                { "maxTorqueNm", p.MaxTorqueNm },
+                { "maxCurrentA", p.MaxCurrentA },
+                { "dacLimitMv", (int)p.DacLimitMilliV },
+                { "kpX100", (int)p.KpX100 },
+                { "kiX100", (int)p.KiX100 },
+                { "kdX100", (int)p.KdX100 },
+                { "updatedAt", p.UpdatedAt },
+                { "feedforward", (p.Feedforward ?? new FeedforwardPoint[0]).Select(pt => new Dictionary<string, object> {
+                    { "torqueMnm", (int)pt.TorqueMilliNm }, { "mv", (int)pt.MilliV }
+                }).ToArray() }
+            };
+        }
+
+    }
+}

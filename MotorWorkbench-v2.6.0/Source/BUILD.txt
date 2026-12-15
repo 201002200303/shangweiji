@@ -1,0 +1,14 @@
+MotorWorkbench v2.6.1 · Windows / .NET Framework 4.8
+完整回归和背隙分析需要 Python 3.9+，默认 python，可用 MWB_PYTHON 指定解释器路径。另运行 python Source/Automation/test_adapter.py。
+桌面只保留 WebView2。离线回归覆盖协议、控制和试验包。
+在仓库根目录以 PowerShell 执行：
+  .\Source\build.ps1
+  .\Source\verify.ps1
+  .\Source\gui-verify.ps1
+  .\Source\check-versions.ps1
+  .\Source\package.ps1
+build 可用 -OutputDirectory 指定输出目录。verify 只运行离线测试，需要 Windows 图形桌面。
+package 验证文档并重新编译，然后将 EXE、ZIP 及散列同步到根目录与 Source。
+React 源码改动后，在 Source/web-ui 依次执行 npm ci、npx tsc --noEmit、npm test、npm run build，生成并同步 Source/ui.html。
+包内 Source/.deps 提供 WebView2 SDK，Source/ui.html 可用于离线重建上位机。
+固件编译与板型配置见 Firmware_H723/README.md。V1、V2 目标分别输出到 validation 下对应版本目录。

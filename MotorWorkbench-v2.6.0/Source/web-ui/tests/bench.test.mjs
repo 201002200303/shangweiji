@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import ts from 'typescript';
+
+async function load(name) {
+  const source=readFileSync(new URL('../src/'+name+'.ts',import.meta.url),'utf8');
+  const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}});
+  return import('data:text/javascript;base64,'+Buffer.from(compiled.outputText).toString('base64'));
+}
+const {selectedCurve,flashPatch,currentCheck,ffKey,flashError,freshName,thermalSuggestions}=await load('utils/bench');
+const {makeStep,makeGroup}=await load('types');
+const {scopeData,lastMeasuredIndex}=await load('utils/scopeData');
+const curve=[{mv:0,torqueMnm:0},{mv:3200,torqueMnm:1140}];
+const scan=[{mv:0,torqueMnm:0},{mv:2600,torqueMnm:3200}];
+const state={connected:true,bootId:3,connectionId:4,scanCurve:scan,calVerify:{
+  bootId:3,connectionId:4,targetNm:1,speedRpm:20,currentA:2.3,feedforwardKey:ffKey(curve)
+}};
+const board={feedforward:curve};
+
+test('an empty local template never borrows the last scan or the running table',()=>{
+  assert.deepEqual(selectedCurve('local',state,board,{feedforward:[]}),[]);
+  assert.equal(selectedCurve('local',state,board,undefined),undefined);
+  assert.deepEqual(selectedCurve('empty',state,board,{feedforward:curve}),[]);
+});
+test('each source is independent and an empty board stays empty',()=>{
+  assert.equal(selectedCurve('scan',state,board),scan);
+  assert.equal(selectedCurve('board',state,board),curve);
+  assert.equal(selectedCurve('board',state,null,{feedforward:curve}),undefined);
+  assert.deepEqual(selectedCurve('board',state,{feedforward:[]},{feedforward:curve}),[]);
+});
+test('one Flash patch sends the selected table and both limits, preserving other parameters',()=>{
+  const preset={feedforward:curve,maxCurrentA:7.25,dacLimitMv:5000,dynSign:-1,kpX100:100};
+  assert.deepEqual(flashPatch(preset),{feedforward:curve,motorLimitMa:7250,dacLimitMv:5000});
+});
+test('missing acknowledgements are not reported as success or rejection',()=>{
+  assert.match(flashError(new Error('超时')),/未确认/);
+  assert.match(flashError(new Error('板卡拒绝 SetParams · FlashFull')),/拒绝/);
+});
+test('only the verified board, curve, connection and command can show a current result',()=>{
+  const matches=(s=state,p=board,d=curve,t=1,i=2.3,v=20)=>currentCheck(s,p,d,t,i,v);
+  assert.equal(matches(),true);
+  assert.equal(matches({...state,connectionId:5}),false);
+  assert.equal(matches({...state,bootId:5}),false);
+  assert.equal(matches({...state,calVerify:null}),false);
+  assert.equal(matches({...state,connected:false}),false);
+  assert.equal(matches(state,{...board,dynSign:-1}),false);
+  assert.equal(matches(state,{...board,dynDecimals:2}),false);
+  assert.equal(matches(state,{...board,dynZeroMilliNm:10}),false);
+  assert.equal(matches(state,{feedforward:scan}),false);
+  assert.equal(matches(state,board,scan),false);
+  assert.equal(matches(state,board,curve,2),false);
+  assert.equal(matches(state,board,curve,1,2.4),false);
+  assert.equal(matches(state,board,curve,1,2.3,30),false);
+});
+test('new plan defaults avoid case-insensitive name collisions',()=>{
+  assert.equal(freshName([{name:'AX 1'},{name:'Ax 2'}],'ax'),'ax 3');
+});
+test('duplicating a group or step generates a separate edit target',()=>{
+  for(const make of [makeGroup,makeStep]){
+    const first=make();
+    const copies=[first,make({...first,id:undefined}),make({...first,id:undefined})];
+    assert.equal(new Set(copies.map(c=>c.id)).size,3);
+    assert.ok(copies.every(c=>!!c.id));
+  }
+});
+test('a missing sample ends the trace and a fit extension preserves the last actual reading',()=>{
+  const rows=[0,null,4,null].map((torque,t)=>({t,torque}));
+  const [,values]=scopeData(rows,[{key:'torque'}]);
+  assert.deepEqual(values,[0,null,4,null]);
+  assert.equal(values[lastMeasuredIndex(values.length,false)],null);
+  const [,extended]=scopeData(rows.slice(0,3),[{key:'torque'}],10);
+  assert.equal(extended[lastMeasuredIndex(extended.length,true)],4);
+});
+test('a stream interruption inserts a plotting gap without creating a measured sample',()=>{
+  const rows=[{t:3,torque:0,phaseA:4},{t:9,torque:6,phaseA:2,gapBefore:true}];
+  assert.deepEqual(scopeData(rows,[{key:'torque'},{key:'phaseA'}]),[[3,6,9],[0,null,6],[4,null,2]]);
+  assert.equal(rows.length,2);
+});
+
+test('rotary thermal recommendations use sensor torque and prefer the rated actuator current',()=>{
+  const series={suggested:{rated:90},jointModule:{ratedTorqueNm:10,ratedCurrentA:7},transmission:{effectiveKt:18}};
+  assert.deepEqual(thermalSuggestions(series,true),{loadTorqueNm:90,startTorqueNm:90,maxTorqueNm:90,rotaryCurrentLimitA:7});
+  series.jointModule.ratedCurrentA=null;
+  assert.equal(thermalSuggestions(series,true).rotaryCurrentLimitA,5);
+  assert.equal(thermalSuggestions(series,false).maxCurrentA,5);
+  series.transmission.effectiveKt=null;
+  assert.equal(thermalSuggestions(series,true).rotaryCurrentLimitA,null);
+});

@@ -1,0 +1,32 @@
+using System;
+namespace MotorWorkbench
+{
+    internal static class ModernRegression
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            try
+            {
+                ExperimentCatalog.Folder=System.IO.Path.Combine(args[0],"test-packages");
+                Bootstrap.Initialize();
+                Environment.SetEnvironmentVariable("MWB_TEST_DATA",args[0]);
+                TransmissionChecks.Run();
+                VirtualFixtureChecks.Run();
+                BenchPlanChecks.Run();
+                CalibrationPipelineChecks.Run();
+                ControlAudit.Run();
+                BoardProtocolChecks.Run(args[1]);
+                VirtualBoardChecks.Run();
+                H723Checks.Run();
+                BoardActivityChecks.Run();
+                TrialPlanChecks.Run();
+                ArchiveChecks.Run(args[0]);
+                StiffnessChecks.Run();
+                ThermalEquilibriumChecks.Run();
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+        }
+    }
+}
