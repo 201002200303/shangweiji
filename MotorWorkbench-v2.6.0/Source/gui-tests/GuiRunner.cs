@@ -21,7 +21,7 @@ internal static class GuiRunner
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     static readonly List<string> Results = new List<string>();
     static readonly List<string> Shots = new List<string>();
-    const string Version = "2.8.0";
+    const string Version = "3.0.0";
     const string FirmwareVersion = "2.4.3";
     const int Port = 18921;
     const string ThermalPlot = "document.querySelector('[data-experiment-scope] [data-scope-pane][data-channels~=motorC] .uplot')";
@@ -96,7 +96,7 @@ internal static class GuiRunner
             double avgErr = Convert.ToDouble(vObj["avgErrorNm"]);
             Assert((bool)vObj["passed"] && Convert.ToInt32(vObj["samples"])>=10,"distinct self-test samples");
             Assert(avgErr <= 0.08, "verify closed-loop error <= 0.08 Nm, got " + avgErr);
-            Pass(string.Format("T3 DYN-200 调零 + 2.5 秒闭环自检（目标 1.5 N·m，实测均值 {0} N·m，误差 ±{1} N·m）",
+            Pass(string.Format("T3 DYN-200 调零 + 稳态独立采样自检（目标 1.5 N·m，实测均值 {0} N·m，误差 ±{1} N·m）",
                 vObj["avgMeasuredNm"], vObj["avgErrorNm"]));
 
             // 4. Group + Segment test: duration-limited group with ramp 1.0 -> 2.5 Nm
@@ -160,18 +160,35 @@ internal static class GuiRunner
                 string.Format("stall check failed: out={0}, meas={1}, minCur={2}", stallOut, stallMeas, minStallCur));
             Pass(string.Format("T6 虚拟板堵转闭环（抱死 {0:F1} V，终点 {1:F3} N·m，最低电流 {2:F3} A 无反转）", stallOut, stallMeas, minStallCur));
 
-            page.ClickButton("试验示波台",false);
+            page.ClickButton("试验工作台",false);
             VerifyAutoLoad(page, outDir);
+            page.ClickButton("试验工作台",false);
+            page.ClickButton("自由编排",false);
+            page.ClickButton("三曲线对照",false);
+            page.WaitFor("document.querySelector('.mw-trace canvas') && !!document.querySelector('input[aria-label=时间游标]')","live history and command trace");
+            page.Capture(outDir,"34_trace.png","实测与下发 · 时间游标");
+            page.ClickButton("计划预览",false);
+            SetExperimentField(page,"select[aria-label=制动模式]","closed_nm");
+            SetExperimentField(page,"select[aria-label=电机模式]","position");
+            SetExperimentField(page,"select[aria-label=电机波形]","sine");
+            page.SetNumber("幅值","180");
+            page.WaitFor("document.querySelector('.mw-advice')?.innerText.includes('94.25') && document.querySelector('select[aria-label=制动模式]').value==='closed_nm'","speed conflict and independent brake");
+            page.Capture(outDir,"35_speed.png","位置给定 · 期望速度核对");
+            page.ClickButton("匹配 95 rpm",false);
+            page.WaitFor("document.querySelector('.mw-advice')?.innerText.includes('期望 95')","opt-in speed matching");
+            SetExperimentField(page,"select[aria-label=电机模式]","current");
+            Assert(page.InputValue("幅值")=="2","restore motor-specific amplitude");
+            Pass("V3 溯源条、三曲线游标、独立制动、95 rpm 显式匹配和按模式恢复");
             VerifyNumericInput(page, outDir);
             VerifySafetyReadback(page, outDir);
             VerifyCompiledPlan(page);
             VerifyConfirmedStops();
-            page.ClickButton("试验示波台", false);
+            page.ClickButton("试验工作台", false);
             page.ClickButton("检查限值", false);
             page.WaitFor("document.body.innerText.includes('板卡读回 · 相电流上限')", "effective current and voltage limits");
-            page.Capture(outDir,"07_limits.png","试验示波台 · 限值预检");
+            page.Capture(outDir,"07_limits.png","试验工作台 · 限值预检");
             Pass("T12 新版界面显示生效限制");
-            page.ClickButton("试验库",false);
+            page.ClickButton("标准试验库",false);
             SetExperimentField(page, "select[aria-label=试验包]", "stiffness");
             page.WaitFor("document.querySelectorAll('[data-primary] input').length===3 && document.querySelector('[data-param=ff]').closest('details').open===false","three routine fields, tuning collapsed");
             page.Evaluate("document.querySelector('button[title=切换浅色外观]')?.click();Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='知道了')?.click();true");
@@ -818,13 +835,13 @@ internal static class GuiRunner
         page.FocusNumber(duration);
         page.Key("Backspace", 8);
         page.Blur();
-        Assert(page.InputValue(duration) == "0.1", "positive-minimum input normalizes to 0.1 on blur");
+        Assert(page.InputValue(duration) == "5", "empty non-zero input retains previous committed value");
         page.FocusNumber(duration);
         page.InsertText("0.05");
         Assert(page.InputValue(duration) == "0.05", "minimum is applied after editing");
         page.Key("Enter", 13);
-        Assert(page.InputValue(duration) == "0.1", "Enter clamps to the minimum");
-        Pass("T8 WebView2 数字输入（Backspace 清空无回弹、重输 5、失焦归零与正下限、负数小数和 Enter 落定）");
+        Assert(page.InputValue(duration) == "0.05", "Enter preserves the entered number without clamping");
+        Pass("T8 WebView2 数字输入（Backspace 清空无回弹、重输 5、空值回退与保留越界输入、负数小数和 Enter 落定）");
     }
 
     static void VerifySafetyReadback(BrowserPage page, string outDir)
@@ -874,6 +891,7 @@ internal static class GuiRunner
         Pass("产品预览、规格登记和草稿带入，取消不改台架");
         page.WaitFor("document.body.innerText.includes('测量通道') && document.body.innerText.includes('回采 · OUT1')","five channel monitor");
         page.Capture(outDir,"12_channels.png","五路测量通道 · 虚拟板");
+        page.ClickButton("台架与标定",false);
         page.ClickButton("台架装夹",true);
         page.WaitFor("document.querySelector('[data-bench-preview]')?.innerText.includes('前馈 未知')","blank A has no model estimate");
         SetExperimentField(page,"select[aria-label=传动方式]","series_gearbox");
@@ -895,6 +913,7 @@ internal static class GuiRunner
         page.WaitFor("document.querySelector('[data-bench-preview]')?.innerText.includes('前馈 0.714286')","restore direct fixture");
         page.ClickButton("保存装夹",false);
         page.WaitFor("!document.querySelector('aside[aria-label=台架装夹]')","direct bench saved");
+        page.ClickButton("设备与安全",false);
         page.Evaluate("window.mwbTestFetch = window.fetch; window.fetch = (url, init) => {" +
             " if (url === '/api/params' && init.method === 'POST') { window.mwbWrites=(window.mwbWrites||0)+1; window.mwbSafetyPatch = JSON.parse(init.body); }" +
             " if (url === '/api/params' && init.method !== 'POST' && window.mwbFailParamRead)" +
@@ -944,7 +963,7 @@ internal static class GuiRunner
             page.WaitFor("document.body.innerText.includes('已撤销上次应用')","undo applied RAM");
             Assert(SampleNumber((Dictionary<string,object>)GetJson("/api/params")["params"],"ntcTripC")==oldThreshold,"undo readback");
             page.ClickButton("关闭",false);
-            page.ClickButton("台架管理", false);
+            page.ClickButton("台架与标定", false);
             page.WaitFor("document.body.innerText.includes('板卡实读 · 3 位')", "initial calibration readback settled");
             page.WaitFor("!document.body.innerText.includes('2 位 (0.01)') && document.body.innerText.includes('3 位 (0.001)')","three decimal control");
             page.ClickButton("反向 (-1)", false);
@@ -1026,7 +1045,7 @@ internal static class GuiRunner
             page.WaitFor("window.mwbWrites===2 && window.mwbSafetyPatch.persist===true && window.mwbSafetyPatch.saveDefaults===true && document.body.innerText.includes('上电默认值已提交')","explicit persistence");
             PostJson("/api/params",SafetyWrite(baseline,new {feedforward=codec.DeserializeObject(oldCurve),
                 motorLimitMa=parameters["motorLimitMa"],dacLimitMv=parameters["dacLimitMv"]}));
-            page.ClickButton("台架管理",false);
+            page.ClickButton("台架与标定",false);
             page.WaitFor("document.body.innerText.includes('将保存')","wizard remembers selected step");
             page.ClickButton("历史版本",false);
             page.WaitFor("document.querySelector('select[aria-label=历史方案]')?.innerText.includes('原台架副本')","archived copy");
@@ -1066,7 +1085,7 @@ internal static class GuiRunner
         var samples = RunSamples();
         Assert(samples.Length > 0 && samples.All(s => SampleNumber(s, "motorCmd") == 0 && SampleNumber(s, "outCmdV") == 0),
             "Rest execution uses the same compiled zeros");
-        page.ClickButton("试验示波台", false);
+        page.ClickButton("试验工作台", false);
         page.ClickButton("计划预览", false);
         page.WaitFor("document.body.innerText.includes('预计总时长')", "frontend displaying compiled plan");
         // Verify single-cycle preview & global multi-round execution (v2.4.0)

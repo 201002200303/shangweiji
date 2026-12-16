@@ -1,4 +1,4 @@
-MotorWorkbench v2.8.0 · Windows / .NET Framework 4.8
+MotorWorkbench v3.0.0 · Windows / .NET Framework 4.8
 完整回归和背隙分析需要 Python 3.9+，默认 python，可用 MWB_PYTHON 指定解释器路径。另运行 python Source/Automation/test_adapter.py。
 桌面只保留 WebView2。离线回归覆盖协议、控制和试验包。
 在仓库根目录以 PowerShell 执行：
@@ -12,3 +12,5 @@ package 验证文档并重新编译，然后将 EXE、ZIP 及散列同步到根�
 React 源码改动后，在 Source/web-ui 依次执行 npm ci、npx tsc --noEmit、npm test、npm run build，生成并同步 Source/ui.html。
 包内 Source/.deps 提供 WebView2 SDK，Source/ui.html 可用于离线重建上位机。
 固件编译与板型配置见 Firmware_H723/README.md。V1、V2 目标分别输出到 validation 下对应版本目录。
+
+日常快速回归可用 powershell -ExecutionPolicy Bypass -File Source/verify.ps1 -Quick，正式交付保留完整回归与桌面验收。

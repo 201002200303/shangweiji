@@ -1,3 +1,6 @@
+import type {Bench} from './Bench';
+import {changeMotor,changeBrake,advice} from '../utils/engineering';
+import {TraceViewer} from './TraceViewer';
 import React, { useState } from 'react';
 import { NumericInput } from './NumericInput';
 import {
@@ -13,6 +16,9 @@ import {
 } from 'lucide-react';
 
 interface Props {
+  bench?:Bench;
+  chosen:string;
+  choose:(id:string)=>void;
   state: AppState;
   samples: Sample[];
   groups: TrialGroup[];
@@ -100,15 +106,15 @@ type Selection = { kind: 'group'; groupId: string } | { kind: 'step'; groupId: s
 
 export const TrialWorkspace: React.FC<Props> = ({
   state, samples, groups, setGroups, globalPlan, setGlobalPlan, canUndo, onUndo, dark, scopePrefs, onChangeScopePrefs,
-  onStart, onStop, limitReport, onInspectLimits, onClearLimitReport
+  onStart, onStop, limitReport, onInspectLimits, onClearLimitReport, bench,chosen,choose
 }) => {
-  const [sel, setSel] = useState<Selection>(() =>
-    groups[0]?.steps[0]
-      ? { kind: 'step', groupId: groups[0].id, stepId: groups[0].steps[0].id }
-      : { kind: 'group', groupId: groups[0]?.id || '' }
-  );
+  const [sel, setSel]=useState<Selection>(()=>{
+    const g=groups.find(g=>g.steps.some(s=>s.id===chosen))||groups[0];
+    const step=g?.steps.find(s=>s.id===chosen)||g?.steps[0];
+    return step?{kind:'step',groupId:g.id,stepId:step.id}:{kind:'group',groupId:g?.id||''}
+  });
   const [sideTab, setSideTab] = useState<'tree' | 'templates' >('tree');
-  const [viewMode, setViewMode] = useState<'auto' | 'preview' | 'scope'>('auto');
+  const [viewMode, setViewMode] = useState<'auto' | 'preview' | 'scope'|'compare'|'report'>('auto');
   const [scopeFullscreen, setScopeFullscreen] = useState<boolean>(false);
 
   const selectedGroup = groups.find((g) => g.id === sel.groupId) || groups[0];
@@ -116,6 +122,9 @@ export const TrialWorkspace: React.FC<Props> = ({
     ? selectedGroup?.steps.find((s) => s.id === sel.stepId) || selectedGroup?.steps[0]
     : null;
   const showScope = viewMode === 'scope' || (viewMode === 'auto' && (state.running || samples.length > 0));
+  React.useEffect(()=>choose(selectedStep?.id||''),[selectedStep?.id,choose]);
+  const hint=selectedStep&&advice(selectedStep,bench?.transmission.effectiveKt);
+  const setField=(patch:Partial<TrialStep>)=>selectedStep&&mutateStep(selectedGroup.id,selectedStep.id,patch,true);
 
   const mutateGroup = (gid: string, patch: Partial<TrialGroup>, recordUndo = false) => {
     setGroups(groups.map((g) => (g.id === gid ? { ...g, ...patch } : g)), recordUndo);
@@ -143,6 +152,7 @@ export const TrialWorkspace: React.FC<Props> = ({
     const nextMotorStart = base && isTwoPoint(base.motorShape) ? base.motorEnd : (base?.motorStart ?? 20);
     const nextBrakeStart = base && isTwoPoint(base.brakeShape) ? base.brakeEnd : (base?.brakeStart ?? 1.0);
     const ns = makeStep(base ? {
+      ...base,id:undefined,
       name: `段 ${selectedGroup.steps.length + 1}`,
       mode: base.mode,
       durationVal: base.durationVal,
@@ -267,9 +277,8 @@ export const TrialWorkspace: React.FC<Props> = ({
   };
 
   const latest = state.latest;
-  const torqueErr = latest && latest.torque != null && latest.targetTorque > 0
-    ? (state.lockStage ? Math.abs(latest.torque) : latest.torque) - latest.targetTorque
-    : null;
+  const torqueErr=latest?.torque!=null&&latest.controlTarget!=null
+    ? (latest.sentBrakeNm!=null?Math.abs(latest.torque):latest.torque)-latest.controlTarget:null;
   const errColor = torqueErr == null
     ? 'var(--muted)'
     : Math.abs(torqueErr) <= 0.04 ? '#10b981' : Math.abs(torqueErr) <= 0.12 ? '#f59e0b' : '#ef4444';
@@ -296,7 +305,7 @@ export const TrialWorkspace: React.FC<Props> = ({
           <div className="flex items-baseline gap-1.5 tabular whitespace-nowrap">
             <span className="text-[16px] font-semibold">{fmtNum(latest?.torque, 3)}</span>
             <span className="text-[11px]" style={{ color: 'var(--muted)' }}>N·m</span>
-            <span className="ml-auto text-[11px] text-sky-400">目标 {fmtNum(latest?.targetTorque, 2, '0.00')}</span>
+            <span className="ml-auto text-[11px] text-sky-400">{latest?.controlTarget!=null?'目标 '+fmtNum(latest.controlTarget,2):latest?.sentBrakeV!=null?'定压 '+fmtNum(latest.sentBrakeV,3)+' V':'观测'}</span>
           </div>
         </div>
 
@@ -749,7 +758,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                       {selectedStep.mode === 'sine_stall' ? (
                         <div className="space-y-2.5 pt-2 hairline-t">
                           <div className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                            抱闸稳压 0.6 秒后双向寻峰。空行程按实测位移加速，接触后按局部刚度加载，再按实测加载与卸载曲线跟踪正弦扭矩。峰值、抱闸电压、有效限流或寻峰倍率改变时重新寻峰。只改周期不重寻。首周期后根据实测相位修正提前量，范围为 0 至周期的 10%，最多 160 ms。按次数执行无独立寻峰超时，制动力不足时可能持续寻找。
+                            抱闸稳压 → 双向寻峰 → 位置跟踪。<details><summary className="cursor-pointer">查看速度、相位和复用条件</summary>抱闸稳压 0.6 秒后双向寻峰。空行程按实测位移加速，接触后按局部刚度加载，再按实测加载与卸载曲线跟踪正弦扭矩。峰值、抱闸电压、有效限流或寻峰倍率改变时重新寻峰。只改周期不重寻。首周期后根据实测相位修正提前量，范围为 0 至周期的 10%，最多 160 ms。按次数执行无独立寻峰超时，制动力不足时可能持续寻找。执行速度字段为 6–80 rpm，过空程为 12–90 rpm。</details>
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <Field label="抱死电压" unit="V">
@@ -758,39 +767,51 @@ export const TrialWorkspace: React.FC<Props> = ({
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
                             <Field label="目标峰值扭矩" unit="N·m">
-                              <NumericInput step={5} min={0.5} max={1000} value={selectedStep.sineStallPeakNm ?? 50}
+                              <NumericInput step={5} min={0.1} max={2000} value={selectedStep.sineStallPeakNm ?? 50}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { sineStallPeakNm: v })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <Field label="相电流上限" unit="A">
-                              <NumericInput step={1} min={0.5} max={400} value={selectedStep.stallMaxCurrentA}
+                              <NumericInput step={1} min={0.2} max={409.5} value={selectedStep.stallMaxCurrentA}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { stallMaxCurrentA: v })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
                             <Field label="正弦周期" unit="s">
-                              <NumericInput step={1} min={0.5} max={300} value={selectedStep.sineStallPeriodS ?? 10}
+                              <NumericInput step={1} min={0.2} max={3600} value={selectedStep.sineStallPeriodS ?? 10}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { sineStallPeriodS: v })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
                           </div>
                           <div className="grid grid-cols-2 gap-2 items-end">
                             <Field label="寻峰速度倍率" unit="×">
-                              <NumericInput step={0.1} min={0.5} max={4} value={Math.max(0.5, Math.min(4, (selectedStep.sineStallRampAps ?? 1.5) / 1.5))}
+                              <NumericInput step={0.1} min={0.5} max={4} value={Number(((selectedStep.sineStallRampAps ?? 1.5) / 1.5).toPrecision(6))}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { sineStallRampAps: v * 1.5 })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
                             <div className="h-[28px] flex items-center text-[11px] tabular" style={{ color: 'var(--muted)' }}>
-                              ≈ {(toSeconds(selectedStep.durationVal, selectedStep.durationUnit) / Math.max(0.1, selectedStep.sineStallPeriodS ?? 10)).toFixed(1)} 个正弦循环
+                              ≈ {(toSeconds(selectedStep.durationVal, selectedStep.durationUnit) / (selectedStep.sineStallPeriodS ?? 10)).toFixed(1)} 个正弦循环
                             </div>
                           </div>
                         </div>
                       ) : selectedStep.mode === 'stall' ? (
                         <div className="space-y-2.5 pt-2 hairline-t">
-                          <div className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                            制动器抱死轴，配套固件根据扭矩与角度估算局部刚度，调节位置跟踪目标扭矩。
-                          </div>
+                <Field label="堵转控制策略">
+                  <select aria-label="堵转控制策略" className="studio-input w-full p-2" value={selectedStep.stallServo||'position'}
+                    onChange={e=>setField({stallServo:e.target.value as 'current'|'position'})}>
+                    <option value="position">板端位置跟踪</option><option value="current">轴端电流前馈 + 扭矩反馈</option>
+                  </select>
+                </Field>
+                {selectedStep.stallServo==='current'?<>
+                  <button type="button" className="studio-btn p-1" disabled={!bench?.transmission.effectiveKt}
+                    onClick={()=>setField({servoKt:bench?.transmission.effectiveKt??undefined})}>从装夹填入 Kt</button>
+                  <div className="grid grid-cols-2 gap-2">{(['servoKt','servoSlew','servoSlipRpm','servoTripNm'] as const).map((k,i)=>
+                    <Field key={k} label={['轴端 Kt','电流斜率','滑移中止','过矩中止'][i]} unit={['N·m/A','A/s','rpm','N·m'][i]}>
+                      <NumericInput step={.1} value={selectedStep[k]??0} onChange={n=>setField({[k]:n})} className="studio-input w-full p-1"/>
+                    </Field>)}</div>
+                  <p>各项须为正，限流 ≤327.67 A。抱闸准备后按 I=T/Kt 加 PI 修正，触及滑移或过矩、反馈中断时停机。</p>
+                </>:<p>板端闭环调节位置跟踪目标扭矩，速度字段 3–18 rpm，角度变化率 ±26°/s。</p>}
                           <div className="grid grid-cols-2 gap-2">
                             <Field label="抱死电压" unit="V">
                               <NumericInput step={0.5} min={0} max={10} value={selectedStep.stallLockV}
@@ -798,7 +819,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
                             <Field label="相电流上限" unit="A">
-                              <NumericInput step={0.2} min={0.1} max={400} value={selectedStep.stallMaxCurrentA}
+                              <NumericInput step={0.2} min={0.1} max={selectedStep.stallServo==="current"?327.67:409.5} value={selectedStep.stallMaxCurrentA}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { stallMaxCurrentA: v })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
@@ -828,13 +849,13 @@ export const TrialWorkspace: React.FC<Props> = ({
                           {isPeriodic(selectedStep.stallShape) && (
                             <div className="grid grid-cols-2 gap-2">
                               <Field label="频率" unit="Hz">
-                                <NumericInput step={0.1} min={0.01} value={selectedStep.stallFreqHz}
+                                <NumericInput step={0.1} min={0} value={selectedStep.stallFreqHz}
                                   onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { stallFreqHz: v })}
                                   className="w-full h-[28px] px-2 studio-input tabular" />
                               </Field>
                               {selectedStep.stallShape === 'pulse' && (
                                 <Field label="占空比" unit="0~1">
-                                  <NumericInput step={0.1} min={0.05} max={0.95} value={selectedStep.stallDuty}
+                                  <NumericInput step={0.1} min={0} max={1} value={selectedStep.stallDuty}
                                     onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { stallDuty: v })}
                                     className="w-full h-[28px] px-2 studio-input tabular" />
                                 </Field>
@@ -851,18 +872,12 @@ export const TrialWorkspace: React.FC<Props> = ({
                             </div>
                             <div className="grid grid-cols-2 gap-2">
                               <select value={selectedStep.motorMode}
-                                onChange={(e) => {
-                                  const motorMode = e.target.value as MotorMode;
-                                  let brakeMode = selectedStep.brakeMode;
-                                  if (brakeMode === 'closed_nm' && motorMode !== 'speed' && motorMode !== 'rest') brakeMode = 'lock_nm';
-                                  if (brakeMode === 'lock_nm' && motorMode === 'rest') brakeMode = 'off';
-                                  mutateStep(selectedGroup.id, selectedStep.id, { motorMode, brakeMode });
-                                }}
+                    aria-label="电机模式" onChange={e=>setField(changeMotor(selectedStep,e.target.value as MotorMode))}
                                 className="h-[28px] px-2 studio-input text-[12px]">
                                 {Object.entries(MOTOR_MODE_LABELS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
                               </select>
                               <select value={selectedStep.motorShape}
-                                onChange={(e) => mutateStep(selectedGroup.id, selectedStep.id, { motorShape: e.target.value as WaveShape })}
+                    aria-label="电机波形" onChange={(e) => mutateStep(selectedGroup.id, selectedStep.id, { motorShape: e.target.value as WaveShape })}
                                 disabled={selectedStep.motorMode === 'rest'}
                                 className="h-[28px] px-2 studio-input text-[12px]">
                                 {Object.entries(SHAPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -897,7 +912,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                                   <div className="grid grid-cols-2 gap-2">
                                     {isPeriodic(selectedStep.motorShape) && (
                                       <Field label="频率" unit="Hz">
-                                        <NumericInput step={0.1} min={0.01} value={selectedStep.motorFreqHz}
+                                        <NumericInput step={0.1} min={0} value={selectedStep.motorFreqHz}
                                           onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { motorFreqHz: v })}
                                           className="w-full h-[28px] px-2 studio-input tabular" />
                                       </Field>
@@ -911,6 +926,18 @@ export const TrialWorkspace: React.FC<Props> = ({
                                     )}
                                   </div>
                                 )}
+                  {selectedStep.motorMode==='position'&&<Field label="期望速度 · 0.1–3276.7" unit="rpm">
+                    <NumericInput min={.1} max={3276.7} step={1} value={selectedStep.motorSpeedLimitRpm} onChange={motorSpeedLimitRpm=>setField({motorSpeedLimitRpm})} className="studio-input p-1.5 w-full"/>
+                  </Field>}
+                  {selectedStep.motorShape==='pulse'&&<Field label="高电平占空比 · 0–100" unit="%">
+                    <NumericInput min={0} max={100} step={1} value={selectedStep.motorDuty*100} onChange={n=>setField({motorDuty:n/100})} className="studio-input p-1 w-full"/>
+                  </Field>}
+                  {selectedStep.motorMode==='mit'&&<div className="grid grid-cols-2 gap-2">
+                    {(['mitKp','mitKd'] as const).map(k=><Field key={k} label={k==='mitKp'?'MIT Kp':'MIT Kd'}>
+                      <NumericInput min={0} step={.1} value={selectedStep[k]} onChange={n=>setField({[k]:n})} className="studio-input p-1 w-full"/>
+                    </Field>)}
+                    <p className="col-span-2">按驱动器实读量程编码，无相电流限幅字段。</p>
+                  </div>}
                               </>
                             )}
                           </div>
@@ -922,7 +949,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                             </div>
                             <Field label="加载方式">
                               <select value={selectedStep.brakeMode}
-                                onChange={(e) => mutateStep(selectedGroup.id, selectedStep.id, { brakeMode: e.target.value as BrakeMode })}
+                      aria-label="制动模式" onChange={e=>setField(changeBrake(selectedStep,e.target.value as BrakeMode))}
                                 className="w-full h-[28px] px-2 studio-input text-[12px]">
                                 {Object.entries(BRAKE_MODE_LABELS).map(([k, v]) => (
                                   <option key={k} value={k} disabled={k === 'lock_nm' && selectedStep.motorMode === 'rest'}>{v}</option>
@@ -937,7 +964,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                             {selectedStep.brakeMode === 'lock_nm' && (
                               <>
                                 <Field label="目标定载扭矩" unit="N·m">
-                                  <NumericInput step={0.1} min={0.001} max={500} value={selectedStep.brakeStart}
+                                  <NumericInput step={0.1} min={0.001} max={2147483.647} value={selectedStep.brakeStart}
                                     onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { brakeStart: v })}
                                     className="w-full h-[28px] px-2 studio-input tabular" />
                                 </Field>
@@ -952,7 +979,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                                         className="min-w-0 w-full h-[28px] px-2 studio-input tabular" />
                                     </Field>
                                     <Field label="寻压限流" unit="A">
-                                      <NumericInput step={0.1} min={0.1} max={400}
+                                      <NumericInput step={0.1} min={0.1} max={6553.5}
                                         value={selectedStep.lockCurrentA ?? LOCK_LOAD_DEFAULTS.lockCurrentA}
                                         fallbackOnBlur={LOCK_LOAD_DEFAULTS.lockCurrentA}
                                         onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { lockCurrentA: v })}
@@ -966,7 +993,10 @@ export const TrialWorkspace: React.FC<Props> = ({
                                         className="min-w-0 w-full h-[28px] px-2 studio-input tabular" />
                                     </Field>
                                   </div>
-                                  <p className="text-[11px]" style={{ color: 'var(--muted)' }}>连续稳定 500 ms 后取最近 150 ms 的平均电压。寻压限流受板端相电流上限约束。同一组合的连续段，目标、寻压转速和寻压限流一致才复用锁压。只改超时不重寻。</p>
+                                  <Field label="寻压稳速容差 · 0 仅检查滑移" unit="%">
+                        <NumericInput min={0} max={100} step={1} value={selectedStep.lockSpeedTolerancePct??0} onChange={lockSpeedTolerancePct=>setField({lockSpeedTolerancePct})} className="studio-input w-full p-1"/>
+                      </Field>
+                      <p className="text-[11px]" style={{color:'var(--muted)'}}>转速至少 3 rpm，扭矩误差 ≤max(0.03 N·m, 3%)。连续稳定 500 ms 后锁最近 150 ms 的平均电压。相邻同目标、转速、容差及限流可复用。全程跟踪请选择动态扭矩闭环。</p>
                                 </details>
                               </>
                             )}
@@ -981,7 +1011,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                                 </Field>
                                 <div className="grid grid-cols-2 gap-2">
                                   <Field label={selectedStep.brakeShape === 'sine' || selectedStep.brakeShape === 'triangle' ? '中心值' : '起始值'} unit={selectedStep.brakeMode === 'direct_v' ? 'V' : 'N·m'}>
-                                    <NumericInput step={0.1} min={0} max={selectedStep.brakeMode === 'direct_v' ? 10 : 100}
+                                    <NumericInput step={0.1} min={0} max={selectedStep.brakeMode === 'direct_v' ? 10 : 2147483.647}
                                       value={selectedStep.brakeStart}
                                       onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { brakeStart: v })}
                                       className="w-full h-[28px] px-2 studio-input tabular" />
@@ -998,13 +1028,13 @@ export const TrialWorkspace: React.FC<Props> = ({
                                 {isPeriodic(selectedStep.brakeShape) && (
                                   <div className="grid grid-cols-2 gap-2">
                                     <Field label="频率" unit="Hz">
-                                      <NumericInput step={0.1} min={0.01} value={selectedStep.brakeFreqHz}
+                                      <NumericInput step={0.1} min={0} value={selectedStep.brakeFreqHz}
                                         onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { brakeFreqHz: v })}
                                         className="w-full h-[28px] px-2 studio-input tabular" />
                                     </Field>
                                     {selectedStep.brakeShape === 'pulse' && (
                                       <Field label="占空比" unit="0~1">
-                                        <NumericInput step={0.1} min={0.05} max={0.95} value={selectedStep.brakeDuty}
+                                        <NumericInput step={0.1} min={0} max={1} value={selectedStep.brakeDuty}
                                           onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { brakeDuty: v })}
                                           className="w-full h-[28px] px-2 studio-input tabular" />
                                       </Field>
@@ -1026,7 +1056,7 @@ export const TrialWorkspace: React.FC<Props> = ({
             <div className="p-2.5 hairline-t space-y-2 shrink-0" style={{ background: 'var(--surface)' }}>
               <div className="grid grid-cols-4 gap-1">
                 <button
-                  onClick={() => { setViewMode('scope'); onStart(true, true); }}
+                  onClick={() => { if(viewMode!=='compare')setViewMode('scope'); onStart(true, true); }}
                   disabled={state.running || state.calibrating || state.debugging}
                   className="h-[30px] studio-btn text-[11.5px] font-medium flex items-center justify-center gap-1"
                   title="离线演练勾选的组合与段"
@@ -1034,7 +1064,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                   <Eye className="w-3 h-3" /> 演练
                 </button>
                 <button
-                  onClick={() => { setViewMode('scope'); onStart(true, false); }}
+                  onClick={() => { if(viewMode!=='compare')setViewMode('scope'); onStart(true, false); }}
                   disabled={!state.connected || state.running || state.calibrating || state.debugging}
                   className="h-[30px] rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11.5px] font-semibold flex items-center justify-center gap-1 disabled:opacity-35"
                   title="实机运行已勾选的组合与段"
@@ -1042,7 +1072,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                   <Play className="w-3 h-3" /> 运行勾选
                 </button>
                 <button
-                  onClick={() => { setViewMode('scope'); onStart(false, false); }}
+                  onClick={() => { if(viewMode!=='compare')setViewMode('scope'); onStart(false, false); }}
                   disabled={!state.connected || state.running || state.calibrating || state.debugging}
                   className="h-[30px] studio-btn text-[11.5px] font-medium"
                   title="实机运行全部组合"
@@ -1081,8 +1111,18 @@ export const TrialWorkspace: React.FC<Props> = ({
 
         {/* Right: Expansive Plan Preview or Zero-Jitter uPlot Oscilloscope */}
         <section className="flex-1 min-w-0 min-h-0 flex flex-col">
+          {!scopeFullscreen&&<div className="mw-preview">
+            <div className="mw-switch">{(['preview','scope','compare','report'] as const).map((v,i)=>
+              <button key={v} aria-pressed={viewMode===v||viewMode==='auto'&&(showScope?'scope':'preview')===v}
+                onClick={()=>setViewMode(v)}>{['计划预览','实时示波','三曲线对照','本次报告'][i]}</button>)}</div>
+            {viewMode==='preview'||viewMode==='auto'&&!showScope?hint&&<>
+              <div className="mw-summary"><span>01　{hint.prepare}</span><span>02　{hint.run}</span></div>
+              {hint.notes.length>0&&<div className="mw-advice">{hint.notes.join(' · ')}
+              {hint.match&&<button className="studio-btn px-2 ml-2" onClick={()=>setField({motorSpeedLimitRpm:hint.match})}>匹配 {hint.match} rpm</button>}</div>}
+            </>:null}
+          </div>}
           {limitReport && (
-            <div className="mx-3 mt-2.5 mb-1 p-3 rounded-lg hairline text-xs space-y-1.5 shrink-0" style={{ background: 'var(--surface)' }}>
+            <div className="mx-3 mt-2.5 mb-1 p-3 rounded-lg hairline text-xs space-y-1.5 overflow-auto max-h-[45%] shrink-0" style={{ background: 'var(--surface)' }}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 font-medium">
                   <Shield className="w-3.5 h-3.5" style={{ color: limitReport.errors.length === 0 ? '#10b981' : '#ef4444' }} />
@@ -1110,7 +1150,8 @@ export const TrialWorkspace: React.FC<Props> = ({
               )}
             </div>
           )}
-          {showScope ? (
+          {viewMode==='compare'?<TraceViewer state={state} samples={samples}/>:viewMode==='report'?
+            <TraceViewer state={state} samples={samples} report/>:showScope ? (
             <UPlotOscilloscope
               samples={samples}
               dark={dark}
@@ -1118,7 +1159,6 @@ export const TrialWorkspace: React.FC<Props> = ({
               prefs={scopePrefs}
               onChangePrefs={onChangeScopePrefs}
               onToggleFullscreen={() => setScopeFullscreen((v) => !v)}
-              onSwitchPreview={() => setViewMode('preview')}
             />
           ) : (
             <DualPreviewChart
@@ -1126,7 +1166,6 @@ export const TrialWorkspace: React.FC<Props> = ({
               globalPlan={globalPlan}
               selectedGroupId={selectedGroup?.id}
               dark={dark}
-              onSwitchScope={() => setViewMode('scope')}
             />
           )}
         </section>

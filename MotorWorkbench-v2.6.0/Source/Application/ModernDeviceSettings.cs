@@ -95,7 +95,8 @@ namespace MotorWorkbench
             p.Validate();
             if (restore && Digest(p)!=Digest(undo))
                 throw new ArgumentException("撤销时不能同时编辑其他参数。");
-            if (ModernRequest.Bool(req,"saveDefaults",false) &&
+            if (persist != ModernRequest.Bool(req,"saveDefaults",false)) throw new ArgumentException("写入 Flash 必须从设备与安全核对整套参数。");
+            if (persist &&
                 (!persist || expected!=Digest(current) || Digest(p)!=expected))
                 throw new ArgumentException("请先确认完整运行参数，再保存上电默认值。");
             if (beforeWrite != null) beforeWrite();

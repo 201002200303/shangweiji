@@ -54,8 +54,11 @@ export function freshName(presets: BenchPreset[], base: string) {
 
 // Both values are referred to the sensor shaft. A series gearbox must be counted once.
 export function thermalSuggestions(bench: Bench, rotary: boolean) {
+  const ref=bench.transmission.mode==='series_gearbox'?bench.transmission.dut:bench.jointModule;
+  const factor=bench.transmission.outputFactor;
+  const rotation=ref?.catalog?.rotationNm;
   const rated = bench.suggested.rated;
-  const torque = typeof rated === 'number' ? rated : null;
+  const torque = rotary && rotation!=null ? (factor ? rotation/factor : null) : typeof rated==='number'?rated:null;
   const kt = bench.transmission.effectiveKt;
   const current = bench.jointModule.ratedCurrentA ?? (torque && kt ? torque / kt : null);
   return rotary

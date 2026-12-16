@@ -128,11 +128,11 @@ namespace MotorWorkbench
             }
             if (targetMode)
                 review.details.Add(string.Format("寻优转入复核前，按 {0:G} s 短窗口检查线圈及可用 MOS 净温升斜率，均须在设定的 ±{1:G} K/h 内，稳定确认 {2:G} s。复核结束仍独立判定斜率。",Math.Min(180,thermal.WindowS),thermal.SlopeLimitKPerH,Math.Min(30,thermal.HoldStableS)));
-            if (settings.MotorTripCentiC>0)
+            if ((settings.ProtectMask & BoardProtectionMask.Overtemp)!=0 && settings.MotorTripCentiC>0)
             {
                 double boardTrip=settings.MotorTripCentiC*.01;
-                if (targetMode && boardTrip<thermal.TargetTempC)
-                    review.errors.Add(string.Format("板卡电机过温阈值 {0:G} °C 低于目标平衡温度 {1:G} °C",boardTrip,thermal.TargetTempC));
+                if (targetMode && boardTrip<=thermal.TargetTempC)
+                    review.errors.Add(string.Format("板卡电机过温阈值 {0:G} °C 低于目标平衡温度或与之相等（{1:G} °C）",boardTrip,thermal.TargetTempC));
                 if (boardTrip<thermal.CoilTripC)
                     review.details.Add(string.Format("板卡电机过温阈值 {0:G} °C 低于本试验线圈中止阈值 {1:G} °C。启用板卡过温保护时，达到板卡阈值将优先触发板卡保护停机。",boardTrip,thermal.CoilTripC));
             }
@@ -155,8 +155,8 @@ namespace MotorWorkbench
                 review.errors.Add(string.Format("转动相电流上限须在 0.1–{0:G} A（板卡读回相电流上限）内",maxCurrent));
             double load=targetMode ? thermal.MaxTorqueNm : thermal.LoadTorqueNm;
             if (load>(H723Setpoint.BrakeDirectMvFlag-1)/1000.0) review.errors.Add("负载扭矩超出流式给定范围");
-            if (settings.TripMilliNm>0 && load>settings.TripMilliNm/1000.0)
-                review.errors.Add(string.Format("负载 {0:G} N·m 超过板卡过载阈值 {1:G} N·m",load,settings.TripMilliNm/1000.0));
+            if ((settings.ProtectMask & BoardProtectionMask.Overload)!=0 && settings.TripMilliNm>0 && load>=settings.TripMilliNm/1000.0)
+                review.errors.Add(string.Format("负载 {0:G} N·m 达到或超过板卡过载阈值 {1:G} N·m",load,settings.TripMilliNm/1000.0));
             if (Envelope!=null) Envelope.Review(review,load,rotaryCurrentLimitA,load>0?LimitReview.VoltageLimit(settings)*.001:0,settings);
             review.details.Add(string.Format("恒速 {0:G} rpm，相电流上限 {1:G} A，空载起速 {2:G} s。",speedRpm,rotaryCurrentLimitA,settle));
             review.details.Add(targetMode ? string.Format("目标线圈 {0:G} °C，MOS 上限 {1:G} °C，额定负载 {2:G} N·m，负载上限 {3:G} N·m，预热切换温差 {4:G} °C，恒载复核 {5:G} s。",thermal.TargetTempC,thermal.MosLimitC,thermal.StartTorqueNm,load,thermal.ApproachMarginC,thermal.VerifyS) :

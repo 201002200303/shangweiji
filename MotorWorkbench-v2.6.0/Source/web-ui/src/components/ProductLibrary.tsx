@@ -1,5 +1,6 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Database,Search,Plus,Star} from 'lucide-react';
+import {productsCsv,template} from '../utils/productsCsv';
 import type {Module} from './Bench';
 import {req} from '../api';
 import {ManufacturerDetails} from './ManufacturerDetails';
@@ -81,11 +82,11 @@ export function ProductLibrary({disabled,refresh,select}:Props){
   return <section className="h-full overflow-auto text-xs" data-products>
     <div className="max-w-[1300px] px-5 md:px-8 py-6 space-y-5 mx-auto">
       <header className="flex items-center flex-wrap gap-2">
-        <Database size={20}/><h2 className="font-semibold text-lg">产品库</h2>
+        <a className="studio-btn px-2 py-2" href={template} download="产品规格模板.csv">CSV 模板</a><Database size={20}/><h2 className="font-semibold text-lg">产品库</h2>
         <span style={hint}>{families} 个原厂型号 · {variants} 个安装款{rows.length>families+variants?' · '+(rows.length-families-variants)+' 项本机资料':''}</span>
         <button className={control+' ml-auto'} disabled={disabled} onClick={()=>select({id:'custom',kind:'module'})}>跳过型号，直接标定</button>
-        <label className={control+' cursor-pointer'}>导入 JSON<input type="file" className="hidden" accept=".json" disabled={waiting||disabled}
-          onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void task(async()=>stage((await submit(JSON.parse(await f.text()),false)).items))}}/></label>
+        <label className={control+' cursor-pointer'}>导入 JSON / CSV<input type="file" className="hidden" accept=".json,.csv" disabled={waiting||disabled}
+          onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void task(async()=>stage((await submit(/\.csv$/i.test(f.name)?productsCsv(await f.text()):JSON.parse(await f.text()),false)).items))}}/></label>
         <button className={primary+' inline-flex gap-1 items-center'} disabled={disabled} onClick={()=>{fail('');edit('module')}}><Plus size={14}/>登记产品</button>
       </header>
       {error&&<p role="alert" className="text-orange-500">{error}</p>}

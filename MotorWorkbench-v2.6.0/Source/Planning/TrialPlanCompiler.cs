@@ -12,7 +12,7 @@ namespace MotorWorkbench
 
     internal sealed class TrialAutoLoadPlan
     {
-        public readonly double TargetNm, SpeedRpm, CurrentA, TimeoutS;
+        public readonly double TargetNm, SpeedRpm, CurrentA, TimeoutS,SpeedTolerancePct;
 
         internal double EffectiveCurrent(BoardV2Params settings)
         {
@@ -23,15 +23,15 @@ namespace MotorWorkbench
         internal bool CanReuse(TrialAutoLoadPlan previous, BoardV2Params settings)
         {
             return previous != null && TargetNm == previous.TargetNm && SpeedRpm == previous.SpeedRpm &&
-                EffectiveCurrent(settings) == previous.EffectiveCurrent(settings);
+                SpeedTolerancePct==previous.SpeedTolerancePct && EffectiveCurrent(settings) == previous.EffectiveCurrent(settings);
         }
 
-        public TrialAutoLoadPlan(double targetNm, double speedRpm, double currentA, double timeoutS)
+        public TrialAutoLoadPlan(double targetNm, double speedRpm, double currentA, double timeoutS,double tolerance=0)
         {
             TargetNm = targetNm;
             SpeedRpm = speedRpm;
             CurrentA = currentA;
-            TimeoutS = timeoutS;
+            TimeoutS = timeoutS; SpeedTolerancePct=tolerance;
         }
     }
 
@@ -167,11 +167,12 @@ namespace MotorWorkbench
         readonly TrialWaveform motor, brake;
         readonly double currentA, speedLimitRpm, kp, kd;
         readonly ushort stallMv;
+        internal CurrentStallPlan Servo {get;private set;}
 
         public TrialStepPlan(string name, double durationS, H723Mode mode, TrialWaveform motor, double currentA = 0,
             double speedLimitRpm = 0, double kp = 0, double kd = 0, ushort stallMv = 0,
             TrialBrakeMode brakeMode = TrialBrakeMode.Off, TrialWaveform brake = default(TrialWaveform),
-            TrialAutoLoadPlan autoLoad = null, TrialSineStallPlan sineStall = null)
+            TrialAutoLoadPlan autoLoad = null, TrialSineStallPlan sineStall = null,CurrentStallPlan servo=null)
         {
             Name = name;
             DurationS = durationS;
@@ -179,6 +180,7 @@ namespace MotorWorkbench
             BrakeMode = brakeMode;
             AutoLoad = autoLoad;
             SineStall = sineStall;
+            Servo=servo;
             this.motor = motor;
             this.brake = brake;
             this.currentA = currentA;
@@ -267,10 +269,20 @@ namespace MotorWorkbench
             return Math.Max(baseDiv, Math.Min(6000, periodicDiv));
         }
 
+        internal object Describe()
+        {
+            return new {motor=MotorMode.ToString(),brake=BrakeMode.ToString(),currentA,speedLimitRpm,kp,kd,
+                stallMv,seek=AutoLoad,sine=SineStall,servo=Servo,minimum=motor.Min,maximum=motor.Max};
+        }
         internal void Review(LimitReview review, string group, H723Connection board, BoardV2Params settings,SessionEnvelope envelope=null)
         {
             string label = group + " / " + Name + " · " + MotorMode;
-            if (!board.Supports(MotorMode))
+            if (Servo!=null)
+            {
+                label=group+" / "+Name+" · 轴端电流闭环";
+                review.details.Add(label+" · I前馈=T/Kt，Kt="+Servo.kt+"，P=0.35/Kt，I=1.5/Kt，斜率 "+Servo.slewAps+" A/s，达到 "+Servo.slipRpm+" rpm 或 "+Servo.tripNm+" N·m、失去反馈或抱闸指令时中止。");
+            }
+            if (!board.Supports(Servo==null?MotorMode:H723Mode.Current))
                 review.errors.Add(label + " · 板卡握手未声明该模式，请核对固件。");
             if (AutoLoad != null && (!board.Supports(H723Mode.Speed) || settings.MotorLimitMilliA < 100))
                 review.errors.Add(label + " · 自动定载需要速度模式及至少 0.1 A 寻压限流。");
@@ -279,13 +291,19 @@ namespace MotorWorkbench
                 : (MotorMode == H723Mode.Current
                     ? Math.Max(Math.Abs(motor.Min), Math.Abs(motor.Max))
                     : currentA);
-            if (MotorMode==H723Mode.StallTorque)
+            if (MotorMode==H723Mode.StallTorque && Servo==null)
                 review.details.Add(label+" · 随包 H723 源码的普通堵转使用位置闭环，编码上限 409.5 A。角度指令变化率 ±26°/s，领先量 1.5° 或 1.8°，误差死区取 0.03 N·m、传感器分辨率的 60% 和目标绝对值的 0.2% 中最大值。");
+            if(MotorMode==H723Mode.Position && SineStall==null)
+                review.details.Add(label+" · 每段入口相对角度，帧内期望速度 "+speedLimitRpm+" rpm，不是实轴超速保护。");
+            if(MotorMode==H723Mode.Mit)review.details.Add(label+" · Kp "+kp+"，Kd "+kd+"，无相电流字段。");
+            if(BrakeMode==TrialBrakeMode.ClosedTorque && brake.Min<0)
+                review.details.Add(label+" · 单向制动，负目标按 0 执行。");
             if (AutoLoad != null)
             {
                 peakCurrent = Math.Max(peakCurrent, AutoLoad.CurrentA);
+                if(AutoLoad.SpeedTolerancePct>0) review.details.Add(label+" · 闭环寻压还需转速进入 "+AutoLoad.SpeedRpm+" rpm ±"+AutoLoad.SpeedTolerancePct+"% 。");
                 review.details.Add(label + " · 寻压超时 " + AutoLoad.TimeoutS + " s，受剩余时长约束，至少需 0.8 s。要求滑移转速 3 rpm、稳定 500 ms，锁定最近 150 ms 的平均电压，误差容限取 0.03 N·m 与目标 3% 的较大值。");
-                review.details.Add(label + " · 同组合连续段仅在定载目标、寻压转速、寻压限流一致时复用锁压。只改超时不重寻。以更新的扭矩样本判稳，扭矩有效期 " +
+                review.details.Add(label + " · 同组合连续段仅在定载目标、寻压转速、稳速容差、寻压限流一致时复用锁压。只改超时不重寻。以更新的扭矩样本判稳，扭矩有效期 " +
                     AutoLoadController.MaxTorqueAge(settings) + " ms，转速有效期 200 ms，板卡采样间断超过 100 ms 重新判稳。");
             }
             if (H723Setpoint.Milli(peakCurrent) > settings.MotorLimitMilliA)
@@ -541,7 +559,7 @@ namespace MotorWorkbench
                     if (steps.Length == 0) continue;
                     var policy = ReadRepeatPolicy(ReadString(item, "repeatPolicy", "once"));
                     var count = policy == TrialRepeatPolicy.Count ? ReadCount(item, "repeatCount") : 1;
-                    var duration = policy == TrialRepeatPolicy.Duration ? Math.Max(.1, Positive(item, "repeatDurationS", 10)) : 0;
+                    var duration = policy == TrialRepeatPolicy.Duration ? InRange(Positive(item,"repeatDurationS",10),.1,double.MaxValue,"组合时长（秒）") : 0;
                     groups.Add(new TrialGroupPlan(ReadString(item, "name", "组合"), policy, count, duration, steps, ReadString(item, "id", "")));
                 }
             }
@@ -558,7 +576,7 @@ namespace MotorWorkbench
                 throw new ArgumentException("请至少勾选一个包含有效段的组合。");
             var globalPolicy = ReadRepeatPolicy(ReadString(request, "globalRepeatPolicy", "once"));
             var globalCount = globalPolicy == TrialRepeatPolicy.Count ? ReadCount(request, "globalRepeatCount") : 1;
-            var globalDuration = globalPolicy == TrialRepeatPolicy.Duration ? Math.Max(.1, Positive(request, "globalRepeatDurationS", 60)) : 0;
+            var globalDuration = globalPolicy == TrialRepeatPolicy.Duration ? InRange(Positive(request,"globalRepeatDurationS",60),.1,double.MaxValue,"全局时长（秒）") : 0;
             return new CompiledTrialPlan(groups.ToArray(), ReadBool(request, "previewOnly", false), globalPolicy, globalCount, globalDuration);
         }
 
@@ -580,13 +598,24 @@ namespace MotorWorkbench
         static TrialStepPlan ReadStep(Dictionary<string, object> step, int index)
         {
             string name = ReadString(step, "name", "段 " + index);
-            double duration = Math.Max(.01, Positive(step, "durationS", 2));
+            double duration = InRange(Positive(step, "durationS", 2),.01,double.MaxValue,"段时长（秒）");
             string mode = ReadString(step, "mode", "dual");
             if (mode == "stall")
             {
                 var stall = ReadWave(step, "stall", "Nm", "ramp", .5, 2, .5, duration);
                 ValidateBounds(stall, MinSignedWireValue, MaxSignedWireValue, "stallTorque");
                 double current = InRange(ReadDouble(step, "stallMaxCurrentA", 1), .1, 6553.5, "stallMaxCurrentA");
+                string control=ReadString(step,"stallServo","position");
+                if(control!="position"&&control!="current")throw new ArgumentException("未知的堵转控制策略");
+                if(control=="current")
+                {
+                    ushort lockMv=DacMilliV(InRange(ReadDouble(step,"stallLockV",0),0,10,"stallLockV"));
+                    var model=new CurrentStallPlan(Positive(step,"servoKt",0),current,Positive(step,"servoSlew",0),
+                        Positive(step,"servoSlipRpm",0),Positive(step,"servoTripNm",0),lockMv);
+                    if(Math.Max(Math.Abs(stall.Min),Math.Abs(stall.Max))>=model.tripNm)
+                        throw new ArgumentException("目标达到电流堵转中止扭矩，请核对。");
+                    return new TrialStepPlan(name,duration,H723Mode.StallTorque,stall,currentA:current,stallMv:lockMv,servo:model);
+                }
                 return new TrialStepPlan(name, duration, H723Mode.StallTorque, stall, currentA: current,
                     stallMv: DacMilliV(InRange(ReadDouble(step, "stallLockV", 6), 0, 10, "stallLockV (V)")));
             }
@@ -635,7 +664,8 @@ namespace MotorWorkbench
                     InRange(ReadDouble(step, "brakeStart", 0), .001, MaxBrakeNm, "brakeStart"),
                     InRange(ReadDouble(step, "lockSpeedRpm", 20), 3, 3276.7, "lockSpeedRpm"),
                     InRange(ReadDouble(step, "lockCurrentA", 1.5), .1, 6553.5, "lockCurrentA"),
-                    InRange(ReadDouble(step, "lockTimeoutS", 5), .8, double.MaxValue, "lockTimeoutS"));
+                    InRange(ReadDouble(step, "lockTimeoutS", 5), .8, double.MaxValue, "lockTimeoutS"),
+                    InRange(ReadDouble(step,"lockSpeedTolerancePct",0),0,100,"寻压稳速容差 %"));
             }
             else if (brakeMode == TrialBrakeMode.DirectVoltage || brakeMode == TrialBrakeMode.ClosedTorque)
             {
@@ -654,8 +684,11 @@ namespace MotorWorkbench
             double start = ReadDouble(source, prefix + "Start" + unit, defaultStart);
             double end = ReadDouble(source, prefix + "End" + unit, defaultEnd ?? start);
             double amplitude = ReadDouble(source, prefix + "Amp" + unit, defaultAmplitude);
-            double frequency = Math.Max(.0001, ReadDouble(source, prefix + "FreqHz", .5));
-            double duty = Math.Max(.05, Math.Min(.95, ReadDouble(source, prefix + "Duty", .5)));
+            double frequency = ReadDouble(source, prefix + "FreqHz", .5);
+            if ((shape==TrialWaveShape.Pulse || shape==TrialWaveShape.Sine || shape==TrialWaveShape.Triangle) && frequency<=0)
+                throw new ArgumentException("周期波形频率必须大于零。");
+            double duty = ReadDouble(source, prefix + "Duty", .5);
+            if(shape==TrialWaveShape.Pulse) InRange(duty,0,1,prefix+"Duty");
             if ((shape == TrialWaveShape.Sine || shape == TrialWaveShape.Triangle || shape == TrialWaveShape.Pulse)
                 && double.IsInfinity(duration * frequency))
                 throw new ArgumentException("波形频率与时长的乘积超出范围 · " + prefix);

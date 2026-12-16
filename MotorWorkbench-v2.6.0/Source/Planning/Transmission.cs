@@ -30,6 +30,7 @@ namespace MotorWorkbench
         {
             return other!=null && fixtureFields.All(field=>object.Equals(field.GetValue(this),field.GetValue(other)));
         }
+        public string fixtureId=null;
         internal double? calibratedKtNmPerA;
         internal string presetName;
         internal void SetCalibration(CalibrationFit fit){
@@ -77,6 +78,8 @@ namespace MotorWorkbench
             outputFactor=torqueSensorLocation=="before_dut"?ratio*eta:1;
             double? gain=torqueSensorLocation=="before_dut"?1:ratio*eta;
             double? calibrated=frozen==null ? calibratedKtNmPerA : frozen.transmission==null ? null : frozen.transmission.calibratedKtNmPerA;
+            var measurement=frozen==null?AxisEvidence.Active(Identity(),"motor"):null;
+            if(measurement!=null)calibrated=Convert.ToDouble(measurement["kt"]);
             // The measured slope belongs to this sensor shaft, even with an external gearbox.
             effectiveKt=calibrated??((motor.measuredKtNmPerA??motor.ktNmPerA)*gain);
             nominalFF=1/(motor.ktNmPerA*gain);
@@ -88,11 +91,11 @@ namespace MotorWorkbench
             integral=target.HasValue?Math.Max(.35*target.Value,1.5)*ff:null;
             slew=target.HasValue?Math.Max(24*target.Value/period,2)*ff:null;
             string loads=rated.HasValue?string.Join(",",new[]{.1,.2,.3}.Select(x=>(rated.Value*x).ToString("G8",System.Globalization.CultureInfo.InvariantCulture))):null;
-            string origin = calibrated.HasValue ? "装夹实测" :
+            string origin = measurement!=null?"双向堵转实测":calibrated.HasValue ? "装夹实测" :
                 !effectiveKt.HasValue ? "缺少依据" :
                 motor.measuredKtNmPerA.HasValue ? (motor.id=="custom"?"手填模组值":"型号实测") : "产品标称";
             return new {jointModule=motor,context=this,fixtureKey=Identity(),presetName=frozen==null?presetName:frozen.presetName,transmission=new {origin,gain,mode,dut,externalRatio=ratio,efficiency=eta,torqueSensorLocation,
-                effectiveRatedTorqueNm,totalRatio,outputFactor,effectiveKt,calibratedKtNmPerA=calibrated,nominalFF,ratedReference,suggestedMotorAngleScale,period,fraction},
+                effectiveRatedTorqueNm,totalRatio,outputFactor,effectiveKt,calibratedKtNmPerA=calibrated,measurement,dynamics=frozen==null?AxisEvidence.Active(Identity(),"dynamic"):null,nominalFF,ratedReference,suggestedMotorAngleScale,period,fraction},
                 suggested=new {rated,loads,peak=target,scale=suggestedMotorAngleScale,ff,kp,ki,integral,slew}};
         }
     }

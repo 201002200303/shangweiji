@@ -71,6 +71,7 @@ namespace MotorWorkbench
         internal void PollAngle(){session.PollAngle();}
         internal BoardSample? Snapshot(uint owner,out bool matches,out long age,out long stamp){return session.Snapshot(owner,out matches,out age,out stamp);}
         internal long ReceptionAgeMs { get { return session.LatestSampleAgeMs; } }
+        internal H723Setpoint? LastSent { get; private set; }
         internal Action<H723Setpoint,BoardSample?> ValidateCommand;
         internal void OnControlLost(Action notify)
         {
@@ -177,6 +178,7 @@ namespace MotorWorkbench
                 var validate=ValidateCommand;
                 if(validate!=null) validate(point,Latest);
                 session.SendStream(runId, point);
+                LastSent=point;
                 AdvanceVirtual();
                 Check();
             }

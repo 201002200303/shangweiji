@@ -60,8 +60,9 @@ export function NumericInput({
 
   const finish = () => {
     const n = readNumber(draft);
-    const next = n === undefined ? fallback : clamp(n);
-    if (next !== n) explain(draft, next);
+    const next = n ?? (draft===''&&allowEmptyZero&&clamp(0)===0?0:value);
+    if(n===undefined)explain(draft,next);
+    else if(clamp(n)!==n)window.dispatchEvent(new CustomEvent('mwb-input-limit',{detail:'保留输入 '+n+' · '+range}));
     setDraft(String(next));
     setIsFocused(false);
     if (n === undefined || next !== value) publish(next);
@@ -71,6 +72,7 @@ export function NumericInput({
     <input
       type="text"
       title={range}
+      aria-invalid={clamp(value)!==value}
       inputMode="decimal"
       value={draft}
       placeholder={placeholder}
@@ -89,8 +91,7 @@ export function NumericInput({
           e.preventDefault();
           const next = (readNumber(draft) ?? fallback) + (e.key === 'ArrowUp' ? step : -step);
           if (!Number.isFinite(next)) return;
-          const stepped = clamp(Number(next.toPrecision(15)));
-          if (stepped !== Number(next.toPrecision(15))) explain(String(next), stepped);
+        const stepped=Number(next.toPrecision(15));
           setDraft(String(stepped));
           publish(stepped);
         }

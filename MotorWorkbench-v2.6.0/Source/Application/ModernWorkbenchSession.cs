@@ -107,6 +107,8 @@ namespace MotorWorkbench
                 bool same=t.SameFixture(plans.Current) && (req==null||!Request.Bool(req,"newFixture",false));
                 t.calibratedKtNmPerA=same?plans.Current.calibratedKtNmPerA:null;
                 t.presetName=same?plans.Name:"";
+                if(req!=null && Request.Bool(req,"newFixture",false) && Request.Bool(req,"save",false) && t.moduleId=="custom")
+                    t.fixtureId=Guid.NewGuid().ToString("N");
                 var result=t.Resolve(req==null?120:Request.Dbl(req,"period",120),req==null?1:Request.Dbl(req,"fraction",1),
                     req!=null&&req.ContainsKey("peak")?(double?)Request.Dbl(req,"peak",0):null,
                     req!=null&&req.ContainsKey("frozen")?JointModuleProfile.Json.ConvertToType<Transmission.Imported>(req["frozen"]):null);
@@ -148,7 +150,7 @@ namespace MotorWorkbench
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, envelope, version = "2.8.0", url, connected, transport, port = portName, ports,
+                    ok = true, envelope, version = "3.0.0", url, connected, transport, port = portName, ports,
                     connectionId = !connected ? (long?)null : connectionId,
                     bootId = !connected ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,
@@ -579,7 +581,7 @@ namespace MotorWorkbench
 
         public object ReviewPlan(Dictionary<string,object> request)
         {
-            return Inspect(new ModernTrialExecutor(request,false),false);
+            return Inspect(FreePlan(request),false);
         }
 
         object Inspect(TrialRun run, bool package)
@@ -626,9 +628,28 @@ namespace MotorWorkbench
             }
         }
 
+        internal Dictionary<string,object> ActiveFixture()
+        {
+            var t=plans.Current;
+            t.presetName=plans.Name;
+            var json=JointModuleProfile.Json;
+            return json.Deserialize<Dictionary<string,object>>(json.Serialize(t.Resolve(120,1,null)));
+        }
+
+        ModernTrialExecutor FreePlan(Dictionary<string,object> request)
+        {
+            lock(gate)
+            {
+                var snapshot=ActiveFixture();
+                if(request.ContainsKey("fixtureKey") && Request.Str(request,"fixtureKey","")!=(string)snapshot["fixtureKey"])
+                    throw new InvalidOperationException("装夹已经改变，请刷新后重新核对本次计划。");
+                return new ModernTrialExecutor(request,false){Bench=snapshot};
+            }
+        }
+
         public object HandleRunStart(Dictionary<string,object> request)
         {
-            return Submit(new ModernTrialExecutor(request,false));
+            lock(gate) return Submit(FreePlan(request));
         }
 
         object Submit(TrialRun run)
@@ -696,6 +717,23 @@ namespace MotorWorkbench
 
         public object HandleCalibrateStop() { return Stop(Activity.Calibration, "标定已取消"); }
 
+        internal object Identification(Dictionary<string,object> req)
+        {
+            lock(gate)
+            {
+                var identity=plans.Current.Identity();
+                bool simulated=board!=null && board.IsVirtual;
+                if(Request.Bool(req,"select",false))
+                {
+                    if(activity!=Activity.None || Request.Str(req,"fixtureKey","")!=identity ||
+                        simulated!=Request.Bool(req,"simulation",false))throw new InvalidOperationException("装夹、连接或活动已变更。");
+                    AxisEvidence.Select(identity,Request.Str(req,"kind",""),simulated,Request.Str(req,"at",""),Request.Bool(req,"clear",false));
+                    calibration.InvalidateVerification();
+                }
+                return new {ok=true,fixtureKey=identity,records=AxisEvidence.View(identity,simulated)};
+            }
+        }
+
         public object HandleCalibrateVerify(Dictionary<string, object> req)
         {
             BoardActivityCoordinator.Lease lease;
@@ -704,7 +742,11 @@ namespace MotorWorkbench
             lock (gate)
             {
                 fixture=VirtualFixture();
-                lease = Start(Activity.Calibration, "正在校验闭环");
+                if(req.ContainsKey("identify") && (Request.Str(req,"connectionId","")!=connectionId.ToString() ||
+                    Request.Str(req,"fixtureKey","")!=plans.Current.Identity() ||
+                    !new[]{"motor","dynamic"}.Contains(Request.Str(req,"identify",""))))
+                    throw new InvalidOperationException("辨识类型、板卡连接或装夹已变化。");
+                lease = Start(Activity.Calibration,req.ContainsKey("identify")?"抱闸双向辨识":"正在校验闭环");
                 runner = calibration;
                 runner.ConnectionId=connectionId;
                 runner.InvalidateVerification();
@@ -714,7 +756,7 @@ namespace MotorWorkbench
             object result;
             try {
                 if (fixture!=null) lease.Board.Simulate(fixture);
-                result = runner.Verify(lease, req);
+                result = req.ContainsKey("identify") ? LockedAxis.Run(lease,req,Journal,Request.Str(req,"fixtureKey","")) : runner.Verify(lease, req);
             }
             catch (Exception ex) { error = ex.Message; throw; }
             finally
@@ -725,6 +767,11 @@ namespace MotorWorkbench
                 });
             }
             if (!stop.Confirmed) throw new IOException(stop.Message);
+            if(req.ContainsKey("identify"))
+            {
+                lock(gate)AxisEvidence.Record(Request.Str(req,"fixtureKey",""),Request.Str(req,"identify",""),lease.Board.IsVirtual,result,req);
+                return new {ok=true,measurement=result};
+            }
             return result;
         }
 

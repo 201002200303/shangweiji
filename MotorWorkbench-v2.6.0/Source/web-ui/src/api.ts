@@ -68,10 +68,10 @@ export const api = {
     req<TrialPlanPreview>('/api/plan/preview', {
       method: 'POST', body: JSON.stringify(serializePlanPayload(groups, globalPlan, true, focusGroupId)), signal
     }),
-  startRunGroups: (groups: TrialGroup[], globalPlan: GlobalPlanConfig, onlyChecked: boolean, previewOnly: boolean) =>
+  startRunGroups: (groups: TrialGroup[], globalPlan: GlobalPlanConfig, onlyChecked: boolean, previewOnly: boolean,fixtureKey?:string) =>
     req<{ ok: boolean; totalS: number }>('/api/run/start', {
       method: 'POST',
-      body: JSON.stringify({ ...serializePlanPayload(groups, globalPlan, onlyChecked), previewOnly })
+      body: JSON.stringify({ ...serializePlanPayload(groups, globalPlan, onlyChecked), previewOnly,fixtureKey:fixtureKey||undefined })
     }),
   stopRun: () => req<StopOutcome & { ok: boolean }>('/api/run/stop', { method: 'POST', body: '{}' })
 };

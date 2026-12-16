@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Split-Path $PSScriptRoot -Parent
 & (Join-Path $PSScriptRoot 'check-versions.ps1')
-$release = 'MotorWorkbench-v2.8.0'
+$release = 'MotorWorkbench-v3.0.0'
 $proofPath=Join-Path $PSScriptRoot 'validation/gui-acceptance/verified.json'
 if (!(Test-Path -LiteralPath $proofPath)) { throw 'Missing GUI evidence. Run gui-verify.ps1 before packaging.' }
 $proof=Get-Content -LiteralPath $proofPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -27,7 +27,7 @@ function Add-Tree([string]$prefix, [string]$directory) {
         Add-File ($prefix+'/'+$item.FullName.Substring($directory.Length+1)) $item.FullName
     }
 }
-$docs = 'README_1_开发_v2.8.0.txt','README_2_版本记录_v2.8.0.txt','README_3_版本清单_v2.8.0.txt'
+$docs = 'README_1_开发_v3.0.0.txt','README_2_版本记录_v3.0.0.txt','README_3_版本清单_v3.0.0.txt'
 foreach ($name in $docs + @('BUILD.txt','README.md','使用说明.md')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $root $name) -Force
     Add-File $name (Join-Path $root $name)

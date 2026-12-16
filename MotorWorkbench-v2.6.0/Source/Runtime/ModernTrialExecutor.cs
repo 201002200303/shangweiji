@@ -69,7 +69,8 @@ namespace MotorWorkbench
                     int round = scheduled.Round;
                     double duration = scheduled.Duration;
                     if (board.Capture != null) board.Capture.Event("step", new {
-                        globalRound, groupRound = round, stepIndex, group = group.Name, step = step.Name, duration
+                    globalRound,groupRound=round,stepIndex,group=group.Name,step=step.Name,duration,
+                    execution=step.Describe()
                     });
                     lock (gate)
                     {
@@ -144,7 +145,15 @@ namespace MotorWorkbench
                         ClearLock();
                     }
 
-                    ExecuteStep(board, owner, step, duration, lockedMv, newLock, settings.DacSlewMilliVPerS,
+                    if(step.Servo!=null)
+                    {
+                        double preparedAt=clock.Elapsed.TotalSeconds;
+                        LockedAxis.Prepare(lease,board,owner,step.Servo,settings);
+                        baseTime+=clock.Elapsed.TotalSeconds-preparedAt;
+                        duration=budget.Duration(step,clock.Elapsed.TotalSeconds);
+                        if(duration<=TrialGroupPlan.MinimumRemainingS) throw new InvalidOperationException("抱闸后剩余时间不足。");
+                    }
+                    ExecuteStep(board, owner, step, duration, lockedMv, newLock, settings,
                         clock, baseTime, stepIndex, round, token);
                     stepIndex++;
                     baseTime += duration;
@@ -190,7 +199,7 @@ namespace MotorWorkbench
             var setpoint = new H723Setpoint {
                 Mode = H723Mode.Speed, SpeedRpm = plan.SpeedRpm, CurrentA = currentA, BrakeNm = plan.TargetNm
             };
-            var window=new AutoLoadController(plan.TargetNm,maxTorqueAgeMs);
+            var window=new AutoLoadController(plan.TargetNm,maxTorqueAgeMs,plan.SpeedRpm,plan.SpeedTolerancePct);
             bool matches;
             long age;
             var baseline = b.Snapshot(owner,out matches,out age);
@@ -224,12 +233,14 @@ namespace MotorWorkbench
         }
 
         void ExecuteStep(H723Connection board, uint owner, TrialStepPlan step, double duration, ushort lockedMv,
-            bool awaitingLock, uint slewPerS, Stopwatch clock, double baseTime, int stepIndex, int round, CancellationToken token)
+            bool awaitingLock, BoardV2Params settings, Stopwatch clock, double baseTime, int stepIndex, int round, CancellationToken token)
         {
             double start = clock.Elapsed.TotalSeconds;
             var baseline = board.Latest;
             uint? lastTick = baseline.HasValue ? baseline.Value.TickMs : (uint?)null;
             double? positionAnchorDeg = step.MotorMode == H723Mode.Position ? board.InitialAngleDegrees() : (double?)null;
+            var servo=step.Servo==null?null:new CurrentStallLoop(step.Servo,settings);
+            uint slewPerS=settings.DacSlewMilliVPerS;
             double slewSeconds = slewPerS == 0 || !baseline.HasValue ? 0 :
                 Math.Abs(baseline.Value.DacCommandMilliV - lockedMv) / (double)slewPerS;
             double deadline = start + slewSeconds + .3;
@@ -240,6 +251,13 @@ namespace MotorWorkbench
 
                 var point = step.Evaluate(elapsed, duration, lockedMv);
                 var cmd = point.Command;
+                if(servo!=null)
+                {
+                    bool matches;long delay;
+                    var feedback=board.Snapshot(owner,out matches,out delay);
+                    if(!matches||!feedback.HasValue)throw new InvalidOperationException("电流堵转反馈中断。");
+                    cmd=servo.Demand(point.TargetTorqueNm,feedback.Value,board.FastForward?0:delay);
+                }
                 if (positionAnchorDeg.HasValue && cmd.Mode == H723Mode.Position)
                     cmd.AngleDegrees = positionAnchorDeg.Value + cmd.AngleDegrees;
                 board.Send(owner, cmd);
@@ -249,6 +267,8 @@ namespace MotorWorkbench
                 {
                     var dto = ModernRunJournal.ToSample(sample.Value, baseTime + elapsed,
                         point.TargetTorqueNm, point.MotorValue, stepIndex, round);
+                    dto.angleOrigin=positionAnchorDeg;
+                    if(servo!=null){dto.motorCmd=cmd.CurrentA;dto.stage="CurrentStall";}
                     if (step.SineStall != null)
                     {
                         dto.stage = "Executing";

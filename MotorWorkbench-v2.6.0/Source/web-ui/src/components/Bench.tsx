@@ -10,6 +10,10 @@ type Context={
 export type Bench={fixtureKey:string;presetName?:string;context:Context;jointModule:Module;transmission:{origin?:string;gain?:number|null;dut?:Module;mode:string;externalRatio:number|null;effectiveRatedTorqueNm:number|null;effectiveKt:number|null;calibratedKtNmPerA:number|null;nominalFF:number|null;ratedReference:number|null;totalRatio:number|null;outputFactor:number|null};suggested:{scale:number|null;ff:number|null;loads:string|null;[key:string]:number|string|null}};
 export const resolve=(args?:object)=>req<{bench:Bench}>('/api/bench',args?{method:'POST',body:JSON.stringify(args)}:undefined).then(r=>r.bench);
 const fmt=(n:number|null)=>n==null?'未知':Number(n.toPrecision(6));
+function blankFixture(d:Context):Context {
+  return {...d,moduleId:'custom',moduleName:'',customKtNmPerA:null,customRatio:null,customRated:null,divided:null,
+    mode:'direct',dutId:'',gearboxName:'',externalRatio:null,efficiency:null,dutRatedTorqueNm:null,torqueSensorLocation:'after_dut'};
+}
 export function label(b:Bench){const t=b.transmission;return b.jointModule.model+' · '+(t.mode==='direct'?'直连':'→ '+(t.dut?.model||'减速箱')+(t.externalRatio==null?'':' ×'+t.externalRatio))}
 
 type BenchProps = {
@@ -55,6 +59,7 @@ export function BenchButton({revision,busy,onSaved,onError,selection,onOpen}:Ben
     measure('');
     const draft=saved.context;
     if(selection.kind==='gearbox')edit({...draft,mode:'series_gearbox',dutId:selection.id,efficiency:null,externalRatio:null,dutRatedTorqueNm:null,gearboxName:''});
+    else if(selection.id==='custom')edit(blankFixture(draft));
     else edit({...draft,moduleId:selection.id,divided:null,moduleName:'',customRatio:null,customRated:null,customKtNmPerA:null});
   },[selection,saved]);
   const p=modules.find(x=>x.id===d?.moduleId),t=preview?.transmission;
@@ -89,7 +94,7 @@ export function BenchButton({revision,busy,onSaved,onError,selection,onOpen}:Ben
         <button className="studio-btn px-2 py-1" onClick={()=>edit(undefined)}>关闭</button>
       </div>
       <div className="flex items-center justify-between gap-2"><span style={{color:'var(--muted)'}}>样机可以留空型号和规格</span>
-        <button className="studio-btn px-2 py-1" onClick={()=>{measure('');fresh(true);edit({...d,moduleId:'custom',moduleName:'',customKtNmPerA:null,customRatio:null,customRated:null,divided:null})}}>跳过型号</button></div>
+        <button className="studio-btn px-2 py-1" onClick={()=>{measure('');fresh(true);edit(blankFixture(d))}}>跳过型号</button></div>
       <label>动力模组<select aria-label="动力模组" value={d.moduleId} onChange={e=>{measure('');edit({...d,moduleId:e.target.value,divided:null})}}>{options(false)}</select></label>
       {d.moduleId==='custom'
         ? <div className="grid grid-cols-2 gap-2">

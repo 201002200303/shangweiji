@@ -346,45 +346,52 @@ namespace MotorWorkbench
             double boardLimitA = settings.MotorLimitMilliA / 1000.0;
             if (currentA > boardLimitA + 1e-6)
                 throw new InvalidOperationException(string.Format(
-                    "自检相电流上限 ({0:0.##} A) 超过当前板卡 Flash 保护上限 ({1:0.##} A)，请先在「标定向导」或「设备与安全」核对相电流上限。",
+                    "自检相电流上限 ({0:0.##} A) 超过当前板卡 RAM 上限 ({1:0.##} A)，请核对运行参数。",
                     currentA, boardLimitA));
-            uint owner = lease.BeginRun();
-            var sw = Stopwatch.StartNew();
-            double sumT = 0, sumAbsErr = 0, maxErr = 0;
-            int cnt = 0;
-            uint? last=null;
-            int elapsed=0;
-            while (elapsed < 2500)
+            var targets = new List<double>();
+            if (Request.Bool(req,"threeLoads",false))
             {
-                lease.Token.ThrowIfCancellationRequested();
-                b.Send(owner, new H723Setpoint
-                {
-                    Mode = H723Mode.Speed,
-                    SpeedRpm = speedRpm,
-                    CurrentA = currentA,
-                    BrakeNm = targetNm
-                });
-                bool matches; long delay;
-                var sample = b.Snapshot(owner,out matches,out delay);
-                if (sample.HasValue && elapsed >= 1000 &&
-                    AcceptVerifySample(sample.Value,matches,b.FastForward?0:delay,settings,speedRpm,ref last))
-                {
-                    double meas = Math.Abs(sample.Value.TorqueMilliNm / 1000.0);
-                    double err = Math.Abs(meas - targetNm);
-                    sumT += meas;
-                    sumAbsErr += err;
-                    if (err > maxErr) maxErr = err;
-                    cnt++;
-                }
-                if (!b.FastForward) lease.Token.WaitHandle.WaitOne(b.PeriodMs);
-                elapsed=b.FastForward ? elapsed+b.PeriodMs : (int)sw.ElapsedMilliseconds;
+                double low=Range(Request.Dbl(req,"lowNm",0),.2,targetNm,"lowNm");
+                double mid=Range(Request.Dbl(req,"middleNm",0),low,targetNm,"middleNm");
+                if (!(low<mid && mid<targetNm)) throw new ArgumentException("请按低、中、高顺序输入三个不同目标。");
+                targets.Add(low); targets.Add(mid);
             }
-            double avgMeas = cnt > 0 ? sumT / cnt : 0;
-            double avgErr = cnt > 0 ? sumAbsErr / cnt : 0;
-            bool passed = cnt >= 10 && avgErr <= Math.Max(0.05, targetNm * 0.04);
-            if (cnt==0) throw new IOException("自检未取得本次运行的有效稳速反馈，无法计算误差。");
+            targets.Add(targetNm);
+            double timeout=Range(Request.Dbl(req,"timeoutS",15),.5,3600,"等待上限 s");
+            var results=new List<VerificationWindow>();
+            uint owner = lease.BeginRun();
+            foreach(double target in targets)
+            {
+                var window=new VerificationWindow(target,speedRpm);
+                results.Add(window);
+                var sw=Stopwatch.StartNew();
+                uint? last=null;
+                int elapsed=0;
+                // Acquisition and validation use distinct fresh torque samples.
+                while(!window.complete && elapsed <= (timeout + (window.settled ? 1.5 : 0))*1000)
+                {
+                    lease.Token.ThrowIfCancellationRequested();
+                    b.Send(owner,new H723Setpoint{Mode=H723Mode.Speed,SpeedRpm=speedRpm,CurrentA=currentA,BrakeNm=target});
+                    bool matches;long delay;
+                    var sample=b.Snapshot(owner,out matches,out delay);
+                    if(sample.HasValue && AcceptVerifySample(sample.Value,matches,b.FastForward?0:delay,settings,speedRpm,ref last))
+                        window.Observe(last.Value,Math.Abs(sample.Value.TorqueMilliNm*.001),sample.Value.SpeedMilliRpm*.001,elapsed);
+                    else if(!matches || !sample.HasValue || !Fresh(sample.Value,b.FastForward?0:delay,settings) ||
+                        sample.Value.Stage!=BoardStage.LiveTrack || Math.Abs(sample.Value.SpeedMilliRpm*.001-speedRpm)>speedRpm*.25)
+                        window.Interrupt();
+                    if(elapsed%100<b.PeriodMs) lock(gate) calMessage=string.Format("{0:G} N·m · {1} · {2:0.0} s",target,window.settled?"独立采样":"等待稳态",elapsed*.001);
+                    if (!b.FastForward) lease.Token.WaitHandle.WaitOne(b.PeriodMs);
+                    elapsed=b.FastForward ? elapsed+b.PeriodMs : (int)sw.ElapsedMilliseconds;
+                }
+                if(!window.complete) break;
+            }
+            var end=results.Last();
+            int cnt=end.samples;
+            double avgMeas=end.avgMeasuredNm,avgErr=end.avgErrorNm,maxErr=end.maxErrorNm;
+            bool passed=results.Count==targets.Count && results.All(x=>x.passed);
             var res = new Dictionary<string, object>
             {
+                {"levels",results}, {"timeoutS",timeout}, {"status",passed?"通过":results.First(x=>!x.passed).Status},
                 { "passed", passed }, { "currentA", currentA }, { "speedRpm", speedRpm }, { "connectionId", ConnectionId },
                 { "targetNm", Math.Round(targetNm, 3) },
                 { "avgMeasuredNm", Math.Round(avgMeas, 3) },
@@ -400,8 +407,8 @@ namespace MotorWorkbench
             lock (gate)
             {
                 calVerifyResult = res;
-                calMessage = string.Format("2.5 秒闭环自检{0} · 目标 {1:0.##} N·m · 实测 {2:0.###} N·m · 平均误差 ±{3:0.###} N·m",
-                    passed ? "通过" : cnt<10 ? "独立有效样本不足 10 帧" : "偏差偏大", targetNm, avgMeas, avgErr);
+                calMessage=passed ? "独立稳态验证通过 · "+results.Count+" 档" :
+                    "验证未通过 · "+results.First(x=>!x.passed).Status;
             }
             return new { ok = true, verify = res };
         }

@@ -17,10 +17,16 @@ import { CalibrationWizard } from './components/CalibrationWizard';
 import { DeviceSafetyPanel } from './components/DeviceSafetyPanel';
 import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw, Database, Settings2 } from 'lucide-react';
 
+import type {Bench} from './components/Bench';
+import {ContextStrip} from './components/ContextStrip';
+import {MountWorkspace} from './components/MountWorkspace';
+import {DeviceOverview} from './components/DeviceOverview';
+import {currentLabel} from './utils/engineering';
+import './workbench.css';
 type TabKey = 'trial' | 'calibration' | 'device' | 'experiments' | 'products';
 
 const INITIAL_STATE: AppState = {
-  version: '2.8.0',
+  version: '3.0.0',
   url: '',
   connected: false,
   bootId: null,
@@ -91,10 +97,13 @@ export default function App() {
   const [selection,pick]=useState<{id:string;kind:string}>();
   const [fixtureKey,setFixtureKey]=useState('');
   const [fixtureName,setFixtureName]=useState('');
+  const [bench,setBench]=useState<Bench>();
+  const [chosen,choose]=useState('');
+  const [reference,compare]=useState<{board:BoardIdentity;p:BoardParams;title:string}>();
   useEffect(()=>{
     let current=true;
-    resolve().then(b=>{if(current){setFixtureKey(b.fixtureKey);setFixtureName(label(b))}})
-      .catch(()=>{if(current){setFixtureKey('');setFixtureName('')}});
+    resolve().then(b=>{if(current){setBench(b);setFixtureKey(b.fixtureKey);setFixtureName(label(b))}})
+      .catch(()=>{if(current){setBench(undefined);setFixtureKey('');setFixtureName('')}});
     return ()=>{current=false};
   },[revision]);
   const [limitReport, setLimitReport] = useState<{errors:string[]; details:string[]}|null>(null);
@@ -104,7 +113,7 @@ export default function App() {
     window.addEventListener('mwb-input-limit', notify);
     return () => window.removeEventListener('mwb-input-limit', notify);
   }, []);
-  const [dark, setDark] = useState<boolean>(true);
+  const [dark,setDark]=useState(false);
   const [scopePrefs, setScopePrefsState] = useState<ScopePrefs>(() => {
     try {
       const raw = window.localStorage.getItem('mwb_scope_prefs_v2');
@@ -129,7 +138,20 @@ export default function App() {
   const [groups, setGroupsState] = useState<TrialGroup[]>(() => TRIAL_TEMPLATES[0].groups());
   const [globalPlan, setGlobalPlan] = useState<GlobalPlanConfig>(() => defaultGlobalPlan());
 
-  const [undoStack, setUndoStack] = useState<TrialGroup[][]>([]);
+  const [undoStack,setUndoStack]=useState<TrialGroup[][]>([]);
+  const draftKey=fixtureKey?'composer3:'+JSON.stringify([fixtureKey,bench?.presetName||'']):'';
+  const [opened,openDraft]=useState('');
+  useLayoutEffect(()=>{
+    if(!draftKey||opened===draftKey)return;
+    const stored=workspace.get<{groups:TrialGroup[];globalPlan:GlobalPlanConfig;chosen:string}|null>(draftKey,null);
+    setGroupsState(stored?.groups||TRIAL_TEMPLATES[0].groups());
+    setGlobalPlan(stored?.globalPlan||defaultGlobalPlan());
+    choose(stored?.chosen||'');
+    setUndoStack([]);openDraft(draftKey);
+  },[draftKey,opened]);
+  useEffect(()=>{
+    if(opened&&draftKey===opened)workspace.set(opened,{groups,globalPlan,chosen});
+  },[groups,globalPlan,chosen,opened,draftKey]);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [connecting, setConnecting] = useState<boolean>(false);
   const [panelOpen,setPanelOpen]=useState(false);
@@ -253,6 +275,8 @@ export default function App() {
         throw new Error('板卡连接已变化，请刷新参数');
       }
       setParamsLookup({ board: currentBoard, params: snapshot.params, loading: false, error: '' });
+      compare(prev=>prev?.board===currentBoard?prev:{board:currentBoard,p:snapshot.params,title:'首次读回 RAM'});
+      return snapshot.params;
     } catch (error) {
       if (request.signal.aborted || currentBoard !== boardRef.current) return;
       setParamsLookup({
@@ -286,6 +310,7 @@ export default function App() {
       if(saved.bootId!==board.bootId||saved.connectionId!==board.connectionId)throw Error('板卡连接已变化');
       readRequest.current?.abort();
       setParamsLookup({board,params:saved.params,loading:false,error:''});
+      if(operation==='defaults')compare({board,p:saved.params,title:'最近提交值（待重启核对）'});
       showToast(operation==='defaults'?'上电默认值已提交 · 运行值已核对，待重启复核':
         operation==='restore'?'已撤销上次应用 · 运行值已核对':'临时应用成功 · RAM 已核对');
       return true;
@@ -391,7 +416,7 @@ export default function App() {
   const handleStartRun = async (onlyChecked: boolean, previewOnly: boolean) => {
     try {
       setSamples([]);
-      await api.startRunGroups(groups, globalPlan, onlyChecked, previewOnly);
+      await api.startRunGroups(groups,globalPlan,onlyChecked,previewOnly,fixtureKey);
     } catch (e: any) { showToast(e.message, true); }
   };
 
@@ -405,11 +430,23 @@ export default function App() {
   const switchTab = (next: TabKey) => {
     setPanelOpen(false);
     setHelp(false);
+    if(next!=='calibration')pick(undefined);
     workspace.set('tab',next);
     if (next === tab) return;
     withTransition(() => setTab(next));
   };
 
+  const selected=groups.flatMap(g=>g.steps).find(s=>s.id===chosen)||groups[0]?.steps[0];
+  const referenceValues=reference?.board===board?reference:undefined;
+  const testing=tab==='trial'||tab==='experiments';
+  const prepare=async()=>{
+    const saved=workspace.get<{groups:TrialGroup[];globalPlan:GlobalPlanConfig}|null>(draftKey,null);
+    if(saved?.groups){setGroups(JSON.parse(JSON.stringify(saved.groups)),true);setGlobalPlan({...saved.globalPlan})}
+    const read=board?await refreshParams():null;
+    showToast(!read?'草稿已准备 · RAM 未核对，未输出':activePreset&&ffKey(read.feedforward)===ffKey(activePreset.feedforward)?
+      '复测草稿已准备 · 运行表与本机一致，未输出':'草稿已准备 · 已读取 RAM，请核对制动表，未输出');
+    switchTab('trial');
+  };
   const seekingLoad = state.running && state.lockStage === 'CalibratingLoad';
   const loadTarget = state.lockedTargetNm?.toFixed(2);
   const loadVoltage = state.lockedBrakeV?.toFixed(2);
@@ -436,18 +473,17 @@ export default function App() {
 
           <nav className="flex items-center gap-1 h-full text-[12.5px] whitespace-nowrap">
             {[
-              { id: 'trial', label: '试验示波台', icon: Activity },
-              { id: 'experiments', label: '试验库', icon: Compass },
-              { id: 'calibration', label: '台架管理', icon: Settings2 },
+              { id: 'calibration', label: '台架与标定', icon: Settings2 },
+              { id: 'trial', label: '试验工作台', icon: Activity },
               { id: 'products', label: '产品库', icon: Database },
               { id: 'device', label: '设备与安全', icon: Shield }
             ].map((item) => {
               const Icon = item.icon;
-              const active = tab === item.id;
+            const active = tab === item.id || (item.id==='trial'&&tab==='experiments');
               return (
                 <button
                   key={item.id}
-                  onClick={() => switchTab(item.id as TabKey)}
+                onClick={() => switchTab(item.id==='trial'&&workspace.get<string>('workbenchView','trial')==='experiments'?'experiments':item.id as TabKey)}
                   className="relative h-full px-2 min-[1440px]:px-3 flex items-center gap-1.5 transition-colors duration-75"
                   style={{ color: active ? 'var(--ink)' : 'var(--muted)', fontWeight: active ? 600 : 500 }}
                 >
@@ -468,18 +504,6 @@ export default function App() {
             </span>
           )}
 
-          <label className="flex items-center gap-1.5">
-            <span className="text-[11px]">台架方案</span>
-            <select aria-label="台架方案" className="studio-input h-[28px] w-[145px] min-[1450px]:w-[180px] px-1.5" title={activePreset?.name||'当前装夹草稿'}
-              disabled={presetBusy||applying||occupied} value={activePreset?.name||''}
-              onChange={e=>{if(e.target.selectedOptions[0].dataset.manage)switchTab('calibration');else void selectPreset(e.target.value)}}>
-              {!activePreset&&<option value="" disabled>未保存的装夹</option>}
-              {presets.map(p=><option value={p.name} key={p.name}>{p.name}</option>)}
-              <option data-manage="1" value="">管理方案 / 新建…</option>
-            </select>
-          </label>
-          <BenchButton revision={revision} busy={occupied||applying||presetBusy} selection={selection}
-            onOpen={()=>{setPanelOpen(false);setHelp(false)}} onSaved={fresh=>{if(fresh){workspace.set('calStep',1);switchTab('calibration')}void refreshPresets();showToast('装夹已保存 · 原方案保留，板卡未改动')}} onError={showToast}/>
           <div className="flex items-center gap-1.5 h-[28px] px-2 rounded-md hairline" style={{ background: 'var(--surface-2)' }}>
             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${state.connected ? 'bg-emerald-500' : 'bg-zinc-500'}`} />
             <select
@@ -494,9 +518,6 @@ export default function App() {
                 <option key={p} value={p} style={{ background: 'var(--chrome)', color: 'var(--ink)' }}>{p} · 实机 H723</option>
               ))}
             </select>
-            <RunningSettings params={params} preset={activePreset} busy={occupied||applying||!board}
-              commit={commit} refresh={refreshParams} error={currentLookup?.error} open={panelOpen}
-              show={open=>{setHelp(false);setPanelOpen(open)}}/>
             {!state.connected && (
               <button onClick={handleRefreshPorts} className="p-0.5 opacity-60 hover:opacity-100" title="刷新串口">
                 <RefreshCw className="w-3 h-3" />
@@ -536,7 +557,17 @@ export default function App() {
           </button>
         </div>
       </header>
-
+      <ContextStrip bench={bench} params={params} state={displayState} preset={activePreset}
+        trial={tab==='experiments'?'按试验包':currentLabel(selected)}>
+            <RunningSettings params={params} preset={activePreset} busy={occupied||applying||!board}
+              commit={commit} refresh={refreshParams} error={currentLookup?.error} open={panelOpen}
+              show={open=>{setHelp(false);setPanelOpen(open)}}/>
+      </ContextStrip>
+      {testing&&<div className="mw-testbar">
+        <div className="mw-switch">{(['trial','experiments'] as const).map((v,i)=>
+          <button key={v} aria-pressed={tab===v} onClick={()=>{workspace.set('workbenchView',v);switchTab(v)}}>{i?'标准试验库':'自由编排'}</button>)}</div>
+        <span>{state.running?'正在执行 · '+(state.runStepName||state.status):tab==='trial'?'组合与波形段':'热平衡 · 刚度 · 背隙 · 恒速扫点'}</span>
+      </div>}
       {streamBroken&&<p role="status" className="px-3 py-1 shrink-0 bg-orange-500/10 text-orange-500 text-xs">示波器数据流中断 · 等待新采样，板卡状态待核对</p>}
       {loadStatus && (
         <div className={`shrink-0 px-3.5 py-1 hairline-b text-[12px] tabular flex flex-wrap items-center gap-x-3 ${seekingLoad ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}`}
@@ -567,7 +598,7 @@ export default function App() {
           <ExperimentLibrary fixtureKey={fixtureKey} refreshBoard={refreshParams} revision={revision} state={displayState} samples={samples} dark={dark} visible={tab === 'experiments'} stop={handleStopRun}/>
         </div>
         {tab === 'trial' && (
-          <TrialWorkspace
+            <TrialWorkspace key={opened} bench={bench} chosen={chosen} choose={choose}
             state={displayState}
             samples={samples}
             groups={groups}
@@ -589,7 +620,23 @@ export default function App() {
         {tab==='products'&&<ProductLibrary disabled={occupied||applying||presetBusy}
           select={p=>{switchTab('calibration');pick(p)}} refresh={refreshPresets}/>}
         {tab === 'calibration' && (
-          <CalibrationWizard key={revision+'|'+fixtureKey} commit={commit} applying={applying}
+            <MountWorkspace key={fixtureKey} bench={bench} state={displayState} params={params} busy={occupied||applying||presetBusy}
+              preset={activePreset} prepare={prepare} refresh={refreshPresets} notify={showToast} skip={()=>pick({id:'custom',kind:'module'})}
+              tools={<>
+          <label className="flex items-center gap-1.5">
+            <span className="text-[11px]">台架方案</span>
+            <select aria-label="台架方案" className="studio-input h-[28px] w-[145px] min-[1450px]:w-[180px] px-1.5" title={activePreset?.name||'当前装夹草稿'}
+              disabled={presetBusy||applying||occupied} value={activePreset?.name||''}
+              onChange={e=>{if(e.target.selectedOptions[0].dataset.manage)switchTab('calibration');else void selectPreset(e.target.value)}}>
+              {!activePreset&&<option value="" disabled>未保存的装夹</option>}
+              {presets.map(p=><option value={p.name} key={p.name}>{p.name}</option>)}
+              <option data-manage="1" value="">管理方案 / 新建…</option>
+            </select>
+          </label>
+          <BenchButton revision={revision} busy={occupied||applying||presetBusy} selection={selection}
+            onOpen={()=>{setPanelOpen(false);setHelp(false)}} onSaved={fresh=>{if(fresh){workspace.set('calStep',1);switchTab('calibration')}void refreshPresets();showToast('装夹已保存 · 原方案保留，板卡未改动')}} onError={showToast}/>
+              </>}>
+            <CalibrationWizard key={revision+'|'+fixtureKey} commit={commit} applying={applying}
             fixtureKey={fixtureKey} fixtureName={fixtureName}
             state={displayState}
             presets={presets}
@@ -598,10 +645,13 @@ export default function App() {
             onRefreshPresets={refreshPresets}
             onRefreshParams={refreshParams}
             onToast={showToast}
-          />
+            />
+            </MountWorkspace>
         )}
         {tab === 'device' && (
           <DeviceSafetyPanel
+              reference={referenceValues?.p}
+              overview={<DeviceOverview state={displayState} params={params} preset={activePreset} reference={referenceValues?.p} referenceName={referenceValues?.title||'首次读回 RAM'}/>} 
             state={displayState}
             params={params}
             paramsLoading={board !== null && (currentLookup?.loading ?? true)}

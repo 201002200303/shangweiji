@@ -7,6 +7,8 @@ import { AppState, BoardParams, SafetyParamsPatch } from '../types';
 import { RefreshCw, Zap, Check, RotateCcw, RotateCw, Crosshair, Gauge } from 'lucide-react';
 
 interface Props {
+  overview:React.ReactNode;
+  reference?:BoardParams;
   state: AppState;
   params: BoardParams | null;
   paramsLoading: boolean;
@@ -37,7 +39,7 @@ const SAFETY_FIELDS = [
 type SafetyValues = Record<typeof SAFETY_FIELDS[number]['key'] | 'protectMask' | 'dynSign', number>;
 
 export const DeviceSafetyPanel: React.FC<Props> = ({
-  state, params, paramsLoading, paramsError, savingSafety, onRefreshParams, onSaveSafety, onToast
+  state, params, paramsLoading, paramsError, savingSafety, onRefreshParams, onSaveSafety, onToast,overview,reference
 }) => {
   const [port,setPort]=useState(()=>workspace.get<string>('auxPort','')),[mode,setMode]=useState(()=>workspace.get<number>('auxMode',1));
   useEffect(()=>{workspace.set('auxPort',port);workspace.set('auxMode',mode)},[port,mode]);
@@ -46,10 +48,17 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
   const act=(action:string)=>req("/api/aux-encoder/"+action,{method:"POST",body:JSON.stringify({port,vescMode:mode})}).catch(e=>onToast(e.message,true));
   const [debugTab, setDebugTab] = useState<'jog' | 'position' | 'effort' | 'continuous'>(()=>workspace.get('debugTab','jog'));
   useEffect(()=>workspace.set('debugTab',debugTab),[debugTab]);
-  const [jogRpm, setJogRpm] = useState<number>(15);
-  const [jogCurrentA, setJogCurrentA] = useState<number>(2.0);
-  const [jogBrakeV, setJogBrakeV] = useState<number>(0);
-  const [stepDeg, setStepDeg] = useState<number>(5);
+  const [positionRpm,setPositionRpm]=useState(()=>workspace.get<number>('positionRpm',15));
+  const [positionCurrent,setPositionCurrent]=useState(()=>workspace.get<number>('positionCurrent',2));
+  const [positionBrake,setPositionBrake]=useState(()=>workspace.get<number>('positionBrake',0));
+  const [jogRpm, setJogRpm] = useState<number>(()=>workspace.get<number>('jogRpm',15));
+  const [jogCurrentA,setJogCurrentA]=useState(()=>workspace.get<number>("jogCurrentA",2));
+  const [jogBrakeV,setJogBrakeV]=useState(()=>workspace.get<number>("jogBrakeV",0));
+  const [stepDeg,setStepDeg]=useState(()=>workspace.get<number>('stepDeg',5));
+  const positionInvalid=stepDeg<.1||stepDeg>3600||positionRpm<1||positionRpm>500||positionCurrent<.2||positionCurrent>409.5||positionBrake<0||positionBrake>10;
+  useEffect(()=>{
+    for(const [key,value] of Object.entries({stepDeg,positionRpm,positionCurrent,positionBrake,jogRpm,jogCurrentA,jogBrakeV}))workspace.set(key,value);
+  },[stepDeg,positionRpm,positionCurrent,positionBrake,jogRpm,jogCurrentA,jogBrakeV]);
   const [effortA, setEffortA] = useState<number>(1.0);
   const [debugRpm, setDebugRpm] = useState<number>(0);
   const [debugCurrentA, setDebugCurrentA] = useState<number>(1.0);
@@ -211,6 +220,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
   return (
     <div className="h-full overflow-y-auto p-6">
       <div className="max-w-5xl mx-auto space-y-5">
+        {overview}
         {/* Unified Live Telemetry & Measurement Channel Strip */}
         <section className="rounded-lg hairline p-3.5 space-y-3" style={{ background: 'var(--surface)' }}>
           <div className="flex items-center justify-between gap-2 text-xs">
@@ -326,7 +336,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                 <div className="grid grid-cols-3 gap-2">
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>点动转速 (rpm)</span>
-                    <NumericInput step={5} min={1} max={300} value={jogRpm} onChange={(v) => setJogRpm(Math.max(1, Math.abs(v)))}
+                    <NumericInput step={5} min={1} max={500} value={jogRpm} onChange={(v) => setJogRpm(Math.max(1, Math.abs(v)))}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <label className="space-y-1">
@@ -392,34 +402,37 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
             {/* Tab 2: Relative Position Micro-Step Jog */}
             {debugTab === 'position' && (
               <div className="space-y-3 text-xs">
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1"><span>定位电流 0.2–409.5 A</span>
+                    <NumericInput step={0.1} min={.2} max={409.5} value={positionCurrent} onChange={setPositionCurrent} className="w-full h-[30px] px-2 studio-input tabular"/>
+                  </label>
                   <label className="space-y-1">
-                    <span style={{ color: 'var(--muted)' }}>自定义步距 (°)</span>
-                    <NumericInput step={1} min={0.1} max={360} value={stepDeg} onChange={(v) => setStepDeg(Math.max(0.1, Math.abs(v)))}
+                    <span style={{ color: 'var(--muted)' }}>相对步距 0.1–3600°</span>
+                    <NumericInput step={1} min={0.1} max={3600} value={stepDeg} onChange={(v) => setStepDeg(v)}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <label className="space-y-1">
-                    <span style={{ color: 'var(--muted)' }}>定位限速 (rpm)</span>
-                    <NumericInput step={2} min={1} max={100} value={jogRpm} onChange={(v) => setJogRpm(Math.max(1, Math.abs(v)))}
+                    <span style={{ color: 'var(--muted)' }}>期望速度 1–500 rpm</span>
+                    <NumericInput step={2} min={1} max={500} value={positionRpm} onChange={(v) => setPositionRpm(v)}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>抱闸 OUT1 (V)</span>
-                    <NumericInput step={0.5} min={0} max={10} value={jogBrakeV} onChange={(v) => setJogBrakeV(Math.max(0, Math.min(10, v)))}
+                    <NumericInput step={0.5} min={0} max={10} value={positionBrake} onChange={(v) => setPositionBrake(v)}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                 </div>
                 <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                  按住按钮相对当前轴角微步定位并保持，松开即释放（适合找齿面、测背隙）：
+                  {positionInvalid?'请核对步距、速度、电流及 OUT1 0–10 V 范围。':'按住相对定位，松开即释放。'}
                 </div>
                 <div className="grid grid-cols-3 gap-2 select-none">
                   {([-10, -2, -0.5, 0.5, 2, 10] as const).map((deg) => (
                     <button
                       key={deg}
                       type="button"
-                      disabled={debugDisabled}
+                      disabled={debugDisabled||positionInvalid}
                       {...bindHold(`微步 ${deg > 0 ? '+' : ''}${deg}°`, () => ({
-                        mode: 'position', speedRpm: jogRpm, currentA: jogCurrentA, dacV: jogBrakeV, positionDeltaDeg: deg
+                        mode: 'position', speedRpm: positionRpm, currentA: positionCurrent, dacV: positionBrake, positionDeltaDeg: deg
                       }))}
                       className={`h-[34px] rounded-md text-xs font-semibold tabular touch-none disabled:opacity-35 ${
                         holdingLabel === `微步 ${deg > 0 ? '+' : ''}${deg}°`
@@ -434,9 +447,9 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                 <div className="grid grid-cols-2 gap-2 select-none">
                   <button
                     type="button"
-                    disabled={debugDisabled}
+                    disabled={debugDisabled||positionInvalid}
                     {...bindHold(`微步 -${stepDeg}°`, () => ({
-                      mode: 'position', speedRpm: jogRpm, currentA: jogCurrentA, dacV: jogBrakeV, positionDeltaDeg: -stepDeg
+                      mode: 'position', speedRpm: positionRpm, currentA: positionCurrent, dacV: positionBrake, positionDeltaDeg: -stepDeg
                     }))}
                     className="h-[34px] rounded-md text-xs font-semibold studio-btn flex items-center justify-center gap-1.5 touch-none disabled:opacity-35"
                   >
@@ -444,9 +457,9 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={debugDisabled}
+                    disabled={debugDisabled||positionInvalid}
                     {...bindHold(`微步 +${stepDeg}°`, () => ({
-                      mode: 'position', speedRpm: jogRpm, currentA: jogCurrentA, dacV: jogBrakeV, positionDeltaDeg: stepDeg
+                      mode: 'position', speedRpm: positionRpm, currentA: positionCurrent, dacV: positionBrake, positionDeltaDeg: stepDeg
                     }))}
                     className="h-[34px] rounded-md text-xs font-semibold studio-btn-primary flex items-center justify-center gap-1.5 touch-none disabled:opacity-35"
                   >
@@ -724,7 +737,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
             </div>
           </div>
         </div>
-        <StartupDefaults params={params} busy={safetyLocked} commit={onSaveSafety} edited={hasChanges}/>
+        <StartupDefaults reference={reference} params={params} busy={safetyLocked} commit={onSaveSafety} edited={hasChanges}/>
       </div>
     </div>
   );

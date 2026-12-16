@@ -425,13 +425,16 @@ namespace MotorWorkbench
 
                 values = new Dictionary<string, object> { { "mode", "target-temp" } };
                 var run = ExperimentCommands.Compile(Request(values));
+                settings.ProtectMask &= ~BoardProtectionMask.Overtemp;
+                settings.MotorTripCentiC=9000;
+                Require(run.Review(board,settings).allowed,"disabled board temperature bit does not reject plan");
                 settings.ProtectMask |= BoardProtectionMask.Overtemp;
                 settings.MotorTripCentiC = 9000;
                 RequireThresholdConflict(run.Review(board, settings), "90");
                 var fixedRun = ExperimentCommands.Compile(Request(new Dictionary<string, object>()));
                 RequireThresholdNotice(fixedRun.Review(board, settings), "90");
                 settings.MotorTripCentiC = 9500;
-                RequireThresholdNotice(run.Review(board, settings), "95");
+                RequireThresholdConflict(run.Review(board, settings), "95");
                 settings.MotorTripCentiC = 10000;
                 RequireThresholdNotice(run.Review(board, settings), "100");
                 settings.MotorTripCentiC = 10500;
@@ -448,12 +451,18 @@ namespace MotorWorkbench
                 settings.CanReplyType = 1;
                 settings.Type1SpeedRangeMradS = 10000;
                 settings.MotorLimitMilliA = 22000;
+                settings.ProtectMask &= ~BoardProtectionMask.Overload;
                 settings.TripMilliNm = 10000;
                 var rotary = new Dictionary<string, object> {
                     { "workMode", "rotary" }, { "speedRpm", -95.492 }, { "loadTorqueNm", 10 }
                 };
                 Require(ExperimentCommands.Compile(Request(rotary)).Review(board, settings).allowed,
                     "reverse rotation at the board speed and torque limits ignores the stall voltage");
+                rotary["loadTorqueNm"]=10.1;
+                Require(ExperimentCommands.Compile(Request(rotary)).Review(board,settings).allowed,"disabled overload bit");
+                settings.ProtectMask |= BoardProtectionMask.Overload;
+                rotary["loadTorqueNm"]=10;
+                Require(!ExperimentCommands.Compile(Request(rotary)).Review(board,settings).allowed,"enabled equality trips");
                 rotary["speedRpm"] = -95.493;
                 rotary["loadTorqueNm"] = 10.1;
                 rotary["rotaryCurrentLimitA"] = 22.1;

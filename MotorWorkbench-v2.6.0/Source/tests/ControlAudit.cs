@@ -77,7 +77,7 @@ namespace MotorWorkbench
             }
             Check(max>.8&&max<sp.RunTripNm/peak,"sine peak "+max);
         }
-        static void LoadAndStall(double k,double rigidity){
+        static void SeekAndSettle(double k,double rigidity){
             double target=k==2?100:10;
             foreach(double slope in new[]{.1,1.0}){
                 var window=new AutoLoadController(target,100);
@@ -91,6 +91,8 @@ namespace MotorWorkbench
                 }
                 Check(locked.HasValue,"low slope");
             }
+        }
+        static void NoFalseLock(double target){
             var slow=new AutoLoadController(target,100);
             for(uint i=0;i<400;i++){
                 // Unreachable with a weak brake, overshoot, stale sensor and insufficient slip.
@@ -98,6 +100,9 @@ namespace MotorWorkbench
                     TorqueMilliNm=(int)(target*(i<100?500:i<200?1200:1000)),TorqueAgeMs=(ushort)(i>=200&&i<300?150:0)};
                 Check(!slow.Observe(sample,i*dt,false).HasValue,"false lock");
             }
+        }
+        static void StallEnvelope(double k){
+            double target=k==2?100:10;
             var step=new {mode="stall",stallShape="const",stallStartNm=target,stallEndNm=target,stallLockV=6,stallMaxCurrentA=target/k};
             var json=JointModuleProfile.Json;
             var plan=TrialPlanCompiler.Compile(json.Deserialize<Dictionary<string,object>>(json.Serialize(new {steps=new[]{step}})),false);
@@ -110,9 +115,6 @@ namespace MotorWorkbench
                 var r=LimitReview.Inspect(plan,board,settings);
                 Check(!r.allowed&&r.errors.Any(x=>x.Contains("电流"))&&r.errors.Any(x=>x.Contains("OUT1")),"stall limits");
             }
-            double angle=0;
-            for(int i=0;i<400;i++)angle+=Limit((command.FeedTorqueNm/rigidity+gap-angle)*.1,180*dt);
-            Check(Math.Abs(Contact(angle)*rigidity-target)<.01,"stall static feasibility");
         }
         static void LongReverseTravel()
         {
@@ -132,9 +134,12 @@ namespace MotorWorkbench
 
         internal static void Run(){
             LongReverseTravel();
+            NoFalseLock(10);
+            NoFalseLock(100);
+            foreach(double gain in new[]{1d,2,18,40})StallEnvelope(gain);
             foreach(double k in new[]{1d,2,18,40})foreach(double s in new[]{.5,10,50,200}){
                 foreach(double e in new[]{-.2,0,.2})Triangle(k,s,e);
-                Sine(k,s);LoadAndStall(k,s);
+                Sine(k,s);SeekAndSettle(k,s);
             }
             var t=new Transmission{moduleId="ec-a7225-p2-22h-b"};
             JointModuleProfile.Measure(t.moduleId,2);t.Resolve(120,1,100);

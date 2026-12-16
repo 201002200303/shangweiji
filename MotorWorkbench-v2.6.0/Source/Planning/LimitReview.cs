@@ -24,7 +24,7 @@ namespace MotorWorkbench
             var r = new LimitReview();
             r.details.Add(string.Format("{0} · 固件 {1} · BOOT {2} · {3} · 指令周期 {4} ms",
                 board.IsVirtual ? "虚拟板" : "连接板卡", board.Features.Version, board.Features.BootId,
-                p.LoadedFromFlash ? "参数来源 Flash" : "当前运行参数 RAM", board.PeriodMs));
+                p.LoadedFromFlash ? "当前 RAM · Flash 来源标志为真，持久值未核实" : "当前运行参数 RAM", board.PeriodMs));
             r.details.Add(string.Format("板卡读回 · 相电流上限 {0:G} A。OUT1 量程 {1:G} V，配置 {2}，有效上限 {3:G} V，变化率 {4}。在设备与安全页核对，预检不会写参数。",
                 p.MotorLimitMilliA/1000.0, p.DacRangeMilliV/1000.0, p.DacLimitMilliV == 0 ? "0（沿用量程）" : p.DacLimitMilliV/1000.0+" V",
                 VoltageLimit(p)/1000.0, p.DacSlewMilliVPerS == 0 ? "未限制" : p.DacSlewMilliVPerS/1000.0+" V/s"));

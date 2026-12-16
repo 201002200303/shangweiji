@@ -6,7 +6,7 @@ namespace MotorWorkbench
     // One stability window per load search. No transport, timer, report or UI state.
     internal sealed class AutoLoadController
     {
-        readonly double target, toleranceNm;
+        readonly double target, toleranceNm,rpm,speedTolerance;
         readonly int maxTorqueAgeMs;
         double peakTorqueNm, peakSpeedRpm;
         bool hasTorqueFeedback, hasSpeedFeedback;
@@ -14,9 +14,9 @@ namespace MotorWorkbench
         long voltageSum;
         readonly Queue<KeyValuePair<uint,ushort>> settledVoltages=new Queue<KeyValuePair<uint,ushort>>();
 
-        internal AutoLoadController(double target,int maxTorqueAgeMs)
+        internal AutoLoadController(double target,int maxTorqueAgeMs,double rpm=0,double speedTolerance=0)
         {
-            this.target=target;
+            this.target=target;this.rpm=rpm;this.speedTolerance=speedTolerance;
             this.maxTorqueAgeMs=maxTorqueAgeMs;
             toleranceNm=Math.Max(.03,target*.03);
         }
@@ -35,7 +35,8 @@ namespace MotorWorkbench
             if (torqueFresh) { hasTorqueFeedback = true; peakTorqueNm = Math.Max(peakTorqueNm, torqueNm); }
             if (motorFresh) { hasSpeedFeedback = true; peakSpeedRpm = Math.Max(peakSpeedRpm, speedRpm); }
             bool inBand = torqueFresh && motorFresh && Math.Abs(torqueNm - target) <= toleranceNm &&
-                          speedRpm >= 3 && sample.DacCommandMilliV > 0;
+                          speedRpm >= 3 && sample.DacCommandMilliV > 0 &&
+                (speedTolerance==0||Math.Abs(sample.SpeedMilliRpm*.001-rpm)<=rpm*speedTolerance/100);
             if (gap || !inBand)
             {
                 ResetWindow();
@@ -70,7 +71,7 @@ namespace MotorWorkbench
                     peakTorqueNm, peakSpeedRpm);
             else diagnostics = string.Format("目标 {0:F3} N·m，实测峰值 {1:F3} N·m，未能持续稳定 500 ms，请检查电机限流、转速或制动器供电。",
                 target, peakTorqueNm);
-            return diagnostics;
+            return diagnostics+(speedTolerance>0 ? " 同时要求 "+rpm+" rpm ±"+speedTolerance+"%。":"");
         }
     }
 }

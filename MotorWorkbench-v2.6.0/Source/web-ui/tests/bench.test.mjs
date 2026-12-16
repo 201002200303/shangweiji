@@ -128,3 +128,49 @@ test('rotary thermal recommendations use sensor torque and prefer the rated actu
   series.transmission.effectiveKt=null;
   assert.equal(thermalSuggestions(series,true).rotaryCurrentLimitA,null);
 });
+
+const {changeMotor,changeBrake,slopeAt,effectiveGains,advice}=await load('utils/engineering');
+test('v3 motor and brake drafts are orthogonal and unit-specific',()=>{
+ const s=makeStep({motorMode:'current',motorStart:5,brakeMode:'closed_nm',brakeStart:151});
+ const pos={...s,...changeMotor(s,'position')};
+ assert.equal(pos.brakeMode,'closed_nm');assert.equal(pos.motorStart,0);
+ const volt={...pos,...changeBrake(pos,'direct_v')};
+ assert.equal(volt.brakeStart,0);
+ assert.equal(changeBrake(volt,'closed_nm').brakeStart,151);
+ assert.equal(changeMotor(volt,'current').motorStart,5);
+});
+test('v3 advisory leaves 60 rpm intact until matching is selected',()=>{
+ const s=makeStep({motorMode:'position',motorShape:'sine',motorAmp:180,motorFreqHz:.5});
+ assert.equal(advice(s).match,95);assert.equal(s.motorSpeedLimitRpm,60);
+ assert.equal(advice({...s,motorFreqHz:.1}).match,undefined);
+ const c=makeStep({motorMode:'current',motorShape:'sine',motorStart:0,motorAmp:5,brakeStart:8});
+ assert.match(advice(c,1.354).notes[0],/6.77/);
+});
+test('v3 slope changes enabled gains only, including last valid segment',()=>{
+ const feedforward=[{mv:925,torqueMnm:6407},{mv:995,torqueMnm:8400}];
+ const gains=effectiveGains({feedforward,kpX100:4000,kiX100:20000,kdX100:0},8);
+ assert.ok(Math.abs(gains.tracking[0]-15.805)<.01);
+ assert.equal(gains.tracking[2],0);assert.equal(gains.unloading[1],1.35*gains.tracking[1]);
+ assert.equal(slopeAt(feedforward,100),gains.slope);assert.equal(slopeAt([],1),0);
+});
+test('v3 rotary thermal settings use manufacturer rotation rating, not stall rating',()=>{
+ const b={suggested:{rated:15},jointModule:{catalog:{rotationNm:11.8},ratedCurrentA:5.7},transmission:{mode:'direct',outputFactor:1,effectiveKt:2.8}};
+ assert.equal(thermalSuggestions(b,true).loadTorqueNm,11.8);
+ b.transmission={mode:'series_gearbox',outputFactor:4,dut:{catalog:{rotationNm:28}}};
+ assert.equal(thermalSuggestions(b,true).loadTorqueNm,7);
+});
+
+const {productsCsv}=await load('utils/productsCsv');
+test('nominal CSV separates gearbox specifications from measurements and validates units',()=>{
+ const [row]=productsCsv('\uFEFF规格编号,类别,型号,减速比,资料来源\r\nbox-1,齿轮箱,B,17,"测试组,第 2 版"');
+ assert.deepEqual(row,{kind:'gearbox',id:'box-1',model:'B',gearRatio:17,dataSource:'测试组,第 2 版'});
+ assert.throws(()=>productsCsv('id,measuredKtNmPerA\nbox,1.1'),/未知/);
+ assert.throws(()=>productsCsv('id,gearRatio\nbox,x'),/数值/);
+});
+test('draft storage does not serialize inactive motor or brake slots into commands',async()=>{
+ const {serializeGroupsForRun}=await load('types');
+ const s=makeStep({motorSlots:{current:{motorStart:7}},brakeSlots:{off:{brakeStart:9}}});
+ const emitted=serializeGroupsForRun([makeGroup({steps:[s]})],true)[0].steps[0];
+ assert.equal('motorSlots' in emitted,false);assert.equal('brakeSlots' in emitted,false);
+ assert.equal(emitted.motorSpeedLimitRpm,60);
+});

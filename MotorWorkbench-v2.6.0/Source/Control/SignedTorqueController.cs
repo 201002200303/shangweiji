@@ -14,6 +14,12 @@ namespace MotorWorkbench
             if (kp<0 || ki<0 || dead<0) throw new ArgumentException("比例、积分和死区不得为负");
         }
         static double Bound(double value,double max) { return Math.Max(-max,Math.Min(max,value)); }
+        // Same normalized feed-forward and anti-windup as the signed controller, independent of the experiment package.
+        internal SignedTorqueController(double kt,double maxA,double slewAps)
+        {
+            ff=1/kt;kp=.35/kt;ki=1.5/kt;dead=0;
+            limit=maxA;integralLimit=maxA;slew=slewAps;
+        }
         internal double Integral {get{return integral;}}
         internal double Next(double target,double measured,double dt)
         {

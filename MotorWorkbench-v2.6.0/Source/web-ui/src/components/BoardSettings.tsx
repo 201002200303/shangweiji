@@ -1,3 +1,4 @@
+import {SettingsDiff} from './DeviceOverview';
 import React,{useState} from 'react';
 import {Cpu} from 'lucide-react';
 import type {BoardParams,BenchPreset,SafetyParamsPatch} from '../types';
@@ -51,7 +52,7 @@ export function RunningSettings({params,preset,busy,commit,refresh,error,open,sh
   </>
 }
 
-export function StartupDefaults({params:p,busy,commit,edited}:Props & {edited:boolean}){
+export function StartupDefaults({params:p,busy,commit,edited,reference}:Props & {edited:boolean;reference?:BoardParams}){
   const [review,setReview]=useState('');
   const isOpen=!!p&&review===p.digest;
   const details=p?[
@@ -75,6 +76,8 @@ export function StartupDefaults({params:p,busy,commit,edited}:Props & {edited:bo
     {isOpen&&<div className="space-y-3">
       <p className="text-amber-600">将整套运行参数写入 Flash，包含临时零偏、曲线和保护设置。旧默认值无法单独读回。写入后需重启板卡复核。</p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 tabular-nums">{details.map(([k,v])=><React.Fragment key={k}><dt style={{color:'var(--muted)'}}>{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>
+      <details open><summary>完整差异 · 本连接首次读回或上次提交 → 待写入 RAM 快照（旧 Flash 未知）</summary>
+        {p&&<SettingsDiff before={reference} after={p}/>}</details>
       <button className="studio-btn-primary px-3 py-2" disabled={busy||edited} onClick={async()=>{setReview('');await commit({},'defaults')}}>确认整套写入 Flash</button>
     </div>}
   </section>

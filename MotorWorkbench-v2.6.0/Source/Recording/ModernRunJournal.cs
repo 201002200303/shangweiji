@@ -24,6 +24,37 @@ namespace MotorWorkbench
         public double? mosC;
         public double? slopeCPerH;
         public double motorCmd;
+        public string sentMode;
+        public double? controlTarget;
+        public double? sentMotor, sentBrakeV, sentBrakeNm, angleOrigin, sentLimitA;
+        public bool sentZeroCurrent;
+        internal void Attach(H723Setpoint p)
+        {
+            // A completed USB write is not a CAN acknowledgement.
+            sentMode=p.Mode.ToString();
+            if(p.Mode==H723Mode.StallTorque || (!p.BrakeDirect && p.Mode!=H723Mode.Rest)
+                || stage=="CurrentStall" || stage=="AutoLoad" || (p.Mode==H723Mode.Position && lockedBrakeV.HasValue)
+                || (p.Mode==H723Mode.Current && targetTorque!=0 && !lockedBrakeV.HasValue))
+                controlTarget=targetTorque;
+            double? value=null;
+            switch(p.Mode)
+            {
+                case H723Mode.Speed:
+                    value=p.SpeedRpm;
+                    sentZeroCurrent=H723Setpoint.Milli(p.SpeedRpm)==0;
+                    break;
+                case H723Mode.Position:
+                case H723Mode.Mit: value=p.AngleDegrees;break;
+                case H723Mode.Current: value=p.CurrentA;break;
+                case H723Mode.Torque:
+                case H723Mode.StallTorque: value=p.FeedTorqueNm;break;
+            }
+            if(value.HasValue)sentMotor=H723Setpoint.Milli(value.Value)*.001;
+            if(p.Mode==H723Mode.Speed||p.Mode==H723Mode.Position||p.Mode==H723Mode.StallTorque)
+                sentLimitA=H723Setpoint.Milli(p.CurrentA)*.001;
+            if(p.BrakeDirect)sentBrakeV=p.BrakeDirectMv*.001;
+            else if(p.Mode!=H723Mode.Rest)sentBrakeNm=Math.Round(p.BrakeNm*1000)*.001;
+        }
         public string stage;
         public string thermalPhase;
         public double? fitSinceS;
@@ -40,6 +71,23 @@ namespace MotorWorkbench
         readonly Queue<ModernSampleDto> live = new Queue<ModernSampleDto>(2048);
         ModernSampleDto latest;
         string preset = "", port = "", boardCurve = "", runId = "", angleSource = "";
+        H723Connection streaming;
+        internal void Bind(H723Connection source, Dictionary<string,object> bench)
+        {
+            lock(gate)
+            {
+                streaming=source;
+                if(source==null||bench==null)return;
+                object motor,drive;
+                bench.TryGetValue("jointModule",out motor);
+                bench.TryGetValue("transmission",out drive);
+                var m=motor as Dictionary<string,object>;
+                var t=drive as Dictionary<string,object>;
+                if(m!=null && t!=null)
+                    preset+=" · "+ModernRequest.Str(m,"model","")+" / "+ModernRequest.Str(t,"mode","")+
+                        " · Kt "+ModernRequest.Str(t,"effectiveKt","未知")+" N·m/A · "+ModernRequest.Str(t,"origin","");
+            }
+        }
 
         public ModernSampleDto Latest { get { lock (gate) return latest; } }
         public int Count { get { lock (gate) return history.Count; } }
@@ -76,6 +124,8 @@ namespace MotorWorkbench
         {
             lock (gate)
             {
+                if(record && sample!=null && streaming!=null && streaming.LastSent.HasValue)
+                    sample.Attach(streaming.LastSent.Value);
                 if (sample != null) sample.globalRound = globalRound;
                 latest = sample;
                 if (record) history.Add(sample);
@@ -159,16 +209,16 @@ namespace MotorWorkbench
         {
             var sb = new StringBuilder();
             var inv = CultureInfo.InvariantCulture;
-            sb.AppendLine("time_s,round,step,motor_cmd,target_torque_nm,dyn200_torque_nm,torque_err_nm,speed_rpm,angle_deg,phase_a,out_cmd_v,out_meas_v,bus_v,bus_a,bus_w,ntc_c,motor_c,stage,fault,locked_brake_v,global_round,group_round,mos_c,run_id,angle_source");
+            sb.AppendLine("time_s,round,step,motor_cmd,target_torque_nm,dyn200_torque_nm,torque_err_nm,speed_rpm,angle_deg,phase_a,out_cmd_v,out_meas_v,bus_v,bus_a,bus_w,ntc_c,motor_c,stage,fault,locked_brake_v,global_round,group_round,mos_c,run_id,angle_source,sent_mode,sent_motor,sent_brake_v,sent_brake_nm,angle_origin_deg,sent_limit_a,zero_speed_release,control_target_nm");
             var view=Capture(expectedId);
             foreach (var s in view.Samples)
             {
                 string err = Fmt(TrackingError(s));
-                sb.AppendFormat(inv, "{0:0.0000},{1},{2},{3:0.###},{4:0.####},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18},{19},{20},{1},{21},{22},{23}\r\n",
+                sb.AppendFormat(inv, "{0:0.0000},{1},{2},{3:0.###},{4:0.####},{5},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18},{19},{20},{1},{21},{22},{23},{24},{25},{26},{27},{28},{29},{30},{31}\r\n",
                     s.t, s.round, s.stepIndex + 1, s.motorCmd, s.targetTorque,
                     Fmt(s.torque), err, Fmt(s.speed), Fmt(s.angle), Fmt(s.phaseA),
                     Fmt(s.outCmdV), Fmt(s.outMeasV), Fmt(s.busV), Fmt(s.busA), Fmt(s.busW),
-                    Fmt(s.ntcC), Fmt(s.motorC), s.stage, s.fault, Fmt(s.lockedBrakeV), s.globalRound, Fmt(s.mosC),view.RunId,view.AngleSource);
+                    Fmt(s.ntcC), Fmt(s.motorC), s.stage, s.fault, Fmt(s.lockedBrakeV), s.globalRound, Fmt(s.mosC),view.RunId,view.AngleSource,s.sentMode,Fmt(s.sentMotor),Fmt(s.sentBrakeV),Fmt(s.sentBrakeNm),Fmt(s.angleOrigin),Fmt(s.sentLimitA),s.sentZeroCurrent?1:0,Fmt(s.controlTarget));
             }
             return new UTF8Encoding(true).GetBytes(sb.ToString());
         }
@@ -245,7 +295,7 @@ namespace MotorWorkbench
 
             var sb = new StringBuilder(32768);
             sb.AppendLine("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>");
-            sb.AppendLine("<title>MotorWorkbench v2.8.0 台架试验报告</title>");
+            sb.AppendLine("<title>MotorWorkbench v3.0.0 台架试验报告</title>");
             sb.AppendLine("<style>");
             sb.AppendLine(":root{--bg:#f8fafc;--card:#ffffff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#0284c7}");
             sb.AppendLine("*{box-sizing:border-box}body{font-family:'Microsoft YaHei UI','PingFang SC',sans-serif;background:var(--bg);color:var(--ink);margin:0;padding:28px 24px;line-height:1.5}");
@@ -265,7 +315,7 @@ namespace MotorWorkbench
             sb.AppendLine("</style></head><body><div class='wrap'>");
 
             sb.AppendFormat(inv,
-                "<div class='head'><div><h1>MotorWorkbench v2.8.0 · 台架试验分析报告</h1>" +
+                "<div class='head'><div><h1>MotorWorkbench v3.0.0 · 台架试验分析报告</h1>" +
                 "<div class='meta'>生成时间：{0} &nbsp;|&nbsp; 本机台架方案 {1} &nbsp;|&nbsp; 连接通道：{2}</div></div>" +
                 "<div class='badge'>采样 {3} 帧 · {4:0.00} s</div></div>",
                 DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", inv),
@@ -285,12 +335,13 @@ namespace MotorWorkbench
 
             if (count >= 2)
             {
-                sb.Append("<div class='panel'><div class='panel-title'><span>CH1 · 扭矩闭环跟踪曲线</span>" +
-                    "<span class='legend'><span><i class='dot' style='background:#0284c7'></i>目标扭矩 (N·m)</span>" +
+                sb.Append("<div class='panel'><div class='panel-title'><span>CH1 · 扭矩目标、下发与反馈</span>" +
+                    "<span class='legend'><span><i class='dot' style='background:#0284c7'></i>目标扭矩 (N·m)</span><span><i class='dot' style='background:#805ad5'></i>主机扭矩下发 (N·m)</span>" +
                     "<span><i class='dot' style='background:#ea580c'></i>DYN-200 实测 (N·m)</span></span></div>");
                 sb.Append(BuildSvgChart(samples, duration, "扭矩 (N·m)",
                     new[] {
-                        new SvgSeries { Color = "#0284c7", Dashed = true, Selector = s => s.targetTorque },
+                        new SvgSeries { Color = "#0284c7", Dashed = true, Selector = s => s.sentMode==null?(double?)s.targetTorque:s.controlTarget },
+                        new SvgSeries { Color = "#805ad5", Command=true, Selector=s=>s.sentMode=="StallTorque"?s.sentMotor:s.sentBrakeNm },
                         new SvgSeries { Color = "#ea580c", Dashed = false, Selector = s => s.torque }
                     }));
                 sb.Append("</div>");
@@ -347,7 +398,7 @@ namespace MotorWorkbench
         sealed class SvgSeries
         {
             public string Color;
-            public bool Dashed;
+            public bool Dashed,Command;
             public Func<ModernSampleDto, double?> Selector;
         }
 
@@ -448,7 +499,7 @@ namespace MotorWorkbench
                         sb.AppendFormat(inv,"<circle fill='{0}' r='1.8' cx='{1:0.#}' cy='{2:0.#}'/>",sr.Color,
                             L+samples[start].t/tMax*pw,T+(1-(first.Value-lo)/Math.Max(1e-9,hi-lo))*ph);
                     else sb.AppendFormat(inv,"<polyline fill='none' stroke='{0}' stroke-width='1.8'{1} points='{2}'/>",
-                            sr.Color,sr.Dashed?" stroke-dasharray='5,4'":"",pts);
+                            sr.Color,sr.Command?" stroke-dasharray='8,3,2,3'":sr.Dashed?" stroke-dasharray='5,4'":"",pts);
                 }
             }
             sb.Append("</svg>");
@@ -476,8 +527,8 @@ namespace MotorWorkbench
 
         static double? TrackingError(ModernSampleDto s)
         {
-            if (!s.torque.HasValue || s.lockedBrakeV.HasValue || s.stage == "AutoLoad") return null;
-            return s.torque.Value - s.targetTorque;
+            if (!s.torque.HasValue || s.stage=="AutoLoad" || (s.sentMode!=null && !s.controlTarget.HasValue) || (s.lockedBrakeV.HasValue && s.sentMode!="Position")) return null;
+            return (s.sentBrakeNm.HasValue ? Math.Abs(s.torque.Value) : s.torque.Value) - s.targetTorque;
         }
 
     }

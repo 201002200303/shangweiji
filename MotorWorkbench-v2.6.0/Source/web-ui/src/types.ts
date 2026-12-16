@@ -18,6 +18,15 @@ export interface Sample {
   mosC: number | null;
   slopeCPerH?: number | null;
   motorCmd: number;
+  controlTarget?:number|null;
+  sentMode?:string|null;
+  sentMotor?:number|null;
+  sentBrakeV?:number|null;
+  sentBrakeNm?:number|null;
+  sentLimitA?:number|null;
+  sentZeroCurrent?:boolean;
+  angleOrigin?:number|null;
+  lockedBrakeV?:number|null;
   stage: string;
   thermalPhase?: string | null;
   fitSinceS?: number | null;
@@ -55,6 +64,9 @@ export interface CalibrationFit {
 }
 
 export interface CalVerifyResult {
+  timeoutS?:number;
+  status?:string;
+  levels?:{targetNm:number;settledS?:number;samples:number;Status:string;avgErrorNm:number}[];
   dynSign: number;
   dynDecimals: number;
   dynZeroMilliNm: number;
@@ -250,7 +262,7 @@ export type WaveShape = 'const' | 'ramp' | 'quarter_sine' | 'sine' | 'triangle' 
 export type MotorMode = 'speed' | 'position' | 'current' | 'mit' | 'torque' | 'rest';
 export type BrakeMode = 'off' | 'lock_nm' | 'closed_nm' | 'direct_v';
 
-export const LOCK_LOAD_DEFAULTS = { lockSpeedRpm: 20, lockCurrentA: 1.5, lockTimeoutS: 5 };
+export const LOCK_LOAD_DEFAULTS = { lockSpeedRpm: 20, lockCurrentA: 1.5, lockTimeoutS: 5, lockSpeedTolerancePct:10 };
 
 export const TIME_UNIT_LABELS: Record<TimeUnit, string> = {
   ms: '毫秒',
@@ -287,6 +299,13 @@ export interface TrialStep {
   mode: 'dual' | 'stall' | 'sine_stall'; // dual = 转动带载, stall = 堵转, sine_stall = 正弦堵转
   durationVal: number;
   durationUnit: TimeUnit;
+  motorSlots?:Partial<Record<MotorMode,Partial<TrialStep>>>;
+  brakeSlots?:Partial<Record<BrakeMode,Partial<TrialStep>>>;
+  stallServo?:'position'|'current';
+  servoKt?:number;
+  servoSlew?:number;
+  servoSlipRpm?:number;
+  servoTripNm?:number;
   // 电机控制
   motorMode: MotorMode;
   motorShape: WaveShape;
@@ -310,6 +329,7 @@ export interface TrialStep {
   lockSpeedRpm?: number;
   lockCurrentA?: number;
   lockTimeoutS?: number;
+  lockSpeedTolerancePct?: number;
   // 堵转
   stallLockV: number;
   stallMaxCurrentA: number;
@@ -516,6 +536,10 @@ export const TRIAL_TEMPLATES: { name: string; desc: string; groups: () => TrialG
   }
 ];
 
+function wireStep(step:TrialStep){
+  const {motorSlots,brakeSlots,...settings}=step;
+  return settings;
+}
 export function serializeGroupsForRun(groups: TrialGroup[], onlyChecked: boolean) {
   return groups
     .filter((g) => !onlyChecked || g.enabled)
@@ -529,7 +553,7 @@ export function serializeGroupsForRun(groups: TrialGroup[], onlyChecked: boolean
       steps: g.steps
         .filter((s) => !onlyChecked || s.enabled)
         .map((s) => ({
-          ...s,
+        ...wireStep(s),
           enabled: true,
           durationS: toSeconds(s.durationVal, s.durationUnit)
         }))

@@ -1,3 +1,4 @@
+import {TraceViewer} from './TraceViewer';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Bench,resolve,label} from './Bench';
 import {AppState, CHANNELS, Sample} from '../types';
@@ -21,7 +22,7 @@ type Definition = {
   scope?: ExperimentScope | null;
 };
 type Review = {allowed:boolean; errors:string[]; details:string[]};
-type LibraryView = 'scope' | 'report';
+type LibraryView = 'scope'|'compare'|'report';
 type FitDisplay = {fit?: ThermalFitPrediction; message?: string; phase?: ThermalFitPhase; fittedAt?: number};
 const noThermalSamples: Sample[] = [];
 const liveFitIntervalS=4;
@@ -475,7 +476,7 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
 
         <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1 hairline-b" style={{background:'var(--chrome)'}}>
           <div role="tablist" aria-label="试验视图" className="flex items-center gap-1">
-            {([['scope','实时波形'],['report','分析报告']] as const).map(([tab,label])=>
+            {([['scope','实时波形'],['compare','三曲线对照'],['report','分析报告']] as const).map(([tab,label])=>
               <button key={tab} type="button" id={'experiment-tab-'+tab} role="tab" aria-selected={view===tab} aria-controls="experiment-view"
                 className="rounded-md px-2.5 py-1 text-xs whitespace-nowrap flex items-center gap-1.5"
                 style={{background:view===tab?'var(--elevated)':'transparent',color:view===tab?'var(--ink)':'var(--muted)',fontWeight:view===tab?600:400}}
@@ -491,7 +492,7 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
 
         {!parametersOpen&&error&&<div className="shrink-0 px-3 pt-2">{errorCard}</div>}
         <div id="experiment-view" role="tabpanel" aria-labelledby={'experiment-tab-'+view} className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          {view==='scope'
+        {view==='compare'?<TraceViewer state={state} samples={samples}/>:view==='scope'
             ? visible&&<div data-experiment-scope className={scopeFull?'fixed inset-x-0 top-[var(--toolbar-height)] bottom-0 z-50':'flex-1 min-h-0'}>
                 <UPlotOscilloscope key={pkg?.id} samples={samples} dark={dark} fullscreen={scopeFull} prefs={activeScopePrefs}
                   onChangePrefs={updateScopePrefs} onToggleFullscreen={toggleScopeFull}

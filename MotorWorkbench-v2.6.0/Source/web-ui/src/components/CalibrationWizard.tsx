@@ -49,6 +49,8 @@ export const CalibrationWizard: React.FC<Props> = ({
   const [presetNote, setPresetNote] = useState(local?.note ?? '');
   const [verifying, setVerifying] = useState<boolean>(false);
   const [verifyTargetNm,setVerifyTargetNm]=useState<number>(recalled.verifyTargetNm??local?.verifyTargetNm??1.5);
+  const [test,setTest]=useState(()=>workspace.get('verification:'+fixtureKey,{threeLoads:false,lowNm:.5,middleNm:1,timeoutS:15}));
+  useEffect(()=>{workspace.set('verification:'+fixtureKey,test)},[test,fixtureKey]);
   useEffect(()=>{
     workspace.set('calStep',step);
     workspace.set('calAdvanced',showAdvanced);
@@ -151,7 +153,11 @@ export const CalibrationWizard: React.FC<Props> = ({
 
   const handleApplyDecimals = (dec:number) => {sensorEdited.current=true;setDynDecimals(dec);setZeroDone(false)};
   const handleApplySign = (sign:1|-1) => {sensorEdited.current=true;setDynSign(sign);setZeroDone(false)};
-  const verifyCurrentMatch = !sensorChanged && currentCheck(state,params,draft,verifyTargetNm,currentA,speedRpm);
+  const verified=state.calVerify;
+  const methodMatches=verified?.timeoutS===test.timeoutS && (test.threeLoads?
+    verified?.levels?.length===3&&verified.levels[0].targetNm===test.lowNm&&verified.levels[1].targetNm===test.middleNm:
+    verified?.levels?.length===1);
+  const verifyCurrentMatch = methodMatches && !sensorChanged && currentCheck(state,params,draft,verifyTargetNm,currentA,speedRpm);
   const applySensor=async()=>{
     if(await commit({dynDecimals,dynSign}))sensorEdited.current=false;
   };
@@ -182,12 +188,12 @@ export const CalibrationWizard: React.FC<Props> = ({
   const handleVerify = async () => {
     setVerifying(true);
     try {
-      const r = await api.verifyCalibration(verifyTargetNm, currentA, speedRpm, sensor);
+      const r=await api.verifyCalibration(verifyTargetNm,currentA,speedRpm,{...sensor,...test});
       const v = r.verify;
       onToast(
         v.passed
           ? `闭环自检通过 · 目标 ${v.targetNm} N·m，实测 ${v.avgMeasuredNm} N·m（误差 ±${v.avgErrorNm} N·m）`
-          : v.samples<10?'自检独立有效样本不足 10 帧':`自检偏差偏大（±${v.avgErrorNm} N·m），请确认电机已上电且转动`,
+        : v.status||'未通过独立验证',
         !v.passed
       );
     } catch (e: any) { onToast(e.message, true); }
@@ -463,8 +469,12 @@ export const CalibrationWizard: React.FC<Props> = ({
               </div>
 
               <div className="p-3.5 rounded-lg hairline space-y-3 text-xs" style={{ background: 'var(--surface)' }}>
+              <label className="flex gap-2"><input type="checkbox" checked={test.threeLoads} onChange={e=>setTest({...test,threeLoads:e.target.checked})}/>低、中、高三档连续验证</label>
+              <div className="grid grid-cols-3 gap-2">{(['lowNm','middleNm','timeoutS'] as const).map((k,i)=>(test.threeLoads||i===2)&&<label key={k}>{['低载 N·m','中载 N·m','每档等待 s'][i]}<NumericInput step={i===2?1:.1} className="studio-input w-full p-1" value={test[k]} onChange={n=>setTest({...test,[k]:n})}/></label>)}</div>
+              <p>转速 ±10%，扭矩 ±max(0.05 N·m, 4%) 稳定 0.5 s，再独立取 1 s，至少 10 个新样本。等待上限 0.5–3600 s。</p>
+              {state.calVerify?.levels?.map(level=><p key={level.targetNm}>{level.targetNm} N·m　{level.Status} · {level.samples} 点 · {level.samples?'误差 '+level.avgErrorNm.toFixed(3)+' N·m':'无有效统计'}</p>)}
                 <div className="flex items-center justify-between">
-                  <span style={{ color: 'var(--ink-2)' }}>自检目标扭矩 (N·m)</span>
+                <span>{test.threeLoads?'高载':'自检目标扭矩'} (N·m)</span>
                   <NumericInput step={0.1} min={0.2} max={500} value={verifyTargetNm}
                     onChange={setVerifyTargetNm}
                     className="w-20 h-[28px] px-2 studio-input tabular text-right" />
@@ -488,7 +498,7 @@ export const CalibrationWizard: React.FC<Props> = ({
                 {params&&draft&&ffKey(draft)!==ffKey(params.feedforward)&&<p className="text-orange-500">运行表与所选曲线不同。要自检所选曲线，请先临时应用。</p>}
                 <button onClick={handleVerify} disabled={!params||sensorChanged||!state.connected||verifying||busy}
                   className="w-full h-[32px] studio-btn text-xs font-medium">
-                  {verifying ? '正在执行 2.5 秒闭环自检…' : '运行 2.5 秒闭环精度自检'}
+                {verifying?state.calMessage||'等待稳定…':'运行稳态验证'}
                 </button>
                 {state.calVerify && (
                   <div className="p-2.5 rounded-md hairline text-[11.5px]" style={{ borderColor: !verifyCurrentMatch ? 'rgba(245,158,11,0.45)' : state.calVerify.passed ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.4)' }}>
@@ -497,10 +507,10 @@ export const CalibrationWizard: React.FC<Props> = ({
                         ? '历史自检 · 来源、参数或连接已变'
                         : state.calVerify.passed
                           ? 'PASS · 当前板卡表闭环精度达标'
-                          : state.calVerify.samples<10?'独立有效样本不足 10 帧':'偏差偏大 · 请检查轴转动'}
+                          : state.calVerify.status||'未通过'}
                     </div>
                     <div className="tabular mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                      目标 {state.calVerify.targetNm} · 实测 {state.calVerify.avgMeasuredNm} N·m · 平均绝对误差 {state.calVerify.avgErrorNm} N·m · {state.calVerify.samples} 帧
+                      {state.calVerify.status} · 最后一档 {state.calVerify.samples} 个独立样本
                     </div>
                   </div>
                 )}

@@ -50,6 +50,7 @@ namespace MotorWorkbench
             source = Preview ? OpenPreviewBoard(Accelerate) : lease.Board;
             var settings = source.ReadParams();
             journal.RecordBoardCurve(source.IsVirtual,settings);
+            journal.Bind(source,Bench);
             journal.RecordAngleSource(AngleSource(source.IsVirtual));
             archive = new RunArchive(RunArchive.Root,inputRecord,source,bench:Bench,mode:source.IsVirtual?null:EncoderMode,port:source.IsVirtual?null:EncoderPort,
                 runId:id,angleSource:AngleSource(source.IsVirtual),
@@ -68,6 +69,7 @@ namespace MotorWorkbench
         internal void Release()
         {
             if (source == null) return;
+            journal.Bind(null,null);
             source.ValidateCommand=null;
             source.Capture = null;
             if (Preview) source.Dispose();
@@ -77,7 +79,15 @@ namespace MotorWorkbench
         {
             if (archive == null) return;
             archive.Finish(stop, message, error);
-            if (Package == null) return;
+            if (Package == null)
+            {
+                if(journal.Count>0)
+                {
+                    File.WriteAllBytes(Path.Combine(Folder,"measurement.csv"),journal.Csv());
+                    File.WriteAllBytes(Path.Combine(Folder,"report.html"),journal.Html());
+                }
+                return;
+            }
             bool cancelled=token.IsCancellationRequested;
             bool completed=stop.Confirmed && error==null && !cancelled;
             if (!completed && journal.Count==0) return;

@@ -198,6 +198,8 @@ namespace MotorWorkbench
                     result = workbench.HandleDeletePreset(ctx.Request.HasEntityBody
                         ? ModernRequest.Str(ReadBody(ctx),"name","")
                         : ctx.Request.QueryString["name"]);
+                else if(path=="/api/axis" && ctx.Request.HttpMethod=="POST")
+                    result=workbench.Identification(ReadBody(ctx));
                 else if (path == "/api/calibrate/start" && ctx.Request.HttpMethod == "POST")
                     result = workbench.HandleCalibrateStart(ReadBody(ctx));
                 else if (path == "/api/calibrate/stop" && ctx.Request.HttpMethod == "POST")
