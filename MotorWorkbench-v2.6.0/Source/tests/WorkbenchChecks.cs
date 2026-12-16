@@ -34,7 +34,7 @@ namespace MotorWorkbench
                     Require(Math.Abs(Convert.ToDouble(parsed["kt"])-1.4)<.03,"measured bidirectional Kt");
                     AxisEvidence.Record("qa","motor",true,result,req);
                     AxisEvidence.Select("qa","motor",true,parsed["at"].ToString(),false);
-                    Require(AxisEvidence.Active("qa","motor")==null,"virtual result contamination");
+                    Require(AxisEvidence.Active("qa","motor")==null && AxisEvidence.Active("qa","motor",true)!=null,"virtual result contamination");
                 }
                 finally{Require(lease.Complete().Confirmed,"axis stop");}
             }

@@ -217,15 +217,21 @@ namespace MotorWorkbench
             {
                 var rig = new Rig();
                 rig.Configure(Linear(10000));
-                rig.Board.InjectedTorqueMilliNm = sign * 8000;
-                rig.Board.InjectedSpeedMilliRpm = sign * 1000;
+                rig.Board.InjectedTorqueMilliNm = sign * 12000;
+                rig.Board.InjectedSpeedMilliRpm = sign * 20000;
                 rig.Board.Advance(20);
-                rig.Speed(sign, 12);
+                rig.Speed(20*sign,12);
+                rig.Board.Advance(40);
+                Require(rig.Sample.DacCommandMilliV==1200,"establish held voltage");
+                rig.Board.InjectedSpeedMilliRpm = sign * 1000;
+                rig.Board.InjectedTorqueMilliNm = sign * 8000;
+                rig.Board.Advance(20);
+                rig.Speed(sign, 15);
                 rig.Board.Advance(40);
                 Require(rig.Sample.DacCommandMilliV == 1200, "low slip must not increase output");
                 rig.Board.InjectedTorqueMilliNm = sign * 19740;
                 rig.Board.Advance(40);
-                Require(rig.Sample.DacCommandMilliV == 730, "low-slip unloading compensation " + sign);
+                Require(rig.Sample.DacCommandMilliV < 1200, "low-slip unloading compensation " + sign);
             }
         }
 

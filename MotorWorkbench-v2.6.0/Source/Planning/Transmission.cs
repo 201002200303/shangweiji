@@ -31,11 +31,14 @@ namespace MotorWorkbench
             return other!=null && fixtureFields.All(field=>object.Equals(field.GetValue(this),field.GetValue(other)));
         }
         public string fixtureId=null;
-        internal double? calibratedKtNmPerA;
+        internal double? calibratedKtNmPerA,calibratedIdleA;
         internal string presetName;
         internal void SetCalibration(CalibrationFit fit){
             // Simulation results are evidence for the virtual fixture only.
             calibratedKtNmPerA=fit==null||fit.@virtual ? null : fit.ktNmPerA;
+            calibratedIdleA=calibratedKtNmPerA.HasValue
+                ? new[]{fit.forward,fit.reverse}.Where(side=>side!=null).Average(side=>(double?)Math.Max(0,side.idleA))
+                : null;
         }
         static string PathName {get{return Path.Combine(JointModuleProfile.Root,"bench_context.json");}}
         internal static Transmission Load(){return File.Exists(PathName)?JointModuleProfile.Json.Deserialize<Transmission>(File.ReadAllText(PathName)):new Transmission();}
@@ -95,7 +98,7 @@ namespace MotorWorkbench
                 !effectiveKt.HasValue ? "缺少依据" :
                 motor.measuredKtNmPerA.HasValue ? (motor.id=="custom"?"手填模组值":"型号实测") : "产品标称";
             return new {jointModule=motor,context=this,fixtureKey=Identity(),presetName=frozen==null?presetName:frozen.presetName,transmission=new {origin,gain,mode,dut,externalRatio=ratio,efficiency=eta,torqueSensorLocation,
-                effectiveRatedTorqueNm,totalRatio,outputFactor,effectiveKt,calibratedKtNmPerA=calibrated,measurement,dynamics=frozen==null?AxisEvidence.Active(Identity(),"dynamic"):null,nominalFF,ratedReference,suggestedMotorAngleScale,period,fraction},
+                effectiveRatedTorqueNm,totalRatio,outputFactor,effectiveKt,calibratedKtNmPerA=calibrated,idleA=frozen==null?calibratedIdleA:null,measurement,dynamics=frozen==null?AxisEvidence.Active(Identity(),"dynamic"):null,nominalFF,ratedReference,suggestedMotorAngleScale,period,fraction},
                 suggested=new {rated,loads,peak=target,scale=suggestedMotorAngleScale,ff,kp,ki,integral,slew}};
         }
     }

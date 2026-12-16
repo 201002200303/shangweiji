@@ -54,8 +54,8 @@ namespace MotorWorkbench
             };
             if (!rotary)
             {
-                thermal.SlipRpm=p.Number("slipRpm");
-                thermal.SlipDeg=p.Number("slipDeg");
+                thermal.SlipRpm=Option.Read(p.Values,"slipRpm");
+                thermal.SlipDeg=Option.Read(p.Values,"slipDeg");
                 thermal.SlewAps=p.Number("slewAps");
                 thermal.DerateHoldS=p.Number("derateHoldS");
             }

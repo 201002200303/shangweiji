@@ -59,15 +59,6 @@ static void clear_pid(bench *b)
 {
     b->pid_seen = 0;
     b->stall_pid_seen = 0;
-    b->stall_dither_tick = 0;
-    b->stall_spd_sign = 0;
-    b->stall_base_ma = 0.0f;
-    b->stall_ctrl_ma = 0.0f;
-    b->stall_gain_ma_nm = 0.0f;
-    b->stall_last_meas = 0.0f;
-    b->stall_last_target = 0.0f;
-    b->stall_dtau_filt = 0.0f;
-    b->stall_stuck_s = 0.0f;
     b->ramp_demand = b->integrator = b->derivative = b->last_measured = b->desired_mv = b->slew_mv = b->live_pid_out = 0;
 }
 
@@ -438,148 +429,82 @@ static void regulate_direct_mv(bench *b, uint16_t direct_mv)
     b->brake_mv = (uint16_t)lroundf(clamp(b->slew_mv, 0.0f, limit_mv));
 }
 
+/* Keep the secant baseline in sensor units. Accumulate sub-resolution changes
+   independently of the control clock, including at large multi-turn angles. */
+static void update_stiffness(bench *b, float resolution_nm)
+{
+    float angle = (float)((int64_t)b->input.angle_mdeg - b->stiffness_angle_mdeg) * .001f;
+    float torque = (float)((int64_t)b->input.torque_milli - b->stiffness_torque_mnm) * .001f;
+    if (angle == 0.0f) return;
+    if (fabsf(torque) >= resolution_nm || fabsf(angle) * b->stiffness_nm_deg >= 2 * resolution_nm)
+    {
+        float slope = torque / angle;
+        if (slope >= 0.0f)
+        {
+            /* Adapt quickly on contact, more slowly through backlash or unloading. */
+            float alpha = slope > b->stiffness_nm_deg ? .8f : .35f;
+            b->stiffness_nm_deg += alpha * (fmaxf(1.0f, slope) - b->stiffness_nm_deg);
+        }
+        b->stiffness_angle_mdeg = b->input.angle_mdeg;
+        b->stiffness_torque_mnm = b->input.torque_milli;
+    }
+}
+
 static void regulate_stall_current(bench *b)
 {
-    static const float res_table[] = {1.0f, 0.1f, 0.01f, 0.001f, 0.0001f, 0.00001f, 0.000001f};
     uint32_t limit_ma = (uint32_t)(b->stall_limit_ma > 0 ? b->stall_limit_ma : 0);
+    uint32_t tick = b->input.at[BENCH_TORQUE];
+    double angle = b->input.angle_mdeg * .001;
+    float target = b->stall_target_mnm * .001f;
     if (limit_ma > ENCOS_POSITION_CURRENT_MAX_MA) limit_ma = ENCOS_POSITION_CURRENT_MAX_MA;
-
+    b->stream_reply_type = 1;
     if (limit_ma < 100u || !(b->input.valid & (1u << BENCH_ANGLE)))
     {
         b->stall_pid_seen = 0;
-        b->stall_base_ma = b->stall_ctrl_ma = 0.0f;
-        b->stall_dtau_filt = b->stall_ref_rate_filt = 0.0f;
-        b->stall_stuck_s = 0.0f;
-        b->stream_reply_type = 1;
         b->stream_length = (uint8_t)encos_effort_command(b->stream_can, 0, 0);
         return;
     }
-
-    double meas_angle_deg = (double)b->input.angle_mdeg * 0.001;
-    uint32_t speed_mrpm = 3000u;
-
-    /* Pre-lock stage: establish brake holding voltage while holding shaft stationary at current angle. */
-    if ((b->live_direct_mv > 0 && b->brake_mv + 150u < b->live_direct_mv) ||
-        !(b->input.valid & (1u << BENCH_TORQUE)))
-    {
+    if (b->brake_mv + 150u < b->live_direct_mv || !(b->input.valid & (1u << BENCH_TORQUE)))
         b->stall_pid_seen = 0;
-        b->stall_pos_deg = meas_angle_deg;
-        b->stall_anchor_deg = meas_angle_deg;
-        b->stall_gain_ma_nm = 10.0f; /* reused as torsional stiffness K_theta (N*m/deg) */
-        b->stall_dtau_filt = b->stall_ref_rate_filt = 0.0f;
-        b->stall_stuck_s = 0.0f;
-        b->stream_reply_type = 1;
-        b->stream_length = (uint8_t)encos_position_command(b->stream_can, b->input.angle_mdeg, 3000u, limit_ma);
-        return;
-    }
-
+    if (!b->stall_pid_seen)
     {
-        uint32_t tick = b->input.at[BENCH_TORQUE];
-        float dt_ctrl = b->live_mode == MWB_LIVE_STREAM && b->stream_period_ms ? b->stream_period_ms * 0.001f : 0.005f;
-        float target_nm = b->stall_target_mnm * 0.001f;
-        float measured_nm = b->input.torque_milli * 0.001f;
-        float sensor_res = b->v2.dyn_decimals < 7u ? res_table[b->v2.dyn_decimals] : 0.001f;
-        float dead = fmaxf(0.03f, fmaxf(sensor_res * 0.6f, 0.002f * fabsf(target_nm)));
-        float eff_err, k_theta, rate_deg_s, ref_slope;
-
-        if (!b->stall_pid_seen)
-        {
-            b->stall_pos_deg = meas_angle_deg;
-            b->stall_anchor_deg = meas_angle_deg;
-            b->stall_gain_ma_nm = 10.0f; /* conservative default stiffness (N*m/deg) */
-            b->stall_last_meas = measured_nm;
-            b->stall_last_target = target_nm;
-            b->stall_base_ma = (float)meas_angle_deg; /* last angle snapshot for stiffness update */
-            b->stall_dtau_filt = 0.0f;
-            b->stall_ref_rate_filt = 0.0f;
-            b->stall_stuck_s = 0.0f;
-            b->stall_pid_at = tick;
-            b->stall_pid_seen = 1;
-        }
-
-        /* Filtered target slope for smooth feedforward (bounded so square/pulse edges do not kick). */
-        ref_slope = clamp((target_nm - b->stall_last_target) / fmaxf(dt_ctrl, 0.002f), -250.0f, 250.0f);
-        b->stall_ref_rate_filt += 0.25f * (ref_slope - b->stall_ref_rate_filt);
-        b->stall_last_target = target_nm;
-
-        /* Update sensor-tick diagnostics & safe online stiffness K_theta (clamped to [1.0, 80.0] N*m/deg). */
-        if (tick != b->stall_pid_at)
-        {
-            float dt_s = clamp((tick - b->stall_pid_at) * 0.001f, 0.005f, 0.25f);
-            float d_tau = measured_nm - b->stall_last_meas;
-            float d_ang = (float)(meas_angle_deg - (double)b->stall_base_ma);
-            float d_tau_rate = d_tau / dt_s;
-            float rev_thresh_nm = fmaxf(2.5f, 0.25f * fabsf(target_nm));
-            double rel_pos = b->stall_pos_deg - b->stall_anchor_deg;
-
-            b->stall_dtau_filt += 0.35f * (d_tau_rate - b->stall_dtau_filt);
-
-            /* Live local stiffness k_eff = d(torque)/d(angle): auto-adapts across soft backlash zone and stiff seated teeth! */
-            if (fabsf(d_ang) >= 0.16f)
-            {
-                float k_inst = (d_tau * d_ang) > 0.0f ? clamp(d_tau / d_ang, 1.0f, 80.0f) : 1.2f;
-                float alpha = k_inst > b->stall_gain_ma_nm ? 0.50f : 0.30f;
-                b->stall_gain_ma_nm += alpha * (k_inst - b->stall_gain_ma_nm);
-                b->stall_base_ma = (float)meas_angle_deg;
-                b->stall_last_meas = measured_nm;
-            }
-            else if (fabsf(measured_nm) > fmaxf(5.0f, 0.45f * fabsf(target_nm)))
-            {
-                b->stall_gain_ma_nm += 0.05f * (fmaxf(b->stall_gain_ma_nm, 8.0f) - b->stall_gain_ma_nm);
-            }
-
-            /* Polarity-reversal protection: trip only if torque is opposite to travel AND growing opposite. */
-            if (fabs(rel_pos) > 1.5 && fabsf(measured_nm) > rev_thresh_nm &&
-                (rel_pos * (double)measured_nm) < 0.0 && (rel_pos * (double)b->stall_dtau_filt) < -0.5)
-            {
-                b->stall_stuck_s += dt_s;
-                if (b->stall_stuck_s >= 0.20f)
-                {
-                    b->stream_reply_type = 1;
-                    b->stream_length = (uint8_t)encos_effort_command(b->stream_can, 0, 0);
-                    latch(b, MWB_OVERLOAD);
-                    return;
-                }
-            }
-            else
-            {
-                b->stall_stuck_s = fmaxf(0.0f, b->stall_stuck_s - dt_s * 2.0f);
-            }
-
-            b->stall_pid_at = tick;
-        }
-
-        k_theta = clamp(b->stall_gain_ma_nm, 1.0f, 80.0f);
-
-        /* 200 Hz Torque -> 20 kHz ENCOS Position-Servo Cascade with live local stiffness & safe anti-slam lead clamp. */
-        {
-            float in_flight_nm = 0.58f * k_theta * (float)(b->stall_pos_deg - meas_angle_deg);
-            float pred_err = target_nm - (measured_nm + in_flight_nm);
-            float ff_rate = b->stall_ref_rate_filt / k_theta;
-            float fb_rate, lead_clamp_deg;
-            eff_err = fabsf(pred_err) < dead ? 0.0f : (pred_err > 0.0f ? pred_err - dead : pred_err + dead);
-            fb_rate = (2.8f / k_theta) * eff_err;
-            rate_deg_s = clamp(ff_rate + fb_rate, -26.0f, 26.0f);
-            lead_clamp_deg = k_theta < 3.5f ? 1.5f : 1.8f;
-
-            b->stall_pos_deg += (double)rate_deg_s * (double)dt_ctrl;
-            /* Anti-windup lead clamp: prevents slamming blind into gear tooth wall across all waveforms (const/ramp/triangle/pulse/sine). */
-            if (b->stall_pos_deg > meas_angle_deg + (double)lead_clamp_deg) b->stall_pos_deg = meas_angle_deg + (double)lead_clamp_deg;
-            if (b->stall_pos_deg < meas_angle_deg - (double)lead_clamp_deg) b->stall_pos_deg = meas_angle_deg - (double)lead_clamp_deg;
-            if (b->stall_pos_deg > INT32_MAX / 1000.0) b->stall_pos_deg = INT32_MAX / 1000.0;
-            if (b->stall_pos_deg < INT32_MIN / 1000.0) b->stall_pos_deg = INT32_MIN / 1000.0;
-        }
-
-        {
-            float spd_rpm = clamp(fabsf(rate_deg_s) / 6.0f * 2.2f + 3.0f, 3.0f, 18.0f);
-            speed_mrpm = (uint32_t)lroundf(spd_rpm * 1000.0f);
-            if (speed_mrpm < 100u) speed_mrpm = 100u;
-        }
-
-        b->stream_reply_type = 1;
-        b->stream_length = (uint8_t)encos_position_command(
-            b->stream_can, (int32_t)llround(b->stall_pos_deg * 1000.0), speed_mrpm, limit_ma);
+        b->stall_pos_deg = angle;
+        b->stall_speed_mrpm = 3000u;
+        b->stiffness_nm_deg = 500.0f; /* start on the stiff side before first measured motion */
+        b->stiffness_angle_mdeg = b->input.angle_mdeg;
+        b->stiffness_torque_mnm = b->input.torque_milli;
+        b->stall_ref_rate_filt = 0;
+        b->stall_last_target = target;
+        b->stall_pid_at = tick;
+        b->stall_pid_seen = (b->brake_mv + 150u >= b->live_direct_mv && (b->input.valid & (1u << BENCH_TORQUE)));
     }
+    else if ((int32_t)(tick - b->stall_pid_at) > 0)
+    {
+        static const float resolution[] = {1, .1f, .01f, .001f};
+        float res = resolution[b->v2.dyn_decimals < 3 ? b->v2.dyn_decimals : 3];
+        float dt = fminf((tick - b->stall_pid_at) * .001f, .25f);
+        float slope = clamp((target - b->stall_last_target) / dt, -250, 250);
+        float dead = fmaxf(.03f, fmaxf(res * .6f, .002f * fabsf(target)));
+        float k, error, rate, lead;
+        update_stiffness(b, res);
+        k = b->stiffness_nm_deg;
+        b->stall_ref_rate_filt += .25f * (slope - b->stall_ref_rate_filt);
+        b->stall_last_target = target;
+        b->stall_pid_at = tick;
+        error = target - b->input.torque_milli * .001f - .58f * k * (float)(b->stall_pos_deg - angle);
+        error = copysignf(fmaxf(0, fabsf(error) - dead), error);
+        rate = clamp((b->stall_ref_rate_filt + 2.8f * error) / k, -26, 26);
+        lead = k < 3.5f ? 1.5f : 1.8f;
+        b->stall_pos_deg += (double)rate * dt;
+        if (b->stall_pos_deg > angle + lead) b->stall_pos_deg = angle + lead;
+        if (b->stall_pos_deg < angle - lead) b->stall_pos_deg = angle - lead;
+        if (b->stall_pos_deg > INT32_MAX / 1000.0) b->stall_pos_deg = INT32_MAX / 1000.0;
+        if (b->stall_pos_deg < INT32_MIN / 1000.0) b->stall_pos_deg = INT32_MIN / 1000.0;
+        b->stall_speed_mrpm = (uint32_t)lroundf(clamp(fabsf(rate) / 6 * 2.2f + 3, 3, 18) * 1000);
+    }
+    /* Refresh CAN and current limit every stream tick, even when DYN-200 has not advanced. */
+    b->stream_length = (uint8_t)encos_position_command(b->stream_can,
+        (int32_t)llround(b->stall_pos_deg * 1000.0), b->stall_speed_mrpm, limit_ma);
 }
 
 static void regulate_v2(bench *b, uint32_t target_mnm)
@@ -595,6 +520,8 @@ static void regulate_v2(bench *b, uint32_t target_mnm)
     else
     {
         float ff = clamp(feedforward_mv(p, target_mnm), 0.0f, limit_mv);
+        int low_slip = b->live_mode == MWB_LIVE_STREAM && b->stream_mode != MWB_STREAM_STALL_TORQUE &&
+            (b->input.valid & (1u << BENCH_MOTOR)) && magnitude(b->input.rpm_milli) < 1500;
         if (b->input.valid & (1u << BENCH_TORQUE))
         {
             uint32_t tick = b->input.at[BENCH_TORQUE];
@@ -602,8 +529,6 @@ static void regulate_v2(bench *b, uint32_t target_mnm)
             {
                 float measured = magnitude(b->input.torque_milli) / 1000.0f;
                 float error = target_mnm / 1000.0f - measured;
-                int low_slip = b->live_mode == MWB_LIVE_STREAM && b->stream_mode != MWB_STREAM_STALL_TORQUE &&
-                    (b->input.valid & (1u << BENCH_MOTOR)) && magnitude(b->input.rpm_milli) < 1500;
                 /* At low slip, never wind OUT1 UP (error > 0) since stalled torque doesn't reflect brake capacity;
                    however if measured > target (error < 0), ALWAYS allow unloading OUT1 so the brake never deadlocks a stalled motor! */
                 if (low_slip && error >= 0.0f)
@@ -641,13 +566,18 @@ static void regulate_v2(bench *b, uint32_t target_mnm)
                     if ((raw >= 0.0f && raw <= limit_mv) || (raw > limit_mv && error < 0.0f) || (raw < 0.0f && error > 0.0f))
                         b->integrator = next_i;
                     b->live_pid_out = p_term + b->integrator;
+                    /* An elevated feedforward or a previous integral must not mask unloading. */
+                    if (low_slip && error < 0.0f)
+                        b->live_pid_out = fminf(b->live_pid_out, b->slew_mv - ff + (kp + ki_eff * dt) * error);
                 }
                 b->torque_pid_at = tick;
                 b->last_measured = measured;
                 b->pid_seen = 1;
             }
         }
+        /* Clamp the complete demand every tick, including feedforward changes between samples. */
         b->desired_mv = clamp(ff + b->live_pid_out, 0.0f, limit_mv);
+        if (low_slip) b->desired_mv = fminf(b->desired_mv, b->slew_mv);
     }
     if (p->dac_slew_mv_s == 0) b->slew_mv = b->desired_mv;
     else
@@ -1483,8 +1413,8 @@ static uint8_t stream_setpoint(bench *b, const mwb_frame *frame)
         break;
     case MWB_STREAM_SPEED:
         if (current < 0 || (uint32_t)current > b->v2.motor_limit_ma ||
-             (speed && current < 100) || current > ENCOS_SPEED_CURRENT_MAX_MA) break;
-        reply = speed ? b->v2.can_reply_type : 1;
+             (current > 0 && current < 100) || current > ENCOS_SPEED_CURRENT_MAX_MA) break;
+        reply = current ? b->v2.can_reply_type : 1;
         length = encos_command(data, speed, (uint32_t)current, reply);
         break;
     case MWB_STREAM_POSITION:

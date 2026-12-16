@@ -90,7 +90,7 @@ namespace MotorWorkbench
             s.TickMs=500;
             s.TorqueAgeMs=240;
             Check(!updates.Accept(s,11) && updates.Accept(s,10),"host delay and inclusive age boundary");
-            var plan=new TrialSineStallPlan(10,5,5000,3,1.5);
+            var plan=new TrialSineStallPlan(10,5,5000,3,1.5,new StallLimits(trip:12));
             var positive=new PeakSearch(plan,0,3,null);
             foreach (var search in new[]{positive,new PeakSearch(plan,0,3,positive)})
             {
@@ -136,7 +136,7 @@ namespace MotorWorkbench
         static void CenterTrip()
         {
             var plan=TrialPlanCompiler.Compile(new Dictionary<string,object> {
-                {"steps",new[]{new Dictionary<string,object>{{"mode","sine_stall"},{"sineStallPeakNm",2},{"stallMaxCurrentA",2},{"stallLockV",5}}}}
+                {"steps",new[]{new Dictionary<string,object>{{"mode","sine_stall"},{"sineStallPeakNm",2},{"tripNm",5.6},{"stallMaxCurrentA",2},{"stallLockV",5}}}}
             },false);
             var group=plan.Groups[0];
             var sp=group.Steps[0].SineStall;
@@ -150,7 +150,7 @@ namespace MotorWorkbench
                 bool injected=false,stopped=false;
                 board.ValidateCommand=(command,feedback)=>{
                     // Feed a deterministic pair of measured peaks. The return pulse lies
-                    // between the preparation (5.6 Nm) and running (7.7 Nm) thresholds.
+                    // above the explicitly configured 5.6 Nm threshold.
                     injected=state.Message.Contains("回中");
                     int torque=injected ? 6000 : state.Message.Contains("(1/2)") ? 2000 :
                         state.Message.Contains("(2/2)") ? -2000 : 0;

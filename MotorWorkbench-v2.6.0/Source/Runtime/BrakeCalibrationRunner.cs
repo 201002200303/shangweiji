@@ -44,8 +44,7 @@ namespace MotorWorkbench
         }
         internal static bool AcceptVerifySample(BoardSample s,bool matches,long delay,BoardV2Params settings,double rpm,ref uint? last)
         {
-            if (!matches || s.Stage!=BoardStage.LiveTrack || !Fresh(s,delay,settings) ||
-                Math.Abs(s.SpeedMilliRpm*.001-rpm)>Math.Abs(rpm)*.25) return false;
+            if (!matches || s.Stage!=BoardStage.LiveTrack || !Fresh(s,delay,settings)) return false;
             uint tick=unchecked(s.TickMs-s.TorqueAgeMs);
             if (last.HasValue && unchecked((int)(tick-last.Value))<=0) return false;
             last=tick;
@@ -154,14 +153,32 @@ namespace MotorWorkbench
             return mv + Math.Min(maxMv-mv, Math.Max(1,(int)Math.Round(Math.Min(step,Math.Min(stepMv,2*width)))));
         }
 
+        sealed class ScanWindow
+        {
+            internal readonly int settleMs,sampleMs,minSamples,maxGapMs;
+            internal readonly double speedTolerancePct,timeoutMs,overshootPct;
+            internal readonly StallLimits limits;
+            internal ScanWindow(Dictionary<string,object> p)
+            {
+                settleMs=Option.Count(p,"settleMs",500);
+                sampleMs=Option.Count(p,"sampleMs",350);
+                minSamples=Option.Count(p,"minSamples",2);
+                maxGapMs=Option.Count(p,"maxGapMs",300);
+                speedTolerancePct=Option.Read(p,"speedTolerancePct",25);
+                limits=StallLimits.Parse(p);
+                overshootPct=Option.Read(p,"overshootPct",1.5);
+                timeoutMs=Option.Read(p,"pointTimeoutMs",settleMs+(double)sampleMs+1500);
+            }
+        }
+
         sealed class Reading
         {
             internal double Torque, Speed, Current, Noise;
-            internal bool Steady;
+            internal bool Steady, CurrentStop;
         }
 
         static Reading Measure(BoardActivityCoordinator.Lease lease, uint owner, double rpm, double currentA,
-            int mv, int settleMs, int sampleMs, BoardV2Params limits, ModernRunJournal journal)
+            int mv, ScanWindow window, StallMonitor monitor, BoardV2Params limits, ModernRunJournal journal)
         {
             var board = lease.Board;
             var watch = Stopwatch.StartNew();
@@ -170,14 +187,12 @@ namespace MotorWorkbench
             int count=0;
             Reading latest = null;
             double rampMs=limits.DacSlewMilliVPerS==0 ? 0 : 1000.0*Math.Abs(mv-(int)(board.Latest??new BoardSample()).DacCommandMilliV)/limits.DacSlewMilliVPerS;
-            int simulationMs=0;
-            while ((board.FastForward ? simulationMs : watch.ElapsedMilliseconds) < settleMs+sampleMs+1500+rampMs)
+            foreach(double elapsed in TrialScheduler.Ticks(board,watch,lease.Token,board.FastForward))
             {
-                lease.Token.ThrowIfCancellationRequested();
+                if(window.timeoutMs>0 && elapsed*1000>window.timeoutMs+rampMs) break;
                 board.SendDebug(owner,rpm,currentA,(ushort)mv);
                 bool matches; long delay;
                 var feedback=board.Snapshot(owner,out matches,out delay);
-                simulationMs+=board.PeriodMs;
                 if (feedback.HasValue && matches)
                 {
                     var s=feedback.Value;
@@ -186,9 +201,17 @@ namespace MotorWorkbench
                     if (s.Fault!=BoardFault.None) throw new IOException("标定中板卡报告故障 · "+s.Fault);
                     double speed=s.SpeedMilliRpm/1000.0, t=Math.Abs(s.TorqueMilliNm/1000.0);
                     double amps=Math.Abs(s.MotorCurrentMilliA/1000.0);
+                    if (fresh) monitor.Check(s,board.FastForward?0:delay);
                     if (fresh) latest=new Reading {Torque=t, Speed=speed, Current=amps};
+                    if(fresh && s.Stage==BoardStage.DebugOpen && window.limits.stopCurrentRatio>0 && amps>=currentA*window.limits.stopCurrentRatio)
+                    {
+                        latest.CurrentStop=true;
+                        return latest;
+                    }
                     bool ready=fresh && s.Stage==BoardStage.DebugOpen && s.DacCommandMilliV==mv
-                        && Math.Sign(speed)==Math.Sign(rpm) && Math.Abs(speed-rpm)<=Math.Abs(rpm)*.25;
+                        && (window.speedTolerancePct<=0 || Math.Abs(speed-rpm)<=Math.Abs(rpm)*window.speedTolerancePct/100);
+                    if(ready && last.HasValue && window.maxGapMs>0 &&
+                        unchecked((int)(s.TickMs-s.TorqueAgeMs-last.Value))>window.maxGapMs) ready=false;
                     if (!ready)
                     {
                         settled=first=last=lastMotor=null;
@@ -199,22 +222,21 @@ namespace MotorWorkbench
                         if (!settled.HasValue) settled=s.TickMs;
                         uint stamp=unchecked(s.TickMs-s.TorqueAgeMs);
                         uint motor=unchecked(s.TickMs-s.MotorAgeMs);
-                        if (unchecked((int)(motor-settled.Value))>=settleMs &&
+                        if (unchecked((int)(motor-settled.Value))>=window.settleMs &&
                             (!lastMotor.HasValue || unchecked((int)(motor-lastMotor.Value))>0) &&
-                            (int)unchecked(stamp-settled.Value)>=settleMs &&
+                            (int)unchecked(stamp-settled.Value)>=window.settleMs &&
                             (!last.HasValue || (int)unchecked(stamp-last.Value)>0))
                         {
                             if (count==0) { first=stamp; minT=maxT=t; }
                             last=stamp; lastMotor=motor; count++;
                             minT=Math.Min(minT,t); maxT=Math.Max(maxT,t);
                             sumT+=t; sumSpeed+=speed; sumCurrent+=amps;
-                            if (count>=2 && unchecked(stamp-first.Value)>=sampleMs)
+                            if (count>=window.minSamples && unchecked(stamp-first.Value)>=window.sampleMs)
                                 return new Reading {Steady=true, Torque=sumT/count, Speed=sumSpeed/count,
                                     Current=sumCurrent/count, Noise=(maxT-minT)*.5};
                         }
                     }
                 }
-                if (!board.FastForward) lease.Token.WaitHandle.WaitOne(15);
             }
             if (latest==null) throw new TimeoutException("未收到有效的转速与 DYN-200 扭矩采样。");
             return latest;
@@ -241,8 +263,7 @@ namespace MotorWorkbench
             double speedRpm = Range(Request.Dbl(req, "speedRpm", 20.0), 1.0, 300.0, "speedRpm");
             int maxMv = (int)Range(Request.Int(req, "maxMv", 6000), 1000, 10000, "maxMv");
             int stepMv = (int)Range(Request.Int(req, "stepMv", 500), 200, 2000, "stepMv");
-            int settleMs = (int)Range(Request.Int(req, "settleMs", 500), 200, 3000, "settleMs");
-            int sampleMs = (int)Range(Request.Int(req, "sampleMs", 350), 150, 2000, "sampleMs");
+            var window=new ScanWindow(req);
             bool bidirectional = Request.Bool(req, "bidirectional", false);
             var boardLimits = b.ReadParams();
             CheckSensor(req,boardLimits);
@@ -257,6 +278,8 @@ namespace MotorWorkbench
             {
                 double rpm=dir==0 ? speedRpm : -speedRpm;
                 string direction=dir==0 ? "正向" : "反向";
+                // Ratio stops this sweep with partial results. Other configured trips abort the run.
+                var monitor=new StallMonitor(window.limits,0);
                 var side=new List<FeedforwardPoint> { new FeedforwardPoint(0,0) };
                 sides.Add(side);
                 int mv=0, lowerMv=0, upperMv=-1;
@@ -267,9 +290,9 @@ namespace MotorWorkbench
                 {
                     lock (gate) calMessage=string.Format("{0}{1} · OUT1 = {2:0.000} V",direction,
                         returning ? "回到低档" : "扫点",mv/1000.0);
-                    var point=Measure(lease,owner,rpm,currentA,mv,settleMs,sampleMs,boardLimits,journal);
-                    bool valid=point.Steady && point.Current < currentA*.95;
-                    bool above=point.Torque > maxTorqueNm*1.015;
+                    var point=Measure(lease,owner,rpm,currentA,mv,window,monitor,boardLimits,journal);
+                    bool valid=point.Steady && !point.CurrentStop;
+                    bool above=window.overshootPct>0 && point.Torque>maxTorqueNm*(1+window.overshootPct/100);
                     lock (gate)
                     {
                         calPoints.Add(new Dictionary<string,object> {
@@ -281,7 +304,7 @@ namespace MotorWorkbench
                         double fraction=Math.Max((double)mv/maxMv,Math.Min(1,point.Torque/maxTorqueNm));
                         calProgress=Math.Max(calProgress,.95*(dir+fraction)/dirCount);
                     }
-                    if (!valid) { reason=point.Current>=currentA*.95 ? "相电流达到设定上限的 95%" : "未取得连续稳速样本"; break; }
+                    if (!valid) { reason=point.CurrentStop ? "相电流达到设定比例 "+window.limits.stopCurrentRatio : "未取得连续稳速样本"; break; }
                     if (above && !returning)
                     {
                         upperMv=mv; upperTorque=point.Torque;
@@ -357,31 +380,31 @@ namespace MotorWorkbench
                 targets.Add(low); targets.Add(mid);
             }
             targets.Add(targetNm);
-            double timeout=Range(Request.Dbl(req,"timeoutS",15),.5,3600,"等待上限 s");
+            double timeout=Option.Read(req,"timeoutS",15);
+            var monitor=new StallMonitor(StallLimits.Parse(req),currentA);
             var results=new List<VerificationWindow>();
             uint owner = lease.BeginRun();
             foreach(double target in targets)
             {
-                var window=new VerificationWindow(target,speedRpm);
+                var window=new VerificationWindow(target,speedRpm,req);
                 results.Add(window);
                 var sw=Stopwatch.StartNew();
                 uint? last=null;
-                int elapsed=0;
-                // Acquisition and validation use distinct fresh torque samples.
-                while(!window.complete && elapsed <= (timeout + (window.settled ? 1.5 : 0))*1000)
+                foreach(double time in TrialScheduler.Ticks(b,sw,lease.Token,b.FastForward))
                 {
-                    lease.Token.ThrowIfCancellationRequested();
+                    int elapsed=(int)(time*1000);
+                    if(window.complete || (timeout>0 && time>timeout+(window.settled ? (window.sampleMs+window.maxGapMs)*.001 : 0))) break;
                     b.Send(owner,new H723Setpoint{Mode=H723Mode.Speed,SpeedRpm=speedRpm,CurrentA=currentA,BrakeNm=target});
                     bool matches;long delay;
                     var sample=b.Snapshot(owner,out matches,out delay);
+                    if(matches && sample.HasValue && Fresh(sample.Value,b.FastForward?0:delay,settings))
+                        monitor.Check(sample.Value,b.FastForward?0:delay);
                     if(sample.HasValue && AcceptVerifySample(sample.Value,matches,b.FastForward?0:delay,settings,speedRpm,ref last))
                         window.Observe(last.Value,Math.Abs(sample.Value.TorqueMilliNm*.001),sample.Value.SpeedMilliRpm*.001,elapsed);
                     else if(!matches || !sample.HasValue || !Fresh(sample.Value,b.FastForward?0:delay,settings) ||
-                        sample.Value.Stage!=BoardStage.LiveTrack || Math.Abs(sample.Value.SpeedMilliRpm*.001-speedRpm)>speedRpm*.25)
+                        sample.Value.Stage!=BoardStage.LiveTrack)
                         window.Interrupt();
                     if(elapsed%100<b.PeriodMs) lock(gate) calMessage=string.Format("{0:G} N·m · {1} · {2:0.0} s",target,window.settled?"独立采样":"等待稳态",elapsed*.001);
-                    if (!b.FastForward) lease.Token.WaitHandle.WaitOne(b.PeriodMs);
-                    elapsed=b.FastForward ? elapsed+b.PeriodMs : (int)sw.ElapsedMilliseconds;
                 }
                 if(!window.complete) break;
             }

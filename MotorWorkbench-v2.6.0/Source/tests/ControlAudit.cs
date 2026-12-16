@@ -75,7 +75,7 @@ namespace MotorWorkbench
                 max=Math.Max(max,Math.Abs(Contact(x)*stiffness)/peak);
                 worstTrim=Math.Max(worstTrim,Math.Max(Math.Abs(cal.TrimPosDeg),Math.Abs(cal.TrimNegDeg))*stiffness/peak);
             }
-            Check(max>.8&&max<sp.RunTripNm/peak,"sine peak "+max);
+            Check(max>.8&&max<1.35+5/peak,"sine peak "+max);
         }
         static void SeekAndSettle(double k,double rigidity){
             double target=k==2?100:10;
@@ -150,7 +150,7 @@ namespace MotorWorkbench
             search.Observe(0,0,0,9.5,5,0);
             bool stopped=false;
             try{search.Observe(3.6,0,0,9.5,5,0);}catch(InvalidOperationException){stopped=true;}
-            Check(stopped,"95% deadlock");
+            Check(!stopped,"unconfigured 95% current stop");
             Console.WriteLine("AUDIT rms={0:F6} abs={1:F6} integral={2:F6} contactDeg={3:F6} trim={4:F6}",worstRms,worstPeak,worstIntegral,worstAngle,worstTrim);
         }
     }

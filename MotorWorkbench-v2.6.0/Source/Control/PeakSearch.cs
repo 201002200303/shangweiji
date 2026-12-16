@@ -7,12 +7,11 @@ namespace MotorWorkbench
     internal sealed class PeakSearch
     {
         readonly TrialSineStallPlan plan;
-        readonly double anchor, currentLimit, scale;
+        readonly double currentLimit, scale;
         readonly List<KeyValuePair<double,double>> curve = new List<KeyValuePair<double,double>>();
         readonly int sign;
-        double progressTorque,best, referenceTorque, referenceAngle, lowTorque, lowAngle, localSlope, peakTorque;
-        double saturatedSince = -1, reversedSince = -1;
-        bool crossed, haveWindow, nearLoadedContact, limited;
+        double referenceTorque, referenceAngle, lowTorque, lowAngle, localSlope, peakTorque;
+        bool haveWindow, nearLoadedContact, limited;
         double freeRate, windowTime, windowAngle, windowTorque;
         double baselineTorque, baselineAngle;
         bool haveBaseline;
@@ -21,10 +20,8 @@ namespace MotorWorkbench
         internal PeakSearch(TrialSineStallPlan plan, double anchor, double currentLimit, PeakSearch positive)
         {
             this.plan=plan;
-            this.anchor=anchor;
             this.currentLimit=currentLimit;
             sign=positive==null ? 1 : -1;
-            crossed=sign>0;
             scale=plan.RampScale;
             Stiffness=positive==null ? 200 : positive.Stiffness;
             freeRate=Clamp(plan.PeakNm*.01,.1,3)*scale;
@@ -55,28 +52,7 @@ namespace MotorWorkbench
         {
             double t=sign*torque, peak=plan.PeakNm;
             plan.CheckPreparationTorque(torque);
-            if (sign>0 && command-anchor>2 && torque < -Math.Max(2,.15*peak))
-            {
-                if (reversedSince<0) reversedSince=now;
-                if (now-reversedSince>=.15)
-                    throw new InvalidOperationException("正向加载时实测 "+torque+" N·m，方向相反，请核对接线及 DYN-200 方向设置");
-            }
-            else reversedSince=-1;
-            if (newFeedback)
-            {
-                if (t>=0) crossed=true;
-                if (t>progressTorque+Math.Max(.001,peak*.008)){progressTorque=t;saturatedSince=-1;}
-                best=Math.Max(t,best);
-            }
-            if (crossed && Math.Abs(amps)>=currentLimit*.95 && Math.Abs(rpm)<.3 && t<peak*.96)
-            {
-                if (saturatedSince<0) saturatedSince=now;
-                if (now-saturatedSince>=3.5)
-                    throw new InvalidOperationException("寻峰受限 · 电流持续接近 "+currentLimit+" A，达到 "+sign*best+" N·m，目标 "+Target+" N·m。请核对负载、限流和台架额定值。");
-            }
-            else saturatedSince=-1;
-
-            limited=Math.Abs(amps)>=currentLimit*.95;
+            limited=Math.Abs(amps)>=currentLimit;
             if (!newFeedback || !measuredAngle.HasValue) return false;
             double angle=measuredAngle.Value;
             UpdateTravel(now,angle,t,command);

@@ -101,8 +101,8 @@ namespace MotorWorkbench
         double slewMv;
         bool brakeDirect;
         int stallTargetMnm, stallLimitMa;
-        double stallPosition, stallAnchor, stallStiffness, stallBaseAngle;
-        double stallMeasured, stallReference, stallDerivative, stallRate, stallOpposite;
+        double stallPosition, stallSpeed, stallStiffness, stallBaseAngle;
+        double stallMeasured, stallReference, stallRate;
         ulong? stallSampleAt;
         ushort? lastStreamSeq;
         bool k2Stopped;
@@ -250,7 +250,7 @@ namespace MotorWorkbench
             ushort dMv = direct ? (ushort)(brakeRaw & 0xFFFFu) : (ushort)0;
             if ((byte)mode > 6) return BoardStatus.InvalidPayload;
             if ((mode == H723Mode.Speed || mode == H723Mode.Position) && (current < 0 || current > liveParams.MotorLimitMilliA ||
-                (speed != 0 && current < 100))) return BoardStatus.UnsafePlan;
+                (current > 0 && current < 100))) return BoardStatus.UnsafePlan;
             if (mode == H723Mode.Position && (speed < 100 || speed > 3276700 || current < 100 || current > 409500)) return BoardStatus.UnsafePlan;
             // The virtual drive reports +/-12.5 rad, +/-18 rad/s and +/-30 Nm.
             if (mode == H723Mode.Mit && (Math.Abs((double)angle) > 12500 * 180 / Math.PI ||
@@ -290,7 +290,7 @@ namespace MotorWorkbench
             CurrentLimitMilliA = (uint)Math.Abs((long)current);
             if (mode != H723Mode.StallTorque)
                 liveCurrent = mode == H723Mode.Current ? current : mode == H723Mode.Torque || mode == H723Mode.Mit ? torque : 0;
-            SpeedCommandMilliRpm = mode == H723Mode.Speed ? speed : 0;
+            SpeedCommandMilliRpm = mode == H723Mode.Speed && current > 0 ? speed : 0;
             if (mode == H723Mode.Rest) ZeroOutputs();
             if (Stage != BoardStage.LiveTrack) Enter(BoardStage.LiveTrack);
             return BoardStatus.Ok;
@@ -353,11 +353,11 @@ namespace MotorWorkbench
         {
             if (brakeTarget == 0) { liveIntegral = pidCorrection = 0; return 0; }
             float ff = Math.Max(0, Math.Min(LimitMv, Feedforward(brakeTarget)));
+            bool lowSlip = lastStreamSeq.HasValue && motorSeen && Math.Abs((long)measuredSpeed) < 1500;
             if (torqueSeen && pidSampleAt != torqueAt)
             {
                 float measured = Math.Abs((float)measuredTorque) / 1000f;
                 float error = brakeTarget / 1000f - measured;
-                bool lowSlip = lastStreamSeq.HasValue && motorSeen && Math.Abs((long)measuredSpeed) < 1500;
                 if (lowSlip && error >= 0) filteredSlope = 0;
                 else
                 {
@@ -379,11 +379,12 @@ namespace MotorWorkbench
                     float raw = ff + proportional + next;
                     if ((raw >= 0 && raw <= LimitMv) || (raw > LimitMv && error < 0) || (raw < 0 && error > 0)) liveIntegral = next;
                     pidCorrection = proportional + liveIntegral;
+                    if(lowSlip && error<0) pidCorrection=Math.Min(pidCorrection,(float)slewMv-ff+(kp+ki*interval)*error);
                 }
                 previousTorque = measured;
                 pidSampleAt = torqueAt;
             }
-            return Math.Max(0, Math.Min(LimitMv, ff + pidCorrection));
+            return Math.Max(0, Math.Min(lowSlip?slewMv:LimitMv, ff + pidCorrection));
         }
 
         void UpdateSpeedFixture(double seconds)
@@ -418,47 +419,38 @@ namespace MotorWorkbench
             double target=stallTargetMnm*.001, measured=measuredTorque*.001;
             if (!stallSampleAt.HasValue)
             {
-                stallPosition=stallAnchor=stallBaseAngle=angle;
-                stallStiffness=10;
+                stallPosition=stallBaseAngle=angle;
+                stallStiffness=500;
                 stallMeasured=measured;
                 stallReference=target;
-                stallDerivative=stallRate=stallOpposite=0;
+                stallSpeed=3; stallRate=0;
                 stallSampleAt=torqueAt;
             }
-            double slope=Math.Max(-250,Math.Min(250,(target-stallReference)/Math.Max(.002,dt)));
-            stallRate+=.25*(slope-stallRate);
-            stallReference=target;
-            if (stallSampleAt.Value!=torqueAt)
+            if(torqueAt>stallSampleAt.Value)
             {
-                double delta=Math.Max(.005,Math.Min(.25,(torqueAt-stallSampleAt.Value)*.001));
-                double change=measured-stallMeasured, travel=angle-stallBaseAngle;
-                stallDerivative+=.35*(change/delta-stallDerivative);
-                if (Math.Abs(travel)>=.16)
+                dt=Math.Min(.25,(torqueAt-stallSampleAt.Value)*.001);
+                stallSampleAt=torqueAt;
+                double slope=Math.Max(-250,Math.Min(250,(target-stallReference)/dt));
+                stallRate+=.25*(slope-stallRate);
+                stallReference=target;
+                double res=Math.Max(.001,1.0/SensorUnitsPerNm[liveParams.DynDecimals]);
+                double change=measured-stallMeasured,travel=angle-stallBaseAngle;
+                if(travel!=0 && (Math.Abs(change)>=res || Math.Abs(travel)*stallStiffness>=2*res))
                 {
-                    double k=travel*change>0 ? Math.Max(1,Math.Min(80,change/travel)) : 1.2;
-                    stallStiffness+=(k>stallStiffness?.5:.3)*(k-stallStiffness);
+                    double k=change/travel;
+                    if(k>=0) stallStiffness+=(k>stallStiffness?.8:.35)*(Math.Max(1,k)-stallStiffness);
                     stallBaseAngle=angle;
                     stallMeasured=measured;
                 }
-                else if (Math.Abs(measured)>Math.Max(5,.45*Math.Abs(target)))
-                    stallStiffness+=.05*Math.Max(0,8-stallStiffness);
-                double relative=stallPosition-stallAnchor;
-                if (Math.Abs(relative)>1.5 && Math.Abs(measured)>Math.Max(2.5,.25*Math.Abs(target)) &&
-                    relative*measured<0 && relative*stallDerivative<-.5)
-                {
-                    stallOpposite+=delta;
-                    if (stallOpposite>=.2) {Latch(BoardFault.Overload);return false;}
-                }
-                else stallOpposite=Math.Max(0,stallOpposite-2*delta);
-                stallSampleAt=torqueAt;
+                double dead=Math.Max(.03,Math.Max(.6*res,.002*Math.Abs(target)));
+                double error=target-measured-.58*stallStiffness*(stallPosition-angle);
+                double effective=Math.Sign(error)*Math.Max(0,Math.Abs(error)-dead);
+                double rate=Math.Max(-26,Math.Min(26,(stallRate+2.8*effective)/stallStiffness));
+                double lead=stallStiffness<3.5 ? 1.5 : 1.8;
+                stallPosition=Math.Max(angle-lead,Math.Min(angle+lead,stallPosition+rate*dt));
+                stallSpeed=Math.Min(18,Math.Abs(rate)/6*2.2+3);
             }
-            double dead=Math.Max(.03,Math.Max(.6/SensorUnitsPerNm[liveParams.DynDecimals],.002*Math.Abs(target)));
-            double error=target-measured-.58*stallStiffness*(stallPosition-angle);
-            double effective=Math.Sign(error)*Math.Max(0,Math.Abs(error)-dead);
-            double rate=Math.Max(-26,Math.Min(26,(stallRate+2.8*effective)/stallStiffness));
-            double lead=stallStiffness<3.5 ? 1.5 : 1.8;
-            stallPosition=Math.Max(angle-lead,Math.Min(angle+lead,stallPosition+rate*dt));
-            double rpm=Math.Min(18,Math.Abs(rate)/6*2.2+3);
+            double rpm=stallSpeed;
             SpeedCommandMilliRpm=(int)Math.Round(Math.Max(-rpm*1000,Math.Min(rpm*1000,(Math.Round(stallPosition*1000)-liveAngle)*12)));
             return true;
         }

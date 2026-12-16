@@ -48,9 +48,9 @@ namespace MotorWorkbench
             }
             JointModuleProfile.Save(FileName(key,kind,simulated),slot);
         }
-        internal static Map Active(string key,string kind)
+        internal static Map Active(string key,string kind,bool simulated=false)
         {
-            return Get(Read(key,kind,false),"selected") as Map;
+            return Get(Read(key,kind,simulated),"selected") as Map;
         }
     }
 }

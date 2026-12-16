@@ -76,10 +76,10 @@ namespace MotorWorkbench
                 }
 
                 string path = ctx.Request.Url.AbsolutePath;
-                if (headless && !(ctx.Request.HttpMethod=="GET"&&(path=="/api/modules"||path=="/api/bench")) && path!="/api/state" && path!="/api/experiments" && path!="/api/experiments/report" &&
+                if (headless && !(ctx.Request.HttpMethod=="GET"&&(path=="/api/modules"||path=="/api/bench"||path=="/api/capabilities")) && path!="/api/state" && path!="/api/experiments" && path!="/api/experiments/report" &&
                     path!="/api/experiments/analyze" && path!="/api/automation/simulate" && path!="/api/automation/stop" &&
                     path!="/api/experiments/review" && !(startup!=null && (path=="/api/automation/connect" || path=="/api/automation/start" || path=="/api/estop" || path=="/api/disconnect")))
-                    throw new InvalidOperationException("无窗口宿主未开放此接口。实机需 --allow-physical 和显式包络，通过 automation 接口执行。");
+                    throw new InvalidOperationException("无窗口宿主未开放此接口。实机需 --allow-physical 授权，数值上限可选，通过 automation 接口执行。");
                 if (path == "/" || path == "/index.html")
                 {
                     ServeUiHtml(ctx);
@@ -105,7 +105,11 @@ namespace MotorWorkbench
 
                 object result;
                 if (path == "/api/experiments" && ctx.Request.HttpMethod == "GET")
-                    result = new {ok=true,packages=ExperimentCatalog.List(),folder=ExperimentCatalog.Folder};
+                    result = new {ok=true,packages=ExperimentCatalog.List(),folder=ExperimentCatalog.Folder,
+                        parameterColumns=new[]{"key","label","unit","defaultValue"},
+                        planFields=new[]{"id","digest","values","simulate","checkOnly"}};
+                else if(path=="/api/capabilities" && ctx.Request.HttpMethod=="GET")
+                    result=workbench.Capabilities();
                 else if (path == "/api/experiments/setup" && ctx.Request.HttpMethod == "POST")
                 {
                     var body=ReadBody(ctx);
@@ -211,7 +215,7 @@ namespace MotorWorkbench
                 else if (path == "/api/plan/preview" && ctx.Request.HttpMethod == "POST")
                 {
                     var req = ReadBody(ctx);
-                    result = TrialPlanCompiler.Compile(req, true).BuildPreview(ModernRequest.Str(req, "focusGroupId", ""));
+                    result = workbench.PreviewPlan(req);
                 }
                 else if (path == "/api/run/start" && ctx.Request.HttpMethod == "POST")
                     result = workbench.HandleRunStart(ReadBody(ctx));

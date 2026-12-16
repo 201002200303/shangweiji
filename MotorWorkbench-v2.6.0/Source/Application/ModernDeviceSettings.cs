@@ -111,7 +111,7 @@ namespace MotorWorkbench
             return Envelope(saved, connectionId);
         }
 
-        static Dictionary<string, object> SerializeParams(BoardV2Params p)
+        internal static Dictionary<string, object> SerializeParams(BoardV2Params p)
         {
             return new Dictionary<string, object>
             {

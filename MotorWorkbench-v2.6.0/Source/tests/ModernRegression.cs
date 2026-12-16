@@ -12,6 +12,7 @@ namespace MotorWorkbench
                 Bootstrap.Initialize();
                 Environment.SetEnvironmentVariable("MWB_TEST_DATA",args[0]);
                 WorkbenchChecks.Run();
+                ControlUpgradeChecks.Run();
                 if(args.Length==3 && args[2]=="quick")
                 {
                     BoardProtocolChecks.Run(args[1]);

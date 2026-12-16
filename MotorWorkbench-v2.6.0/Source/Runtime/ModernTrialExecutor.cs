@@ -9,10 +9,11 @@ namespace MotorWorkbench
     {
         readonly CompiledTrialPlan plan;
         readonly Dictionary<string,object> criteria;
-        internal ModernTrialExecutor(Dictionary<string,object> request, bool package)
+        internal ModernTrialExecutor(Dictionary<string,object> request, bool package,Dictionary<string,object> fixture=null)
         {
             inputRecord = request;
-            plan = TrialPlanCompiler.Compile(request);
+            Bench=fixture;
+            plan = TrialPlanCompiler.Compile(request,false,fixture);
             Preview = plan.PreviewOnly;
             if (package)
             {
@@ -58,6 +59,8 @@ namespace MotorWorkbench
                 var group = visit.Group;
                 int globalRound = visit.GlobalRound;
                 TrialAutoLoadPlan lastLoad = null;
+                VoltageConfirmation lastFixed = null;
+                ushort lastFixedMv = 0;
                 ushort lockedMv = 0;
                 TrialSineStallPlan lastSine = null;
                 var budget = visit.Budget;
@@ -86,6 +89,12 @@ namespace MotorWorkbench
                     var load = step.AutoLoad;
                     var sineStall = step.SineStall;
                     bool newLock = load != null && !load.CanReuse(lastLoad,settings);
+                    var fixedOutput = load == null ? step.Confirmation : null;
+                    ushort fixedMv = fixedOutput == null ? (ushort)0 : step.Evaluate(0,duration,0).Command.BrakeDirectMv;
+                    bool continueFixed = fixedOutput != null && lastFixedMv == fixedMv &&
+                        fixedOutput.CanContinue(lastFixed,board,owner,fixedMv,settings);
+                    lastFixed = fixedOutput;
+                    lastFixedMv = fixedMv;
                     if (sineStall != null)
                     {
                         lastLoad = null;
@@ -123,8 +132,8 @@ namespace MotorWorkbench
                     {
                         double start = clock.Elapsed.TotalSeconds;
                         double capRem = budget.Remaining(start) - .005;
-                        double timeout = Math.Min(load.TimeoutS, capRem);
-                        if (timeout < .8)
+                        double timeout = load.TimeoutS>0?Math.Min(load.TimeoutS,capRem):capRem;
+                        if (timeout <= 0 || timeout < Math.Max(load.MinimumS,load.StableMs*.001))
                             throw new InvalidOperationException("组合或全局剩余时长不足以完成自动定载，请增加运行时长。");
                         lockedMv = Seek(board, owner, load, settings, clock, start, baseTime, timeout, maxTorqueAgeMs,
                             group.RepeatPolicy != TrialRepeatPolicy.Duration && plan.GlobalRepeatPolicy != TrialRepeatPolicy.Duration,
@@ -145,15 +154,29 @@ namespace MotorWorkbench
                         ClearLock();
                     }
 
-                    if(step.Servo!=null)
+                    var monitor=step.Limits==null?null:new StallMonitor(step.Limits,step.MaxCurrentA);
+                    if(step.Servo!=null || (step.Confirmation!=null && !continueFixed && (load==null || newLock)))
                     {
                         double preparedAt=clock.Elapsed.TotalSeconds;
-                        LockedAxis.Prepare(lease,board,owner,step.Servo,settings);
-                        baseTime+=clock.Elapsed.TotalSeconds-preparedAt;
+                        double remaining=budget.Remaining(preparedAt);
+                        if(step.Servo!=null)
+                            LockedAxis.Prepare(lease,board,owner,step.Servo,settings,monitor,remaining);
+                        else
+                        {
+                            ushort voltage=step.Evaluate(0,duration,lockedMv).Command.BrakeDirectMv;
+                            lock(gate) progress.Message="等待 OUT1 确认 · "+voltage+" mV";
+                            step.Confirmation.Wait(board,owner,settings,load,voltage,remaining,token);
+                            if(load!=null) SetLocked(load.TargetNm,lockedMv,step.Name);
+                            else lock(gate) progress.Message=runningMessage;
+                        }
+                        double prepared=clock.Elapsed.TotalSeconds-preparedAt;
+                        baseTime+=prepared;
+                        if(group.RepeatPolicy!=TrialRepeatPolicy.Duration && plan.GlobalRepeatPolicy!=TrialRepeatPolicy.Duration)
+                            lock(gate) if(progress.TotalS>=0) progress.TotalS+=prepared;
                         duration=budget.Duration(step,clock.Elapsed.TotalSeconds);
-                        if(duration<=TrialGroupPlan.MinimumRemainingS) throw new InvalidOperationException("抱闸后剩余时间不足。");
+                        if(duration<=TrialGroupPlan.MinimumRemainingS) throw new InvalidOperationException("OUT1 确认后剩余时间不足。");
                     }
-                    ExecuteStep(board, owner, step, duration, lockedMv, newLock, settings,
+                    ExecuteStep(board, owner, step, duration, lockedMv, monitor, settings,
                         clock, baseTime, stepIndex, round, token);
                     stepIndex++;
                     baseTime += duration;
@@ -173,7 +196,7 @@ namespace MotorWorkbench
                 progress.LockStage = "CalibratingLoad";
                 progress.TargetNm = load.TargetNm;
                 progress.LockedV = null;
-                progress.LockTimeoutS = timeout;
+                progress.LockTimeoutS = double.IsInfinity(timeout)?(double?)null:timeout;
                 progress.LockElapsedS = 0;
                 progress.Message = string.Format("自动定载中（目标 {0:F2} N·m · 正在恒速寻压…）", load.TargetNm);
             }
@@ -199,7 +222,7 @@ namespace MotorWorkbench
             var setpoint = new H723Setpoint {
                 Mode = H723Mode.Speed, SpeedRpm = plan.SpeedRpm, CurrentA = currentA, BrakeNm = plan.TargetNm
             };
-            var window=new AutoLoadController(plan.TargetNm,maxTorqueAgeMs,plan.SpeedRpm,plan.SpeedTolerancePct);
+            var window=new AutoLoadController(plan,maxTorqueAgeMs);
             bool matches;
             long age;
             var baseline = b.Snapshot(owner,out matches,out age);
@@ -215,7 +238,7 @@ namespace MotorWorkbench
                 if (matches && (!previousTick.HasValue || unchecked((int)(received.Value.TickMs - previousTick.Value)) > 0))
                 {
                     var sample = received.Value;
-                    bool gap = previousTick.HasValue && unchecked(sample.TickMs - previousTick.Value) > 100;
+                    bool gap = plan.MaxGapMs>0 && previousTick.HasValue && unchecked(sample.TickMs - previousTick.Value) > plan.MaxGapMs;
                     previousTick = sample.TickMs;
                     if (sample.Stage == BoardStage.LiveTrack)
                     {
@@ -233,20 +256,18 @@ namespace MotorWorkbench
         }
 
         void ExecuteStep(H723Connection board, uint owner, TrialStepPlan step, double duration, ushort lockedMv,
-            bool awaitingLock, BoardV2Params settings, Stopwatch clock, double baseTime, int stepIndex, int round, CancellationToken token)
+            StallMonitor monitor, BoardV2Params settings, Stopwatch clock, double baseTime, int stepIndex, int round, CancellationToken token)
         {
             double start = clock.Elapsed.TotalSeconds;
             var baseline = board.Latest;
             uint? lastTick = baseline.HasValue ? baseline.Value.TickMs : (uint?)null;
             double? positionAnchorDeg = step.MotorMode == H723Mode.Position ? board.InitialAngleDegrees() : (double?)null;
-            var servo=step.Servo==null?null:new CurrentStallLoop(step.Servo,settings);
-            uint slewPerS=settings.DacSlewMilliVPerS;
-            double slewSeconds = slewPerS == 0 || !baseline.HasValue ? 0 :
-                Math.Abs(baseline.Value.DacCommandMilliV - lockedMv) / (double)slewPerS;
-            double deadline = start + slewSeconds + .3;
+            var servo=step.Servo==null?null:new CurrentStallLoop(step.Servo,settings,monitor);
+            bool first=true;
             foreach (double now in TrialScheduler.Ticks(board,clock,token))
             {
-                double elapsed = now - start;
+                double elapsed = first?0:now-start;
+                first=false;
                 if (elapsed >= duration) break;
 
                 var point = step.Evaluate(elapsed, duration, lockedMv);
@@ -261,39 +282,28 @@ namespace MotorWorkbench
                 if (positionAnchorDeg.HasValue && cmd.Mode == H723Mode.Position)
                     cmd.AngleDegrees = positionAnchorDeg.Value + cmd.AngleDegrees;
                 board.Send(owner, cmd);
-                var sample = board.Latest;
-                if (sample.HasValue && (step.AutoLoad == null ||
-                    (sample.Value.Stage == BoardStage.LiveTrack && sample.Value.TickMs != lastTick)))
+                bool owned;long age;
+                var sample=board.Snapshot(owner,out owned,out age);
+                if (owned && sample.HasValue && sample.Value.TickMs!=lastTick &&
+                    (step.AutoLoad==null || sample.Value.Stage==BoardStage.LiveTrack))
                 {
+                    lastTick=sample.Value.TickMs;
+                    if(monitor!=null && servo==null) monitor.Check(sample.Value,board.FastForward?0:age);
                     var dto = ModernRunJournal.ToSample(sample.Value, baseTime + elapsed,
                         point.TargetTorqueNm, point.MotorValue, stepIndex, round);
                     dto.angleOrigin=positionAnchorDeg;
                     if(servo!=null){dto.motorCmd=cmd.CurrentA;dto.stage="CurrentStall";}
-                    if (step.SineStall != null)
+                    if (step.AutoLoad != null)
                     {
-                        dto.stage = "Executing";
-                        dto.lockedBrakeV = step.SineStall.LockMv / 1000.0;
-                    }
-                    else if (step.AutoLoad != null)
-                    {
-                        lastTick = sample.Value.TickMs;
-                        if (awaitingLock && sample.Value.DacCommandMilliV == lockedMv)
-                        {
-                            awaitingLock = false;
-                            SetLocked(step.AutoLoad.TargetNm, lockedMv, step.Name);
-                        }
-                        dto.stage = awaitingLock ? "AutoLoad" : "Executing";
-                        if (!awaitingLock) dto.lockedBrakeV = lockedMv / 1000.0;
+                        dto.stage="Executing";
+                        dto.lockedBrakeV=lockedMv/1000.0;
                         if (sample.Value.DacCommandMilliV == 0)
                             throw new InvalidOperationException("锁压执行期间 OUT1 意外归零，已停止试验。");
                     }
                     journal.Publish(dto, true);
                 }
                 lock (gate) progress.ElapsedS = baseTime + elapsed;
-                if (awaitingLock && clock.Elapsed.TotalSeconds >= deadline) break;
             }
-            if (awaitingLock)
-                throw new InvalidOperationException("锁压执行期间未收到与锁定电压一致的 OUT1 指令反馈，已停止试验。");
         }
 
         void SetLocked(double target, ushort mv, string waveform)

@@ -8,7 +8,7 @@ namespace MotorWorkbench
     // Shared by review and the live send path. Revocation applies to an in-flight run too.
     internal sealed class SessionEnvelope
     {
-        public readonly double maxTorqueNm,maxCurrentA,maxVoltageV;
+        public readonly double? maxTorqueNm,maxCurrentA,maxVoltageV;
         public readonly string expiresUtc;
         readonly DateTime until;
         volatile bool revoked;
@@ -20,19 +20,18 @@ namespace MotorWorkbench
         }
         internal SessionEnvelope(Dictionary<string,object> p)
         {
-            maxTorqueNm=Positive(p,"maxTorqueNm",0);
-            maxCurrentA=Positive(p,"maxCurrentA",0);
-            maxVoltageV=Positive(p,"maxVoltageV",10);
-            until=DateTime.UtcNow.AddMinutes(Positive(p,"ttlMinutes",60));
-            expiresUtc=until.ToString("o");
+            maxTorqueNm=Limit(p,"maxTorqueNm");
+            maxCurrentA=Limit(p,"maxCurrentA");
+            maxVoltageV=Limit(p,"maxVoltageV");
+            double? ttl=Limit(p,"ttlMinutes");
+            until=ttl.HasValue?DateTime.UtcNow.AddMinutes(ttl.Value):DateTime.MaxValue;
+            expiresUtc=ttl.HasValue?until.ToString("o"):null;
         }
-        static double Positive(Dictionary<string,object> p,string key,double fallback)
+        static double? Limit(Dictionary<string,object> p,string key)
         {
-            double n;
-            if(!double.TryParse(ModernRequest.Str(p,key,fallback.ToString(CultureInfo.InvariantCulture)),NumberStyles.Float,
-                CultureInfo.InvariantCulture,out n) || !(n>0) || double.IsInfinity(n))
-                throw new ArgumentException(key+" 必须为有限正数");
-            return n;
+            if(string.IsNullOrWhiteSpace(ModernRequest.Str(p,key,""))) return null;
+            double value=Option.Read(p,key);
+            return value>0?(double?)value:null;
         }
         internal static SessionEnvelope Parse(string[] args)
         {
@@ -47,18 +46,21 @@ namespace MotorWorkbench
             }
             return new SessionEnvelope(values);
         }
-        static string Excess(string name,double n,double limit,string unit)
+        static string Excess(string name,double n,double? limit,string unit)
         {
-            return Math.Abs(n)>limit ? "会话包络 · "+name+" "+n+" "+unit+" 超过 ±"+limit+" "+unit : null;
+            return limit.HasValue && Math.Abs(n)>limit.Value ? "会话包络 · "+name+" "+n+" "+unit+" 超过 ±"+limit+" "+unit : null;
         }
         internal void Review(LimitReview r,double torque,double current,double volts,BoardV2Params p)
         {
             Require();
-            double amps=Math.Min(maxCurrentA,p.MotorLimitMilliA/1000.0);
-            double voltage=Math.Min(maxVoltageV,LimitReview.VoltageLimit(p)/1000.0);
-            r.details.Add("托管有效上限 · "+maxTorqueNm+" N·m / "+amps+" A / "+voltage+" V · 到期 "+expiresUtc);
-            foreach(var error in new[]{Excess("扭矩",torque,maxTorqueNm,"N·m"),Excess("电流",current,amps,"A"),Excess("电压",volts,voltage,"V")})
+            r.details.Add("托管可选上限 · 扭矩 "+Display(maxTorqueNm,"N·m")+"，电流 "+Display(maxCurrentA,"A")+
+                "，电压 "+Display(maxVoltageV,"V")+" · "+(expiresUtc==null?"有效至撤销或断开":"到期 "+expiresUtc));
+            foreach(var error in new[]{Excess("扭矩",torque,maxTorqueNm,"N·m"),Excess("电流",current,maxCurrentA,"A"),Excess("电压",volts,maxVoltageV,"V")})
                 if(error!=null) r.errors.Add(error);
+        }
+        static string Display(double? value,string unit)
+        {
+            return value.HasValue?value.Value.ToString(CultureInfo.InvariantCulture)+" "+unit:"未设置";
         }
         internal void Check(H723Setpoint cmd,BoardSample? feedback)
         {

@@ -73,14 +73,15 @@ namespace MotorWorkbench
             }
         }
 
-        static BoardSample? Read(H723Connection board,uint owner,out long delay,TrialSineStallPlan preparation=null)
+        StallMonitor monitor;
+        BoardSample? Read(H723Connection board,uint owner,out long delay,TrialSineStallPlan preparation=null)
         {
             bool matches;
             var sample=board.Snapshot(owner,out matches,out delay);
             if (!matches) return null;
             if (board.FastForward) delay=0;
-            // Even a reading excluded from identification may trip the original torque check.
             if (preparation!=null) preparation.CheckPreparationTorque(sample.Value.TorqueMilliNm/1000.0);
+            monitor.Check(sample.Value,delay);
             return sample;
         }
 
@@ -91,13 +92,13 @@ namespace MotorWorkbench
             double startingTotal;
             double maxA = sp.EffectiveCurrent(settings);
             var measurements=new Measurements();
-            const double PreLockS = 0.60;
-            const double HoldConfirmS = 0.25;
+            double PreLockS=sp.PreLockS,HoldConfirmS=sp.HoldConfirmS;
             bool matches;
             long age;
             var baseline=board.Snapshot(owner,out matches,out age);
             double anchorDeg = baseline.HasValue && Measurements.Current(baseline.Value.AngleAgeMs,age)
                 ? baseline.Value.AngleMilliDegrees/1000.0 : board.ReadAngleMilliDegrees()/1000.0;
+            monitor=new StallMonitor(sp.Limits,maxA,anchorDeg);
             double cmdAngleDeg = anchorDeg;
 
             lock (gate)
@@ -142,7 +143,7 @@ namespace MotorWorkbench
                 }
             };
 
-            // Phase 1: Pre-lock magnetic powder brake for 0.60 s while holding current shaft angle stationary
+            // Pre-lock while holding current shaft angle stationary.
             foreach (double now in Ticks(board,clock,token))
             {
                 budget.CheckPreparation(now);
@@ -276,7 +277,7 @@ namespace MotorWorkbench
             double lastMeasurement = start;
             var measurements = new Measurements();
             double maxA = sp.EffectiveCurrent(settings);
-            double tripNm = sp.RunTripNm;
+            monitor=new StallMonitor(sp.Limits,maxA,cal.AnchorAngleDeg);
             foreach (double now in Ticks(board,clock,token))
             {
                 double elapsed = now - start;
@@ -287,8 +288,6 @@ namespace MotorWorkbench
 
                 if (sample.HasValue)
                 {
-                    if (Math.Abs(tq) > tripNm)
-                        throw new InvalidOperationException(string.Format("正弦堵转运行超矩保护（实测 {0:F2} N·m > 阈值 {1:F1} N·m），已立即停机。", tq, tripNm));
                     if (sp.LockMv > 0 && sample.Value.DacCommandMilliV == 0)
                         throw new InvalidOperationException("正弦堵转期间 OUT1 抱死电压意外归零，已停止试验。");
                 }

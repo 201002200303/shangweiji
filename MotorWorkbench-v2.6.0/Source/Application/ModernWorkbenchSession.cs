@@ -136,6 +136,35 @@ namespace MotorWorkbench
                 return new {ok=true};
             }
         }
+        internal object Capabilities()
+        {
+            lock(gate)
+            {
+                RefreshEnvelope();
+                bool connected=board!=null && board.Failure==null;
+                BoardV2Params settings=null;
+                if(connected && !transitioning && activity==Activity.None)
+                    settings=WithBoard((b,id)=>b.ReadParams());
+                return new {
+                    ok=true,connected,connectionId=connected?(long?)connectionId:null,
+                    bootId=connected?(uint?)board.Features.BootId:null,
+                    firmware=connected?board.Features.Version:null,
+                    simulated=connected?(bool?)board.IsVirtual:null,
+                    periodMs=connected?(int?)board.PeriodMs:null,
+                    modes=Enum.GetValues(typeof(H723Mode)).Cast<H723Mode>().Where(m=>connected && board.Supports(m))
+                        .Select(m=>m.ToString()).ToArray(),
+                    settings=settings==null?null:ModernDeviceSettings.SerializeParams(settings),
+                    settingsStatus=!connected?"disconnected":settings==null?"busy":"readback",
+                    effectiveVoltageV=settings==null?(double?)null:LimitReview.VoltageLimit(settings)*.001,
+                    currentStepA=.01, speedLimitStepA=.1, positionLimitStepA=.1,
+                    envelope, authorized=envelope!=null, fixture=PlanFixture(null),
+                    packageEndpoint="/api/experiments", stateEndpoint="/api/state",
+                    requestFields=new[]{"id","digest","values","simulate","checkOnly"},
+                    optionalLimits=new[]{"maxTorqueNm","maxCurrentA","maxVoltageV","ttlMinutes"}
+                };
+            }
+        }
+
         public object Snapshot()
         {
             var ports = AvailablePorts();
@@ -150,7 +179,7 @@ namespace MotorWorkbench
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, envelope, version = "3.0.0", url, connected, transport, port = portName, ports,
+                    ok = true, envelope, authorized=envelope!=null, activity=activity.ToString(), version = "3.0.0", url, connected, transport, port = portName, ports,
                     connectionId = !connected ? (long?)null : connectionId,
                     bootId = !connected ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,
@@ -556,9 +585,9 @@ namespace MotorWorkbench
 
         internal TrialRun CompileExperiment(Dictionary<string,object> request)
         {
-            var run=ExperimentCommands.Compile(request);
+            var run=ExperimentCommands.Compile(request,()=>PlanFixture(request));
             object snapshot;
-            if(request.TryGetValue("bench",out snapshot))run.Bench=snapshot as Dictionary<string,object>;
+            if(run.Bench==null && request.TryGetValue("bench",out snapshot))run.Bench=snapshot as Dictionary<string,object>;
             lock(gate){
                 var cycle=run as TorqueCycleRun;
                 if(cycle!=null&&!run.Preview&&board!=null&&!board.IsVirtual&&aux!=null)cycle.Use(aux);
@@ -572,6 +601,8 @@ namespace MotorWorkbench
             {
                 RefreshEnvelope();
                 if(envelope==null) throw new InvalidOperationException("自动化托管未开启、已到期或已撤销");
+                if(request.ContainsKey("connectionId") && Request.Str(request,"connectionId","")!=connectionId.ToString())
+                    throw new InvalidOperationException("板卡连接已变更，请重新读取设备能力。");
                 request["simulate"]=false;
                 var run=CompileExperiment(request);
                 run.Envelope=envelope;
@@ -636,15 +667,37 @@ namespace MotorWorkbench
             return json.Deserialize<Dictionary<string,object>>(json.Serialize(t.Resolve(120,1,null)));
         }
 
-        ModernTrialExecutor FreePlan(Dictionary<string,object> request)
+        Dictionary<string,object> PlanFixture(Dictionary<string,object> request)
         {
             lock(gate)
             {
                 var snapshot=ActiveFixture();
-                if(request.ContainsKey("fixtureKey") && Request.Str(request,"fixtureKey","")!=(string)snapshot["fixtureKey"])
+                string key=(string)snapshot["fixtureKey"];
+                if(request!=null && request.ContainsKey("fixtureKey") && Request.Str(request,"fixtureKey","")!=key)
                     throw new InvalidOperationException("装夹已经改变，请刷新后重新核对本次计划。");
-                return new ModernTrialExecutor(request,false){Bench=snapshot};
+                var drive=(Dictionary<string,object>)snapshot["transmission"];
+                if(board!=null && board.IsVirtual)
+                {
+                    var selected=AxisEvidence.Active(key,"motor",true);
+                    if(selected!=null)
+                    {
+                        drive["measurement"]=selected;
+                        drive["effectiveKt"]=selected["kt"];
+                        drive["origin"]="虚拟板双向堵转实测";
+                    }
+                }
+                return snapshot;
             }
+        }
+
+        internal object PreviewPlan(Dictionary<string,object> request)
+        {
+            return TrialPlanCompiler.Compile(request,true,PlanFixture(request)).BuildPreview(Request.Str(request,"focusGroupId",""));
+        }
+
+        ModernTrialExecutor FreePlan(Dictionary<string,object> request)
+        {
+            return new ModernTrialExecutor(request,false,PlanFixture(request));
         }
 
         public object HandleRunStart(Dictionary<string,object> request)

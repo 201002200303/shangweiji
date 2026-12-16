@@ -37,7 +37,7 @@ namespace MotorWorkbench
             stalled.Observe(0,0,0,1,5,0);
             bool tripped=false;
             try { stalled.Observe(3.6,0,0,1,5,0); } catch(InvalidOperationException) { tripped=true; }
-            if(!tripped) throw new Exception("saturated seek did not stop");
+            if(tripped) throw new Exception("disabled current stop interrupted search");
             var window=new AutoLoadController(1,100);
             var sample=new BoardSample {SpeedMilliRpm=4000,TorqueMilliNm=1000,DacCommandMilliV=500};
             window.Observe(sample,0,false);
@@ -56,14 +56,14 @@ namespace MotorWorkbench
 
         static void RejectsInvalidPlans()
         {
-            Reject("{\"groups\":[{\"repeatPolicy\":\"foreveer\",\"steps\":[{}]}]}", "foreveer");
-            Reject("{\"groups\":[{\"repeatPolicy\":\"count\",\"repeatCount\":2.5,\"steps\":[{}]}]}", "repeatCount");
+            Reject("{\"groups\":[{\"repeatPolicy\":\"foreveer\",\"steps\":[{\"motorMode\":\"rest\"}]}]}", "foreveer");
+            Reject("{\"groups\":[{\"repeatPolicy\":\"count\",\"repeatCount\":2.5,\"steps\":[{\"motorMode\":\"rest\"}]}]}", "repeatCount");
             Reject("{\"steps\":[{\"durationS\":null}]}", "durationS");
             Reject("{\"steps\":[{\"motorMode\":\"speeed\"}]}", "speeed");
-            Reject("{\"steps\":[{\"motorStart\":\"NaN\"}]}", "motorStart");
+            Reject("{\"steps\":[{\"motorCurrentA\":2,\"motorStart\":\"NaN\"}]}", "motorStart");
             Reject("{\"steps\":[{\"motorMode\":\"current\",\"motorShape\":\"sine\",\"motorAmp\":400}]}", "Current");
-            Reject("{\"steps\":[{\"brakeMode\":\"lock_nm\",\"brakeStart\":1,\"lockTimeoutS\":0.1}]}", "lockTimeoutS");
-            Reject("{\"groups\":[],\"steps\":[{}]}", "请至少勾选");
+            Reject("{\"steps\":[{\"motorCurrentA\":2,\"lockCurrentA\":2,\"lockSpeedRpm\":20,\"brakeMode\":\"lock_nm\",\"brakeStart\":1,\"lockTimeoutS\":0.1}]}", "lockTimeoutS");
+            Reject("{\"groups\":[],\"steps\":[{\"motorMode\":\"rest\"}]}", "请至少勾选");
             Assert(Compile("{\"groups\":[]}", true).BuildPreview().time.Length == 0, "empty editor preview");
         }
 
@@ -83,7 +83,7 @@ namespace MotorWorkbench
         static void PreviewUsesClippedPlanCommands()
         {
             var plan = Compile("{\"groups\":[{\"repeatPolicy\":\"duration\",\"repeatDurationS\":2.5,\"steps\":[" +
-                "{\"durationS\":2,\"motorShape\":\"ramp\",\"motorStart\":0,\"motorEnd\":20,\"brakeMode\":\"direct_v\"," +
+                "{\"motorCurrentA\":2,\"durationS\":2,\"motorShape\":\"ramp\",\"motorStart\":0,\"motorEnd\":20,\"brakeMode\":\"direct_v\"," +
                 "\"brakeShape\":\"ramp\",\"brakeStart\":0,\"brakeEnd\":6}]}]}");
             var group = plan.Groups[0];
             var step = group.Steps[0];
@@ -99,8 +99,8 @@ namespace MotorWorkbench
                 && preview.brakeV[sample] == point.Command.BrakeDirectMv / 1000.0 && !preview.brakeNm[sample].HasValue,
                 "same evaluator and elapsed time drive both chart columns and wire command");
 
-            var both = Compile("{\"steps\":[{\"mode\":\"stall\",\"stallStartNm\":1,\"stallLockV\":5}," +
-                "{\"brakeMode\":\"lock_nm\",\"brakeStart\":1.5}]}");
+            var both = Compile("{\"steps\":[{\"mode\":\"stall\",\"stallMaxCurrentA\":2,\"stallStartNm\":1,\"stallLockV\":5}," +
+                "{\"motorCurrentA\":2,\"lockCurrentA\":2,\"lockSpeedRpm\":20,\"brakeMode\":\"lock_nm\",\"brakeStart\":1.5}]}");
             var traces = both.BuildPreview();
             Assert(traces.hasAutoLoad && traces.motor[0] == 0 && traces.brakeNm[0] == 1 && traces.brakeV[0] == 5
                 && traces.brakeNm.Last() == 1.5 && !traces.brakeV.Last().HasValue, "stall and auto-load plotted in their own channels");
@@ -111,7 +111,7 @@ namespace MotorWorkbench
             Assert(serialized.ContainsKey("time") && serialized.ContainsKey("brakeNm") && serialized.ContainsKey("hasAutoLoad"),
                 "preview HTTP wire fields");
 
-            var highFreq = Compile("{\"steps\":[{\"durationS\":100,\"motorMode\":\"position\",\"motorShape\":\"sine\",\"motorStart\":0,\"motorAmp\":360,\"motorFreqHz\":1}]}");
+            var highFreq = Compile("{\"steps\":[{\"motorSpeedLimitRpm\":120,\"motorCurrentA\":3,\"durationS\":100,\"motorMode\":\"position\",\"motorShape\":\"sine\",\"motorStart\":0,\"motorAmp\":360,\"motorFreqHz\":1}]}");
             var hfPreview = highFreq.BuildPreview();
             int posPeaks = 0, negPeaks = 0;
             for (int i = 1; i < hfPreview.motor.Length - 1; i++)
@@ -126,17 +126,17 @@ namespace MotorWorkbench
         static void LegacyStepsAndCompleteDuration()
         {
             var plan = Compile("{\"previewOnly\":true,\"rounds\":6,\"steps\":[" +
-                "{\"durationS\":2,\"motorShape\":\"step\",\"motorStart\":5,\"motorEnd\":10,\"motorFreqHz\":1}]}");
+                "{\"motorCurrentA\":2,\"durationS\":2,\"motorShape\":\"step\",\"motorStart\":5,\"motorEnd\":10,\"motorFreqHz\":1}]}");
             var group = plan.Groups[0];
             var preview = plan.BuildPreview();
             Assert(plan.PreviewOnly && plan.TotalS == 12 && preview.totalS == 12 && group.RepeatCount == 6
                 && preview.time.Last() == 2 && preview.activeStepCount == 1, "legacy steps and single-cycle preview");
             Assert(double.IsPositiveInfinity(group.RemainingDurationS(2)), "count repeat does not shorten the lock timeout");
             Assert(group.Steps[0].Evaluate(.75, 2, 0).Command.SpeedRpm == 5, "legacy step wave alias");
-            var infinite = Compile("{\"groups\":[{\"repeatPolicy\":\"infinite\",\"steps\":[{\"durationS\":3}]}]}").BuildPreview();
+            var infinite = Compile("{\"groups\":[{\"repeatPolicy\":\"infinite\",\"steps\":[{\"motorCurrentA\":2,\"durationS\":3}]}]}").BuildPreview();
             Assert(infinite.hasInfinite && infinite.totalS == -1 && infinite.time.Last() == 3, "one displayed round for infinite plan");
 
-            var selected = Compile("{\"groups\":[{\"enabled\":false,\"steps\":[{}]},{\"steps\":[{\"enabled\":false},{}]}]}");
+            var selected = Compile("{\"groups\":[{\"enabled\":false,\"steps\":[{\"motorMode\":\"rest\"}]},{\"steps\":[{\"enabled\":false},{\"motorMode\":\"rest\"}]}]}");
             Assert(selected.Groups.Length == 1 && selected.BuildPreview().activeStepCount == 1, "compiled selection");
         }
 

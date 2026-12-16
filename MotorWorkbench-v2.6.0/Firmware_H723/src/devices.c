@@ -32,7 +32,7 @@ size_t encos_command(uint8_t out[8], int32_t milli_rpm, uint32_t limit_ma, uint8
     float rpm;
     uint32_t bits;
     uint16_t current;
-    if (!milli_rpm || !limit_ma)
+    if (!limit_ma)
     {
         out[0] = 0x61; /* ENCOS zero current, Type 1 acknowledgment */
         out[1] = out[2] = 0;

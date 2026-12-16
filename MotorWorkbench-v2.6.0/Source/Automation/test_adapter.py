@@ -67,6 +67,37 @@ def test(exe):
             host.wait(timeout=15)
 
 
+def optional_limits(exe):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    with subprocess.Popen([str(exe), "--headless", f"--port={port}", "--allow-physical"],
+                          stdin=subprocess.PIPE) as host:
+        try:
+            for _ in range(100):
+                try:
+                    mwb.invoke(port, "status", {})
+                    break
+                except OSError:
+                    time.sleep(.1)
+            state = mwb.invoke(port, "connect", {"device":"virtual"})
+            assert state["authorized"] and all(state["envelope"][k] is None for k in
+                ("maxTorqueNm", "maxCurrentA", "maxVoltageV", "expiresUtc"))
+            caps = mwb.invoke(port, "capabilities", {})
+            assert caps["fixture"]["fixtureKey"] == mwb.invoke(port, "bench", {})["bench"]["fixtureKey"]
+            assert caps["settingsStatus"] == "readback" and caps["bootId"] == state["bootId"]
+            d = next(p for p in mwb.invoke(port, "packages", {})["packages"] if p["id"] == "load-sweep")
+            plan = dict(id=d["id"], digest=d["digest"], simulate=False, values={p[0]:p[3] for p in d["parameters"]})
+            assert mwb.invoke(port, "review", {"plan":plan})["review"]["allowed"]
+            run = mwb.invoke(port, "start", {"plan":plan})
+            time.sleep(.25)
+            assert mwb.invoke(port, "stop", {"runId":run["runId"]})["stopConfirmed"]
+            print("PASS physical grant with no numeric caps on virtual board, capabilities, review, run and stop")
+        finally:
+            host.stdin.close()
+            host.wait(timeout=15)
+
+
 def envelope(exe):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -82,7 +113,9 @@ def envelope(exe):
                     time.sleep(.1)
             assert not state["connected"]
             state = mwb.invoke(port, "connect", {"device":"virtual"})
-            assert state["envelope"]["maxVoltageV"] == 10
+            assert state["envelope"]["maxVoltageV"] is None
+            caps = mwb.invoke(port, "capabilities", {})
+            assert caps["authorized"] and "Speed" in caps["modes"] and caps["settings"]["motorLimitMa"] > 0
             d = next(x for x in mwb.invoke(port,"packages",{})["packages"] if x["id"]=="backlash")
             values = {p[0]:p[3] for p in d["parameters"]}
             values.update(period=2, checkPeriod=2, count=1)
@@ -121,4 +154,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as root:
         os.environ["MWB_TEST_DATA"]=root
         test(exe)
+        optional_limits(exe)
         envelope(exe)

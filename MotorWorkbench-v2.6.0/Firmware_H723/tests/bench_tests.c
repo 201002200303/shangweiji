@@ -1488,6 +1488,37 @@ static void step_stall_plant(fixture *f, float stiffness, float backlash, float 
     step(f, (int32_t)lroundf(travel * (100000.0f / 3.0f)), (int32_t)lroundf(*torque * 1000.0f));
 }
 
+static void stream_feedback_regression(void)
+{
+    fixture f;
+    init_stream(&f, 5);
+    f.board.v2.can_reply_type = 3;
+    stream_point(&f, MWB_STREAM_SPEED, 0, 0, 2200, 0, 0, 0);
+    step(&f, 0, 0);
+    assert(f.stream_length == 7 && f.stream_can[0] == 0x43 && f.stream_can[6] == 22);
+    stream_point(&f, MWB_STREAM_SPEED, 0, 0, 0, 0, 0, 0);
+    step(&f, 0, 0);
+    assert(f.stream_length == 3 && f.stream_can[0] == 0x61);
+
+    for (int k = 1; k <= 500; k *= 500) {
+        float angle = -90, torque = 0;
+        init_stream(&f, 5);
+        f.board.v2.dyn_decimals = 3;
+        stream_point(&f, MWB_STREAM_STALL_TORQUE, 0, 0, 4000, 2000, 0, MWB_STREAM_BRAKE_DIRECT_MV);
+        step(&f, 0, 0);
+        for (int i = 0; i < 1200; ++i) {
+            double held = f.board.stall_pos_deg;
+            uint32_t stamp = f.board.stall_pid_at;
+            int seen = f.board.stall_pid_seen;
+            stream_point(&f, MWB_STREAM_STALL_TORQUE, 0, 0, 4000, 2000, 0, MWB_STREAM_BRAKE_DIRECT_MV);
+            step_stall_plant(&f, (float)k, 0, &angle, &torque);
+            if (seen && f.board.stall_pid_at == stamp)
+                assert(f.board.stall_pos_deg == held && f.stream_length == 8);
+        }
+        assert(fabsf(torque - 2) < .3f);
+    }
+}
+
 static void stall_angle_limits(void)
 {
     fixture f;
@@ -1583,6 +1614,12 @@ static void rotating_brake_regression(void)
     }
     assert(f.board.integrator != held_integrator);
     assert(f.input.torque_milli >= -1525 && f.input.torque_milli <= -1475);
+    held_mv = f.mv;
+    stream_point(&f, MWB_STREAM_SPEED, 0, 0, 1500, 0, 0, 2000);
+    step(&f, 0, 0);
+    assert(f.mv <= held_mv);
+    for (int i = 0; i < 8; ++i) step(&f, 0, 2100);
+    assert(f.mv < held_mv);
     puts("PASS: rotating brake holds its PI output below 1.5 rpm, resumes on reverse motion and converges within 25 mNm");
 
     /* Preserve output across the Speed -> Current transition even with a finite slew rate. */
@@ -1604,6 +1641,7 @@ static void stream_regression(void)
     mwb_frame query = {0};
     mailbox_regression();
     adjacent_feedforward_points();
+    stream_feedback_regression();
     stall_angle_limits();
     for (unsigned period = 2; period <= 5; period += 3) {
         init_stream(&f, (uint16_t)period);

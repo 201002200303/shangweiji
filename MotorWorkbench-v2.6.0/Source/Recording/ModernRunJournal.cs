@@ -41,7 +41,7 @@ namespace MotorWorkbench
             {
                 case H723Mode.Speed:
                     value=p.SpeedRpm;
-                    sentZeroCurrent=H723Setpoint.Milli(p.SpeedRpm)==0;
+                    sentZeroCurrent=H723Setpoint.Milli(p.CurrentA)==0;
                     break;
                 case H723Mode.Position:
                 case H723Mode.Mit: value=p.AngleDegrees;break;

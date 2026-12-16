@@ -36,7 +36,7 @@ namespace MotorWorkbench
                 if(!result.Contains("原始帧存在丢弃") || !result.Contains("周期抖动 1 次") ||
                     !File.ReadAllText(Path.Combine(archive.Folder,"events.jsonl")).Contains("paired")) throw new Exception(result);
             }
-            var env=SessionEnvelope.Parse(new[]{"--allow-physical","--max-torque=20","--max-current=10"});
+            var env=SessionEnvelope.Parse(new[]{"--allow-physical","--max-torque=20","--max-current=10","--max-voltage=10"});
             using(var board=H723Connection.OpenVirtual(5,true))
             {
                 var settings=board.ReadParams();
