@@ -21,7 +21,7 @@ internal static class GuiRunner
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 32 * 1024 * 1024 };
     static readonly List<string> Results = new List<string>();
     static readonly List<string> Shots = new List<string>();
-    const string Version = "2.7.0";
+    const string Version = "2.8.0";
     const string FirmwareVersion = "2.4.3";
     const int Port = 18921;
     const string ThermalPlot = "document.querySelector('[data-experiment-scope] [data-scope-pane][data-channels~=motorC] .uplot')";
@@ -160,6 +160,7 @@ internal static class GuiRunner
                 string.Format("stall check failed: out={0}, meas={1}, minCur={2}", stallOut, stallMeas, minStallCur));
             Pass(string.Format("T6 虚拟板堵转闭环（抱死 {0:F1} V，终点 {1:F3} N·m，最低电流 {2:F3} A 无反转）", stallOut, stallMeas, minStallCur));
 
+            page.ClickButton("试验示波台",false);
             VerifyAutoLoad(page, outDir);
             VerifyNumericInput(page, outDir);
             VerifySafetyReadback(page, outDir);
@@ -831,6 +832,20 @@ internal static class GuiRunner
         var previous = GetJson("/api/params");
         page.ClickButton("产品库",false);
         page.WaitFor("document.querySelector('[data-products] tbody')?.innerText.includes('EC-A5020')","offline catalog loaded");
+        page.WaitFor("document.querySelectorAll('[data-products] tbody tr').length===68","complete ENCOS catalog");
+        SetExperimentField(page,"select[aria-label=筛选系列]","二代行星");
+        page.WaitFor("document.querySelectorAll('[data-products] tbody tr').length===39","11 families plus 28 installations");
+        page.ClickButton("EC-A5016-P2-17H",false);
+        page.ClickButton("C 款",false);
+        page.WaitFor("document.querySelector('[data-catalog-item]')?.dataset.catalogItem==='ec-a5016-p2-17h-c'","installation switch");
+        page.Evaluate("document.querySelector('[data-reference] details').open=true;true");
+        page.WaitFor("document.querySelector('[data-reference]').innerText.includes('472 g（估算）')","estimated mass labelled");
+        page.Capture(outDir,"34_encos.png","因克斯产品库 · 二代行星安装款及估算质量");
+        SetExperimentField(page,"select[aria-label=筛选系列]","");
+        SetExperimentField(page,"input[aria-label=查找产品]","4315");
+        page.WaitFor("document.querySelector('[data-catalog-item]')?.dataset.catalogItem==='ec-a4315-p2-36' && document.querySelector('[data-catalog-item]').innerText.includes('11.8') && document.querySelector('[data-products] tbody tr').cells[3].innerText==='15'","4315 stall and rotation ratings");
+        SetExperimentField(page,"input[aria-label=查找产品]","");
+        Pass("ENCOS catalog, series, installation, estimate and stall/rotating ratings");
         page.ClickButton("登记产品",false);
         SetExperimentField(page,"[data-products] input[name=model]","测试齿轮箱");
         SetExperimentField(page,"[data-products] input[name=id]","box-qa");
@@ -847,6 +862,7 @@ internal static class GuiRunner
         page.WaitFor("document.querySelectorAll('[data-products] tbody tr').length===1","favorites filter");
         page.ClickButton("全部",false);
         page.WaitFor("document.querySelectorAll('[data-products] tbody tr').length>1","catalog rows");
+        page.WaitFor("(() => {const r=document.querySelector('[data-products] tr[aria-selected=true]');return r?.innerText.includes('测试齿轮箱') && r.getBoundingClientRect().bottom <= r.closest('table').parentElement.getBoundingClientRect().bottom + 1})()","selected product visible after clearing filter");
         page.Capture(outDir,"32_catalog.png","产品库 · 关节模组与独立齿轮箱");
         page.Evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{key:'F1'}));true");
         page.WaitFor("document.querySelector('aside[aria-label=帮助]')?.innerText.includes('产品资料')","product help");

@@ -1,7 +1,9 @@
 import React,{useEffect,useState} from 'react';
 import {req} from '../api';
 
-export type Module={kind:string;peakTorqueNm?:number;peakCurrentA?:number;id:string;model:string;gearRatio:number|null;ratedTorqueNm:number|null;ratedCurrentA:number|null;ktNmPerA:number|null;measuredKtNmPerA:number|null;dataSource:string;measuredSource?:string;canAngleAlreadyDivided:boolean};
+import {productName,type FactoryReference} from '../utils/catalog';
+
+export type Module={catalog?:FactoryReference|null;kind:string;peakTorqueNm?:number;peakCurrentA?:number;id:string;model:string;gearRatio:number|null;ratedTorqueNm:number|null;ratedCurrentA:number|null;ktNmPerA:number|null;measuredKtNmPerA:number|null;dataSource:string;measuredSource?:string;canAngleAlreadyDivided:boolean};
 type Context={
  moduleName:string;gearboxName:string;sensorName:string;sensorRangeNm:number|null;brakeName:string;brakeRatedNm:number|null;customKtNmPerA:number|null;
  moduleId:string;mode:string;dutId:string;externalRatio:number|null;efficiency:number|null;dutRatedTorqueNm:number|null;torqueSensorLocation:string;customRatio:number|null;customRated:number|null;divided:boolean|null};
@@ -57,7 +59,7 @@ export function BenchButton({revision,busy,onSaved,onError,selection,onOpen}:Ben
   },[selection,saved]);
   const p=modules.find(x=>x.id===d?.moduleId),t=preview?.transmission;
   useEffect(()=>{measure(p?.measuredKtNmPerA==null?'':String(p.measuredKtNmPerA));notice('')},[d?.moduleId]);
-  const options=(all:boolean)=>modules.filter(x=>all?x.id!=='custom':x.kind!=='gearbox').map(x=><option key={x.id} value={x.id}>{x.id==='custom'?'未指定 / 自定义（可留空）':x.model+(modules.some(p=>p.id!==x.id&&p.model===x.model)?' · '+x.id:'')}</option>);
+  const options=(all:boolean)=>modules.filter(x=>all?x.id!=='custom':x.kind!=='gearbox').map(x=><option key={x.id} value={x.id}>{x.id==='custom'?'未指定 / 自定义（可留空）':productName(x)+(modules.some(p=>p.id!==x.id&&p.model===x.model)?' · '+x.id:'')}</option>);
   const number=(key:'externalRatio'|'efficiency'|'dutRatedTorqueNm'|'customRatio'|'customRated'|'customKtNmPerA'|'sensorRangeNm'|'brakeRatedNm',name:string)=>
     <label>{name}<input aria-label={name} type="number" step="any" placeholder="可留空" value={d?.[key]??''} onChange={e=>edit({...d!,[key]:e.target.value===''?null:+e.target.value})}/></label>;
   async function save(moduleOnly=false){
@@ -98,6 +100,7 @@ export function BenchButton({revision,busy,onSaved,onError,selection,onOpen}:Ben
         : <details className="rounded-md p-2 hairline">
           <summary className="cursor-pointer">模组库 · 标称 {fmt(p?.ktNmPerA??null)} N·m/A · 实测 {fmt(p?.measuredKtNmPerA??null)}</summary>
           <p className="my-2" style={{color:'var(--muted)'}}>{p?.dataSource} {p?.measuredSource}</p>
+          {p?.catalog&&<p className="my-2">额定堵转 {p.ratedTorqueNm} N·m　{p.catalog.ratedRpm} rpm 转动 {p.catalog.rotationNm} N·m</p>}
           <label>全局实测值 · 仅动力模组输出端，不含外接减速箱
             <input type="number" step="any" placeholder="N·m/A，留空恢复标称" value={kt} onChange={e=>measure(e.target.value)}/>
           </label>

@@ -11,6 +11,29 @@ async function load(name) {
 const {selectedCurve,presetPatch,currentCheck,ffKey,flashError,freshName,thermalSuggestions}=await load('utils/bench');
 const {makeStep,makeGroup}=await load('types');
 const {scopeData,lastMeasuredIndex}=await load('utils/scopeData');
+const {filterModels,familyOf,productName}=await load('utils/catalog');
+const products=JSON.parse(readFileSync(new URL('../../Profiles/joint-modules.json',import.meta.url),'utf8'))
+  .filter(p=>p.id!=='custom').map(p=>({kind:'module',...p}));
+test('full catalog retains distinct base models, installation options and discontinued products',()=>{
+  const byModel=name=>products.find(x=>x.model===name);
+  assert.equal(filterModels(products,'module','二代行星',[],'').length,39);
+  assert.deepEqual(familyOf(products,byModel('EC-A5016-P2-17H-C')).map(x=>x.catalog.variant),['','A','B','C']);
+  assert.deepEqual(familyOf(products,byModel('EC-A10825-P2-24H')).map(x=>x.catalog.variant),['','A','B']);
+  const old=filterModels(products,'all','',[],'已停产');
+  assert.deepEqual(old.map(productName),['EC-A10020-P2-24 · 已停产']);
+  assert.equal(productName(byModel('EC-A10020-P2-24H')),'EC-A10020-P2-24H');
+});
+test('catalog combines model, source, series, variant and favorite filters without selecting the wrong suffix',()=>{
+  const a='ec-a5016-p2-17h-a', c='ec-a5016-p2-17h-c';
+  const match=(series,q)=>filterModels(products,'favorites',series,[a,c],q).map(x=>x.id);
+  assert.deepEqual(match('','  ENCos  5016   C款 '),[c]);
+  assert.deepEqual(match('一代行星','5016'),[]);
+  assert.deepEqual(match('二代行星','5016 B款'),[]);
+  assert.deepEqual(match('二代行星','5016'),[a,c]);
+  const box={id:'local',kind:'gearbox',model:'独立箱',dataSource:'登记'};
+  assert.deepEqual(filterModels([...products,box],'gearbox','',[],'登记'),[box]);
+  assert.deepEqual(familyOf(products,box),[]);
+});
 const curve=[{mv:0,torqueMnm:0},{mv:3200,torqueMnm:1140}];
 const scan=[{mv:0,torqueMnm:0},{mv:2600,torqueMnm:3200}];
 const state={connected:true,bootId:3,connectionId:4,scanCurve:scan,calVerify:{

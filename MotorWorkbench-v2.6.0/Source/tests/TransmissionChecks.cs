@@ -9,7 +9,34 @@ namespace MotorWorkbench
     {
         static void Eq(double? x,double y){if(!x.HasValue||!(Math.Abs(x.Value-y)<1e-8))throw new Exception("Transmission "+x+" expected "+y);}
         internal static void Run(){
-            Eq(JointModuleProfile.Load().Count(p=>p.id.EndsWith("-b")),5);
+            var models=JointModuleProfile.Load().Where(p=>p.catalog!=null).ToArray();
+            Eq(models.Length,68);
+            Eq(models.Count(p=>p.catalog.variant==""),40);
+            Eq(models.Count(p=>p.catalog.variant=="A"),11);
+            Eq(models.Count(p=>p.catalog.variant=="B"),11);
+            Eq(models.Count(p=>p.catalog.variant=="C"),6);
+            Eq(models.Count(p=>p.catalog.siteCompared && p.catalog.variant==""),32);
+            Eq(models.Select(p=>p.id).Distinct(StringComparer.OrdinalIgnoreCase).Count(),68);
+            Eq(models.Select(p=>p.catalog.productId).Distinct().Count(),40);
+            foreach(var item in models)
+            {
+                var family=models.Single(p=>p.model==item.catalog.baseModel);
+                Eq(item.gearRatio,family.gearRatio.Value);
+                Eq(item.ratedTorqueNm,family.ratedTorqueNm.Value);
+                Eq(item.ratedCurrentA,family.ratedCurrentA.Value);
+                Eq(item.peakCurrentA,family.peakCurrentA.Value);
+                Eq(item.peakTorqueNm,family.peakTorqueNm.Value);
+                Eq(item.ktNmPerA,family.ktNmPerA.Value);
+            }
+            var updated=models.Single(p=>p.model=="EC-A4315-P2-36");
+            Eq(updated.ratedTorqueNm,15);Eq(updated.catalog.rotationNm,11.8);
+            Eq(updated.ratedCurrentA,5.7);Eq(updated.catalog.busCurrentA,4.7);
+            Eq(models.Single(p=>p.id=="ec-a6408-p2-30.25hb").peakTorqueNm,80);
+            Eq(models.Single(p=>p.id=="ec-a6408-p2-30.25h").peakTorqueNm,70);
+            if(!models.Single(p=>p.id=="ec-a10020-p2-24").catalog.discontinued ||
+                !models.Single(p=>p.id=="ec-a3814-h14-107").catalog.backlash.EndsWith("″"))
+                throw new Exception("catalog status or backlash unit");
+            Console.WriteLine("PASS 40 ENCOS models and 28 mounting variants, reference fields independent");
             var t=new Transmission{moduleId="ec-a7225-p2-22h-b"};
             t.Resolve(120,1,null);Eq(t.effectiveKt,2);Eq(t.ff,.5);Eq(t.suggestedMotorAngleScale,1);
             t.mode="series_gearbox";t.externalRatio=10;t.efficiency=.9;t.Resolve(120,1,null);

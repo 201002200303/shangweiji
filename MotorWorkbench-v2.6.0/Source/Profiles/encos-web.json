@@ -1,0 +1,563 @@
+{
+  "date": "2026-12-16",
+  "sitemap": "https://www.encos.cn/sitemap.xml",
+  "categories": {
+    "3203095": 10,
+    "3203096": 14,
+    "3203097": 5,
+    "3261033": 11,
+    "3261034": 0
+  },
+  "details": {
+    "EC-A2806-P2-36": {
+      "productId": "178177",
+      "categoryId": "3203095",
+      "stall": 2.5,
+      "peak": 12,
+      "maxRpm": 220,
+      "diameter": 44,
+      "mass": [
+        "162"
+      ],
+      "width": [
+        "44"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A6408-P2-16H": {
+      "productId": "178198",
+      "categoryId": "3203096",
+      "stall": 10,
+      "peak": 45,
+      "maxRpm": 130,
+      "diameter": 88,
+      "mass": [
+        "800"
+      ],
+      "width": [
+        "60"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A6416-P2-30.25H": {
+      "productId": "178200",
+      "categoryId": "3203096",
+      "stall": 23.5,
+      "peak": 132,
+      "maxRpm": 119,
+      "diameter": 88,
+      "mass": [
+        "1013"
+      ],
+      "width": [
+        "73.9"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A6408-P2-30.25HB": {
+      "productId": "300909",
+      "categoryId": "3203096",
+      "stall": 17,
+      "peak": 80,
+      "maxRpm": 130,
+      "diameter": 88,
+      "mass": [
+        "950"
+      ],
+      "width": [
+        "73"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A5016-P2-17H": {
+      "productId": "308464",
+      "categoryId": "3261033",
+      "stall": 8.5,
+      "peak": 36,
+      "maxRpm": 332,
+      "diameter": 60,
+      "mass": [
+        "467",
+        "460",
+        "472"
+      ],
+      "width": [
+        "68",
+        "67.5",
+        "66.5"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A5020-P2-17H": {
+      "productId": "308465",
+      "categoryId": "3261033",
+      "stall": 10,
+      "peak": 42,
+      "maxRpm": 359,
+      "diameter": 60,
+      "mass": [
+        "505",
+        "501",
+        "492"
+      ],
+      "width": [
+        "72",
+        "71.5",
+        "70.5"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A5025-P2-17H": {
+      "productId": "308466",
+      "categoryId": "3261033",
+      "stall": 12,
+      "peak": 50,
+      "maxRpm": 340,
+      "diameter": 60,
+      "mass": [
+        "550",
+        "546",
+        "522"
+      ],
+      "width": [
+        "77",
+        "76.5",
+        "75.5"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A7216-P2-22H": {
+      "productId": "308467",
+      "categoryId": "3261033",
+      "stall": 30,
+      "peak": 140,
+      "maxRpm": 260,
+      "diameter": 88,
+      "mass": [
+        "1090",
+        "1060",
+        "1118"
+      ],
+      "width": [
+        "72",
+        "70",
+        "70"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A7220-P2-22H": {
+      "productId": "308469",
+      "categoryId": "3261033",
+      "stall": 38,
+      "peak": 160,
+      "maxRpm": 264,
+      "diameter": 88,
+      "mass": [
+        "1173",
+        "1145",
+        "1178"
+      ],
+      "width": [
+        "76",
+        "74",
+        "74"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A7225-P2-22H": {
+      "productId": "308470",
+      "categoryId": "3261033",
+      "stall": 44,
+      "peak": 200,
+      "maxRpm": 249,
+      "diameter": 88,
+      "mass": [
+        "1275",
+        "1240",
+        "1258"
+      ],
+      "width": [
+        "81",
+        "79",
+        "79"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A9016-P2-23.625H": {
+      "productId": "308471",
+      "categoryId": "3261033",
+      "stall": 60,
+      "peak": 240,
+      "maxRpm": 240,
+      "diameter": 106,
+      "mass": [
+        "1572",
+        "1530"
+      ],
+      "width": [
+        "77",
+        "74"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A9020-P2-23.625H": {
+      "productId": "308472",
+      "categoryId": "3261033",
+      "stall": 66,
+      "peak": 280,
+      "maxRpm": 245,
+      "diameter": 106,
+      "mass": [
+        "1741",
+        "1698"
+      ],
+      "width": [
+        "82",
+        "79"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A9025-P2-23.625H": {
+      "productId": "308473",
+      "categoryId": "3261033",
+      "stall": 72,
+      "peak": 320,
+      "maxRpm": 226,
+      "diameter": 106,
+      "mass": [
+        "1890",
+        "1843"
+      ],
+      "width": [
+        "87",
+        "84"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A10820-P2-24H": {
+      "productId": "308474"
+    },
+    "EC-A10825-P2-24H": {
+      "productId": "308477"
+    },
+    "EC-A6416-H25-100B": {
+      "productId": "308479",
+      "categoryId": "3203097",
+      "stall": 74,
+      "peak": 260,
+      "maxRpm": 27,
+      "diameter": 87,
+      "mass": [
+        "1476"
+      ],
+      "width": [
+        "109"
+      ],
+      "dateText": "202611/19"
+    },
+    "EC-A8116-H32-100B": {
+      "productId": "308480",
+      "categoryId": "3203097",
+      "stall": 134.5,
+      "peak": 600,
+      "maxRpm": 25,
+      "diameter": 112,
+      "mass": [
+        "2492"
+      ],
+      "width": [
+        "116.3"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A10010-P2-16H": {
+      "productId": "308481",
+      "categoryId": "3203096",
+      "stall": 25,
+      "peak": 120,
+      "maxRpm": 162,
+      "diameter": 124,
+      "mass": [
+        "2012"
+      ],
+      "width": [
+        "71.5"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A10015-P2-16H": {
+      "productId": "308482"
+    },
+    "EC-A10020-P2-16H": {
+      "productId": "308483"
+    },
+    "EC-A10010-P2-24H": {
+      "productId": "308484"
+    },
+    "EC-A10015-P2-24H": {
+      "productId": "308485"
+    },
+    "EC-A10020-P2-24H": {
+      "productId": "308486"
+    },
+    "EC-A6408-P2-25": {
+      "productId": "55372",
+      "categoryId": "3203095",
+      "stall": 12,
+      "peak": 60,
+      "maxRpm": 149,
+      "diameter": 88,
+      "mass": [
+        "625"
+      ],
+      "width": [
+        "59.5"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A4315-P2-36": {
+      "productId": "55373",
+      "categoryId": "3203095",
+      "stall": 15,
+      "peak": 70,
+      "maxRpm": 117,
+      "diameter": 56,
+      "mass": [
+        "485"
+      ],
+      "width": [
+        "69.5"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A4310-P2-36H": {
+      "productId": "55390",
+      "categoryId": "3203096",
+      "stall": 11,
+      "peak": 36,
+      "maxRpm": 167,
+      "diameter": 60,
+      "mass": [
+        "414"
+      ],
+      "width": [
+        "59.5"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A6408-P2-30.25H": {
+      "productId": "55391",
+      "categoryId": "3203096",
+      "stall": 18.7,
+      "peak": 70,
+      "maxRpm": 128,
+      "diameter": 88,
+      "mass": [
+        "846"
+      ],
+      "width": [
+        "65"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A3814-H14-107": {
+      "productId": "55392",
+      "categoryId": "3203097",
+      "stall": 15,
+      "peak": 60,
+      "maxRpm": 52,
+      "diameter": 53,
+      "mass": [
+        "434"
+      ],
+      "width": [
+        "78.5"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A5013-H17-100": {
+      "productId": "55393",
+      "categoryId": "3203097",
+      "stall": 35,
+      "peak": 90,
+      "maxRpm": 38,
+      "diameter": 63,
+      "mass": [
+        "630"
+      ],
+      "width": [
+        "81.5"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A6013-H20-100": {
+      "productId": "55394",
+      "categoryId": "3203097",
+      "stall": 38,
+      "peak": 130,
+      "maxRpm": 47,
+      "diameter": 73,
+      "mass": [
+        "906"
+      ],
+      "width": [
+        "84"
+      ],
+      "dateText": "2026/11/20"
+    },
+    "EC-A8112-P1-18": {
+      "productId": "57074",
+      "categoryId": "3203095",
+      "stall": 20,
+      "peak": 90,
+      "maxRpm": 157,
+      "diameter": 105,
+      "mass": [
+        "868"
+      ],
+      "width": [
+        "53"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A10020-P1-12": {
+      "productId": "57076",
+      "categoryId": "3203095",
+      "stall": 34,
+      "peak": 150,
+      "maxRpm": 140,
+      "diameter": 124,
+      "mass": [
+        "1373"
+      ],
+      "width": [
+        "60"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A6416-P2-25": {
+      "productId": "57096",
+      "categoryId": "3203095",
+      "stall": 20,
+      "peak": 120,
+      "maxRpm": 120,
+      "diameter": 88,
+      "mass": [
+        "805"
+      ],
+      "width": [
+        "67.5"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A8116-P1-18": {
+      "productId": "57098",
+      "categoryId": "3203095",
+      "stall": 25,
+      "peak": 130,
+      "maxRpm": 140,
+      "diameter": 105,
+      "mass": [
+        "961"
+      ],
+      "width": [
+        "57"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A13715-P1-12.67": {
+      "productId": "57100",
+      "categoryId": "3203095",
+      "stall": 75,
+      "peak": 320,
+      "maxRpm": 135,
+      "diameter": 170,
+      "mass": [
+        "2695"
+      ],
+      "width": [
+        "73"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A13720-P1-11.4": {
+      "productId": "57101"
+    },
+    "EC-A8112-P1-18H": {
+      "productId": "57102",
+      "categoryId": "3203096",
+      "stall": 22.5,
+      "peak": 90,
+      "maxRpm": 157,
+      "diameter": 105,
+      "mass": [
+        "883"
+      ],
+      "width": [
+        "53"
+      ],
+      "dateText": "202611/19"
+    },
+    "EC-A8116-P1-18H": {
+      "productId": "57103",
+      "categoryId": "3203096",
+      "stall": 28,
+      "peak": 130,
+      "maxRpm": 140,
+      "diameter": 105,
+      "mass": [
+        "968"
+      ],
+      "width": [
+        "57"
+      ],
+      "dateText": "2026/11/19"
+    },
+    "EC-A10020-P2-24": {
+      "productId": "57105",
+      "categoryId": "3203096",
+      "stall": 65.5,
+      "peak": 330,
+      "maxRpm": 123,
+      "diameter": 124,
+      "mass": [
+        "2172~2211"
+      ],
+      "width": [
+        "85"
+      ],
+      "dateText": "2026/11/19",
+      "discontinued": true
+    },
+    "EC-A4310-P2-36": {
+      "productId": "57543",
+      "categoryId": "3203095",
+      "stall": 12,
+      "peak": 36,
+      "maxRpm": 167,
+      "diameter": 56,
+      "mass": [
+        "382"
+      ],
+      "width": [
+        "60.5"
+      ],
+      "dateText": "2026/11/19"
+    }
+  },
+  "excluded": {
+    "196443": "EC-BAT48V-234Wh-L",
+    "302939": "EC-BAT48V-234Wh",
+    "302941": "EC-BAT48V-234Wh-S",
+    "302942": "EC-BAT48V-2443Wh",
+    "302943": "EC-BAT72V-454Wh",
+    "55375": "EC-BAT48V-2756Wh",
+    "55376": "EC-BAT24V-100Wh",
+    "55395": "EtherCAT To CAN",
+    "57109": "EC-BAT48V-468Wh",
+    "59921": "1.2米人形机器人",
+    "59923": "1.6-1.8米机器人",
+    "59928": "轮式机器人",
+    "65538": "EC-Dexhand-5F"
+  }
+}

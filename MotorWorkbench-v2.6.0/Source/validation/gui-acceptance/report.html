@@ -1,18 +1,19 @@
-﻿<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MotorWorkbench v2.7.0 GUI 验收报告</title>
+﻿<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MotorWorkbench v2.8.0 GUI 验收报告</title>
 <style>body{font-family:'Microsoft YaHei UI',sans-serif;background:#0f172a;color:#e2e8f0;padding:28px;max-width:1100px;margin:0 auto}
 .badge{display:inline-block;padding:4px 12px;border-radius:99px;font-weight:700}.pass{background:#10b981;color:#fff}.fail{background:#ef4444;color:#fff}
 li{margin:6px 0}img{max-width:100%;border-radius:10px;border:1px solid #334155;margin:10px 0 24px}</style></head><body>
-<h1>MotorWorkbench v2.7.0 · 桌面 GUI 自动化验收报告</h1>
-<p><span class='badge pass'>ALL PASS</span> · 2026-12-16 15:58:58</p>
+<h1>MotorWorkbench v2.8.0 · 桌面 GUI 自动化验收报告</h1>
+<p><span class='badge pass'>ALL PASS</span> · 2026-12-16 16:46:50</p>
 <ul>
-<li>PASS: T1 桌面窗口启动、WebView2 渲染、版本 v2.7.0 一致性、布局和示波器配置持久化</li>
+<li>PASS: T1 桌面窗口启动、WebView2 渲染、版本 v2.8.0 一致性、布局和示波器配置持久化</li>
 <li>PASS: T2 虚拟 H723 v2.4.3 连接握手（200 Hz 阻尼抖振堵转闭环）</li>
 <li>PASS: T3 DYN-200 调零 + 2.5 秒闭环自检（目标 1.5 N&#183;m，实测均值 1.504 N&#183;m，误差 &#177;0.004 N&#183;m）</li>
 <li>PASS: T4 组合按时长循环（1.0→2.5 N&#183;m）+ 实时示波器 + CSV/HTML 导出（130 帧）</li>
 <li>PASS: T5 转动带载固定电压 (OUT1=5.00 V) + 正弦电流正反转 (-0.80A ~ +0.80A)</li>
-<li>PASS: T6 虚拟板堵转闭环（抱死 6.0 V，终点 1.957 N&#183;m，最低电流 0.000 A 无反转）</li>
-<li>PASS: T7 自动定载与正弦电流（0.925 s 锁压 0.276 V，DYN-200 峰值 -1.518 至 +1.518 N&#183;m，离线演练复用、重新寻压与超时保护）</li>
+<li>PASS: T6 虚拟板堵转闭环（抱死 6.0 V，终点 1.916 N&#183;m，最低电流 0.000 A 无反转）</li>
+<li>PASS: T7 自动定载与正弦电流（0.962 s 锁压 0.275 V，DYN-200 峰值 -1.512 至 +1.513 N&#183;m，离线演练复用、重新寻压与超时保护）</li>
 <li>PASS: T8 WebView2 数字输入（Backspace 清空无回弹、重输 5、失焦归零与正下限、负数小数和 Enter 落定）</li>
+<li>PASS: ENCOS catalog, series, installation, estimate and stall/rotating ratings</li>
 <li>PASS: 产品预览、规格登记和草稿带入，取消不改台架</li>
 <li>PASS: 台架方案 &#183; 主页选择、新建空表、实测斜率、另存、删除及板卡隔离</li>
 <li>PASS: 台架历史恢复、步骤记忆和运行设置撤销</li>
@@ -39,6 +40,7 @@ li{margin:6px 0}img{max-width:100%;border-radius:10px;border:1px solid #334155;m
 <h3>自动定载 · 恒速寻压与 DYN-200 反馈</h3><img src='03_auto_load.png'/>
 <h3>锁压执行 · 正弦电流正反转与扭矩参考</h3><img src='04_locked_sine_current.png'/>
 <h3>数字输入 · Backspace 删除最后一位后保持空白</h3><img src='05_numeric_input_clear.png'/>
+<h3>因克斯产品库 · 二代行星安装款及估算质量</h3><img src='34_encos.png'/>
 <h3>产品库 · 关节模组与独立齿轮箱</h3><img src='32_catalog.png'/>
 <h3>五路测量通道 · 虚拟板</h3><img src='12_channels.png'/>
 <h3>串联模组与传感器端换算</h3><img src='13_fixture.png'/>

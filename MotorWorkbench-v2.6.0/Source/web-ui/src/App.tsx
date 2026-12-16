@@ -20,7 +20,7 @@ import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw, Database
 type TabKey = 'trial' | 'calibration' | 'device' | 'experiments' | 'products';
 
 const INITIAL_STATE: AppState = {
-  version: '2.7.0',
+  version: '2.8.0',
   url: '',
   connected: false,
   bootId: null,

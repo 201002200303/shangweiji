@@ -25,6 +25,14 @@ namespace MotorWorkbench
             File.WriteAllText(previous,"{\"moduleId\":\"custom\"}");
             ProfileBackup.Capture();
             Check(File.ReadAllText(Path.Combine(ProfileBackup.Snapshot,"bench_context.json"))=="{}","snapshot overwritten");
+            var profiles=JointModuleProfile.Legacy();
+            var legacy=new JointModuleProfile{id="ec-a4315-p2-36",model="EC-A4315-P2-36",gearRatio=36,
+                ratedTorqueNm=12,measuredKtNmPerA=2.71,dataSource="历史台架或自定义，缺项请实测"};
+            JointModuleProfile.RegisterLocal(profiles,legacy);
+            Check(profiles[legacy.id].ratedTorqueNm==15 && profiles[legacy.id].measuredKtNmPerA==2.71,"legacy measurement");
+            var manual=new JointModuleProfile{id="ec-a6408-p2-25",model="原有样品",gearRatio=30,dataSource="local"};
+            JointModuleProfile.RegisterLocal(profiles,manual);
+            Check(profiles[manual.id].gearRatio==30 && profiles["encos:"+manual.id].gearRatio==25,"local ID collision");
             var motor=new {kind="module",id="电机'一",model="新产品",gearRatio=6,ratedTorqueNm=10,ktNmPerA=2,dataSource="内部受控"};
             var box=new {kind="gearbox",id="g1",model="外箱",gearRatio=10,ratedTorqueNm=80,dataSource="台账"};
             var batch=Object(new {items=new object[]{motor,box}});

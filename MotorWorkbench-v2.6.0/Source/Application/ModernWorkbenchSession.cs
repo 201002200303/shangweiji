@@ -148,7 +148,7 @@ namespace MotorWorkbench
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, envelope, version = "2.7.0", url, connected, transport, port = portName, ports,
+                    ok = true, envelope, version = "2.8.0", url, connected, transport, port = portName, ports,
                     connectionId = !connected ? (long?)null : connectionId,
                     bootId = !connected ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,

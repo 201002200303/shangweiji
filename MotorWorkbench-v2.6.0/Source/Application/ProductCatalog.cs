@@ -23,8 +23,7 @@ namespace MotorWorkbench
                     foreach(var row in data.Query("SELECT spec FROM products ORDER BY id"))
                     {
                         var item=json.Deserialize<JointModuleProfile>(row[0]);
-                        item.Validate();
-                        all.Add(item.id,item);
+                        JointModuleProfile.RegisterLocal(all,item);
                     }
                     foreach(var row in data.Query("SELECT id,evidence FROM measurements"))
                     {
@@ -71,6 +70,7 @@ namespace MotorWorkbench
                 {
                     if(p==null) throw new ArgumentException("产品行为空。");
                     p.Validate();
+                    if(p.catalog!=null) throw new ArgumentException("厂商核对信息由内置目录维护，请仅导入产品参数。");
                     if (p.id.Trim()!=p.id || !ids.Add(p.id)) throw new ArgumentException("编号已存在或不规范，请为新修订指定独立编号 · "+p.id);
                     if (p.measuredKtNmPerA.HasValue || !string.IsNullOrEmpty(p.measuredSource))
                         throw new ArgumentException("规格导入仅接受标称值。请在装夹中单独录入型号实测值。");

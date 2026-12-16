@@ -8,6 +8,19 @@ namespace MotorWorkbench
 {
     internal sealed class JointModuleProfile
     {
+        // Reference data for display and audit. Control calculations only read the
+        // established mechanical and electrical fields on JointModuleProfile.
+        public sealed class Reference
+        {
+            public string baseModel="", series="", variant="", edition="", productId="", review="";
+            public int pdfPage=0, thermalPage=0;
+            public bool siteCompared=false, discontinued=false;
+            public double voltageV=0, busCurrentA=0, inputW=0, ratedRpm=0, rotationNm=0, peakRpm=0;
+            public double diameterMm=0, thermalStallNm=0, thermalRotationNm=0;
+            public double? boreMm=null, thicknessMm=null, withoutConnectorMm=null;
+            public string weightG=null, backlash="";
+        }
+        public Reference catalog=null;
         public string kind="module";
         public string id="",model="",dataSource="",measuredSource;
         public double? gearRatio=null;
@@ -33,10 +46,36 @@ namespace MotorWorkbench
         internal static Dictionary<string,JointModuleProfile> Legacy(){
             var all=new Dictionary<string,JointModuleProfile>();
             using(var r=new StreamReader(typeof(JointModuleProfile).Assembly.GetManifestResourceStream("MotorWorkbench.Modules.json")))
-                foreach(var p in Json.Deserialize<JointModuleProfile[]>(r.ReadToEnd()).Concat(External())){
-                    p.Validate();all[p.id]=p;
+                foreach(var p in Json.Deserialize<JointModuleProfile[]>(r.ReadToEnd())){
+                    p.Validate();all.Add(p.id,p);
                 }
+            foreach(var p in External()) RegisterLocal(all,p);
             return all;
+        }
+        // Keep the original ID bound to a previously registered local model. A new
+        // manufacturer entry must not silently retarget an existing fixture.
+        internal static void RegisterLocal(Dictionary<string,JointModuleProfile> all,JointModuleProfile p)
+        {
+            p.Validate();
+            p.catalog=null;
+            JointModuleProfile existing;
+            if(all.TryGetValue(p.id,out existing) && existing.catalog!=null)
+            {
+                // Pre-2.7 "measure" copied the entire factory row into the override file.
+                // Only the measured field is a user override in that case.
+                if(p.model==existing.model && (p.dataSource=="公开规格/手册摘录，实机前建议核对" ||
+                   p.dataSource=="历史台架或自定义，缺项请实测"))
+                {
+                    existing.measuredKtNmPerA=p.measuredKtNmPerA;
+                    existing.measuredSource=p.measuredSource;
+                    return;
+                }
+                string key="encos:"+existing.id;
+                while(all.ContainsKey(key)) key="encos:"+key;
+                existing.id=key;
+                all.Add(key,existing);
+            }
+            all[p.id]=p;
         }
         internal static void Measure(string id,double? value){ProductCatalog.Measure(id,value);}
     }

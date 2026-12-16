@@ -1,4 +1,10 @@
-# MotorWorkbench v2.7.0 开发与排障
+# MotorWorkbench v2.8.0 开发与排障
+
+## 原厂目录与本机产品
+
+- [原厂资料核对与复算](验收报告-v2.8.0.md)记录本版数据来源、取值规则和已知差异。[逐项清单](v2.8.0/ENCOS-catalog.csv)使用 UTF-8 BOM，便于用 Excel 打开。
+- `Profiles/build_encos.py` 只在维护目录时运行。输入是两本指定版本 PDF 和官网数字快照。运行时从程序内嵌的 `Profiles/joint-modules.json` 读数据，不访问网站，无需 Python。基础性能字段仍在 `JointModuleProfile`，`catalog` 存放原厂参考数据和核对标记。前端通过 `utils/catalog.ts` 和 `ManufacturerDetails` 负责筛选与展示。
+- `ProductCatalog.List` 依次合并内置表、旧版外部文件、数据库登记资料和独立实测系数。旧版标定自动复制的原厂条目更新规格并继承实测。自建产品与新增原厂 ID 冲突时，既有装夹保留原 ID，原厂项改用 `encos:` 前缀。登记 API 拒绝自带原厂核对信息。装夹、试验建议及实测值沿用既有优先级。
 
 ## 产品与台架
 
