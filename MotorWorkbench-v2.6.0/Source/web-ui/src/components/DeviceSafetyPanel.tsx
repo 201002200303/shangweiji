@@ -390,7 +390,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                     className={`h-[44px] rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-all touch-none disabled:opacity-35 ${
                       holdingLabel.startsWith('正转')
                         ? 'bg-emerald-500 text-black shadow-inner scale-[0.98]'
-                        : 'studio-btn-primary'
+                        : 'studio-btn'
                     }`}
                   >
                     <RotateCw className="w-4 h-4" /> 按住正转 (+{jogRpm} rpm)
@@ -461,7 +461,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                     {...bindHold(`微步 +${stepDeg}°`, () => ({
                       mode: 'position', speedRpm: positionRpm, currentA: positionCurrent, dacV: positionBrake, positionDeltaDeg: stepDeg
                     }))}
-                    className="h-[34px] rounded-md text-xs font-semibold studio-btn-primary flex items-center justify-center gap-1.5 touch-none disabled:opacity-35"
+                    className="h-[34px] rounded-md text-xs font-semibold studio-btn flex items-center justify-center gap-1.5 touch-none disabled:opacity-35"
                   >
                     <Crosshair className="w-3.5 h-3.5" /> 按住转 +{stepDeg}°
                   </button>
@@ -523,7 +523,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                       mode: 'current', speedRpm: 0, currentA: Math.abs(effortA), dacV: debugDacV
                     }))}
                     className={`h-[38px] rounded-md text-xs font-semibold touch-none disabled:opacity-35 ${
-                      holdingLabel.startsWith('正电流') ? 'bg-emerald-500 text-black' : 'studio-btn-primary'
+                      holdingLabel.startsWith('正电流') ? 'bg-emerald-500 text-black' : 'studio-btn'
                     }`}
                   >
                     按住正电流 (+{effortA} A)
@@ -571,7 +571,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                   onClick={() => sendDebug(!state.debugging)}
                   disabled={debugDisabled}
                   className={`w-full h-[34px] text-xs font-semibold flex items-center justify-center gap-1.5 rounded-md ${
-                    state.debugging ? 'bg-red-600 hover:bg-red-500 text-white' : 'studio-btn-primary'
+                    state.debugging ? 'bg-red-600 hover:bg-red-500 text-white' : 'studio-btn'
                   }`}
                 >
                   <Zap className="w-3.5 h-3.5" /> {state.debugging ? '停止持续输出' : '开始持续手动输出'}

@@ -17,6 +17,8 @@ import {
 
 interface Props {
   bench?:Bench;
+  onSetup?:()=>void;
+  setupBusy:boolean;
   chosen:string;
   choose:(id:string)=>void;
   state: AppState;
@@ -102,11 +104,40 @@ const Field: React.FC<{ label: string; unit?: string; children: React.ReactNode 
   </label>
 );
 
+// Edits made before switching modes belong to that mode's existing draft.
+function MotorProtocolFields({step,change}:{step:TrialStep;change:(patch:Partial<TrialStep>)=>void}) {
+  type Key='motorSpeedLimitRpm'|'mitKp'|'mitKd';
+  const input=(mode:'position'|'mit',key:Key,title:string)=>{
+    const active=step.motorMode===mode;
+    const slot=step.motorSlots?.[mode];
+    const speed=key==='motorSpeedLimitRpm';
+    const value=(!active?slot?.[key]:undefined)??step[key]??(speed?60:key==='mitKp'?10:0.5);
+    const edit=(n:number)=>change(active?{[key]:n}:{
+      [key]:n,motorSlots:{...step.motorSlots,[mode]:{...slot,[key]:n}}
+    });
+    return <Field label={title} unit={speed?'rpm':undefined}>
+      <NumericInput min={speed ? 0.1 : 0} max={speed?3276.7:undefined} step={speed?1:.1} value={value}
+        onChange={edit} className="studio-input p-1.5 w-full"/>
+    </Field>;
+  };
+  return <>
+    <div className="grid grid-cols-2 gap-2">
+      {input('position','motorSpeedLimitRpm','位置 · 期望速度')}
+      <Field label="脉冲 · 高电平占空比" unit="%">
+        <NumericInput min={0} max={100} step={1} value={(step.motorDuty??0.5)*100}
+          onChange={n=>change({motorDuty:n/100})} className="studio-input p-1.5 w-full"/>
+      </Field>
+      {input('mit','mitKp','MIT Kp')}{input('mit','mitKd','MIT Kd')}
+    </div>
+    <p className="text-[11px] text-[var(--muted)]">仅对应模式或波形生效。{step.motorMode==='mit'?'MIT 帧无相电流限幅字段。':''}</p>
+  </>;
+}
+
 type Selection = { kind: 'group'; groupId: string } | { kind: 'step'; groupId: string; stepId: string };
 
 export const TrialWorkspace: React.FC<Props> = ({
   state, samples, groups, setGroups, globalPlan, setGlobalPlan, canUndo, onUndo, dark, scopePrefs, onChangeScopePrefs,
-  onStart, onStop, limitReport, onInspectLimits, onClearLimitReport, bench,chosen,choose
+  onStart, onStop, limitReport, onInspectLimits, onClearLimitReport, bench,chosen,choose,onSetup,setupBusy
 }) => {
   const [sel, setSel]=useState<Selection>(()=>{
     const g=groups.find(g=>g.steps.some(s=>s.id===chosen))||groups[0];
@@ -178,6 +209,7 @@ export const TrialWorkspace: React.FC<Props> = ({
       lockSpeedRpm: base.lockSpeedRpm,
       lockCurrentA: base.lockCurrentA,
       lockTimeoutS: base.lockTimeoutS,
+      lockSpeedTolerancePct: base.lockSpeedTolerancePct,
       stallLockV: base.stallLockV,
       stallMaxCurrentA: base.stallMaxCurrentA,
       stallShape: base.stallShape,
@@ -290,9 +322,12 @@ export const TrialWorkspace: React.FC<Props> = ({
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      {/* Seamless 50px Edge-to-Edge Telemetry Ribbon */}
+      {onSetup&&!scopeFullscreen&&<div className="setup-banner">
+        <span>尚未选定装夹方案 · 首次使用请点击「新建装夹」完成引导配置</span>
+        <button className="studio-btn-primary px-3 py-2" disabled={setupBusy} onClick={onSetup}>+ 新建装夹</button>
+      </div>}
       <div
-        className="kpi-strip h-[50px] shrink-0 hairline-b grid grid-cols-6 divide-x"
+        className="kpi-strip min-h-[50px] shrink-0 hairline-b grid grid-cols-6 divide-x"
         style={{ background: 'var(--surface)', borderColor: 'var(--hairline)' }}
       >
         <div className="px-3.5 flex flex-col justify-center min-w-0" style={{ borderColor: 'var(--hairline)' }}>
@@ -368,8 +403,8 @@ export const TrialWorkspace: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Main Split: Left v1.8 Group+Segment Composer + Right Scope */}
-      <div className="flex-1 min-h-0 flex">
+
+      <div className="trial-split flex-1 min-h-0 flex">
         {!scopeFullscreen && (
           <aside className="w-[348px] shrink-0 hairline-r flex flex-col min-h-0" style={{ background: 'var(--chrome)' }}>
             <div className="h-[36px] shrink-0 px-3 hairline-b flex items-center justify-between gap-1.5 text-xs">
@@ -447,7 +482,7 @@ export const TrialWorkspace: React.FC<Props> = ({
 
                 {/* Compact Global Execution Policy Strip */}
                 <div className="px-2.5 py-1.5 hairline-b space-y-1.5 text-[11px]" style={{ background: 'var(--surface)' }}>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center flex-wrap gap-1.5">
                     <span className="shrink-0 font-medium" style={{ color: 'var(--muted)' }}>全局</span>
                     <select
                       value={globalPlan.repeatPolicy}
@@ -810,8 +845,8 @@ export const TrialWorkspace: React.FC<Props> = ({
                     <Field key={k} label={['轴端 Kt','电流斜率','滑移中止','过矩中止'][i]} unit={['N·m/A','A/s','rpm','N·m'][i]}>
                       <NumericInput step={.1} value={selectedStep[k]??0} onChange={n=>setField({[k]:n})} className="studio-input w-full p-1"/>
                     </Field>)}</div>
-                  <p>各项须为正，限流 ≤327.67 A。抱闸准备后按 I=T/Kt 加 PI 修正，触及滑移或过矩、反馈中断时停机。</p>
-                </>:<p>板端闭环调节位置跟踪目标扭矩，速度字段 3–18 rpm，角度变化率 ±26°/s。</p>}
+                  <p>触及滑移或过矩、反馈中断时停机。控制原理见 F1。</p>
+                </>:<p>板端通过位置闭环跟踪目标扭矩。</p>}
                           <div className="grid grid-cols-2 gap-2">
                             <Field label="抱死电压" unit="V">
                               <NumericInput step={0.5} min={0} max={10} value={selectedStep.stallLockV}
@@ -926,20 +961,9 @@ export const TrialWorkspace: React.FC<Props> = ({
                                     )}
                                   </div>
                                 )}
-                  {selectedStep.motorMode==='position'&&<Field label="期望速度 · 0.1–3276.7" unit="rpm">
-                    <NumericInput min={.1} max={3276.7} step={1} value={selectedStep.motorSpeedLimitRpm} onChange={motorSpeedLimitRpm=>setField({motorSpeedLimitRpm})} className="studio-input p-1.5 w-full"/>
-                  </Field>}
-                  {selectedStep.motorShape==='pulse'&&<Field label="高电平占空比 · 0–100" unit="%">
-                    <NumericInput min={0} max={100} step={1} value={selectedStep.motorDuty*100} onChange={n=>setField({motorDuty:n/100})} className="studio-input p-1 w-full"/>
-                  </Field>}
-                  {selectedStep.motorMode==='mit'&&<div className="grid grid-cols-2 gap-2">
-                    {(['mitKp','mitKd'] as const).map(k=><Field key={k} label={k==='mitKp'?'MIT Kp':'MIT Kd'}>
-                      <NumericInput min={0} step={.1} value={selectedStep[k]} onChange={n=>setField({[k]:n})} className="studio-input p-1 w-full"/>
-                    </Field>)}
-                    <p className="col-span-2">按驱动器实读量程编码，无相电流限幅字段。</p>
-                  </div>}
                               </>
                             )}
+                            <MotorProtocolFields step={selectedStep} change={setField}/>
                           </div>
 
                           {/* Magnetic Powder Brake */}
@@ -952,7 +976,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                       aria-label="制动模式" onChange={e=>setField(changeBrake(selectedStep,e.target.value as BrakeMode))}
                                 className="w-full h-[28px] px-2 studio-input text-[12px]">
                                 {Object.entries(BRAKE_MODE_LABELS).map(([k, v]) => (
-                                  <option key={k} value={k} disabled={k === 'lock_nm' && selectedStep.motorMode === 'rest'}>{v}</option>
+                                  <option key={k} value={k}>{v}</option>
                                 ))}
                               </select>
                             </Field>
@@ -968,8 +992,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                                     onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { brakeStart: v })}
                                     className="w-full h-[28px] px-2 studio-input tabular" />
                                 </Field>
-                                <details className="rounded-md hairline p-2 space-y-2">
-                                  <summary className="cursor-pointer text-[11.5px]" style={{ color: 'var(--ink-2)' }}>定载参数</summary>
+                                <div className="space-y-2">
                                   <div className="grid grid-cols-3 gap-2">
                                     <Field label="寻压转速" unit="rpm">
                                       <NumericInput step={1} min={3} max={3276.7}
@@ -996,8 +1019,9 @@ export const TrialWorkspace: React.FC<Props> = ({
                                   <Field label="寻压稳速容差 · 0 仅检查滑移" unit="%">
                         <NumericInput min={0} max={100} step={1} value={selectedStep.lockSpeedTolerancePct??0} onChange={lockSpeedTolerancePct=>setField({lockSpeedTolerancePct})} className="studio-input w-full p-1"/>
                       </Field>
-                      <p className="text-[11px]" style={{color:'var(--muted)'}}>转速至少 3 rpm，扭矩误差 ≤max(0.03 N·m, 3%)。连续稳定 500 ms 后锁最近 150 ms 的平均电压。相邻同目标、转速、容差及限流可复用。全程跟踪请选择动态扭矩闭环。</p>
-                                </details>
+                      <details><summary className="cursor-pointer">查看定载判据</summary>
+                      <p className="text-[11px]" style={{color:'var(--muted)'}}>转速至少 3 rpm，扭矩误差 ≤max(0.03 N·m, 3%)。连续稳定 500 ms 后锁最近 150 ms 的平均电压。相邻同目标、转速、容差及限流可复用。全程跟踪请选择动态扭矩闭环。</p></details>
+                                </div>
                               </>
                             )}
                             {(selectedStep.brakeMode === 'closed_nm' || selectedStep.brakeMode === 'direct_v') && (
@@ -1115,11 +1139,11 @@ export const TrialWorkspace: React.FC<Props> = ({
             <div className="mw-switch">{(['preview','scope','compare','report'] as const).map((v,i)=>
               <button key={v} aria-pressed={viewMode===v||viewMode==='auto'&&(showScope?'scope':'preview')===v}
                 onClick={()=>setViewMode(v)}>{['计划预览','实时示波','三曲线对照','本次报告'][i]}</button>)}</div>
-            {viewMode==='preview'||viewMode==='auto'&&!showScope?hint&&<>
+            {hint&&<>
               <div className="mw-summary"><span>01　{hint.prepare}</span><span>02　{hint.run}</span></div>
               {hint.notes.length>0&&<div className="mw-advice">{hint.notes.join(' · ')}
               {hint.match&&<button className="studio-btn px-2 ml-2" onClick={()=>setField({motorSpeedLimitRpm:hint.match})}>匹配 {hint.match} rpm</button>}</div>}
-            </>:null}
+            </>}
           </div>}
           {limitReport && (
             <div className="mx-3 mt-2.5 mb-1 p-3 rounded-lg hairline text-xs space-y-1.5 overflow-auto max-h-[45%] shrink-0" style={{ background: 'var(--surface)' }}>

@@ -1,3 +1,4 @@
+import {AgentHubBar} from './AgentHubBar';
 import {TraceViewer} from './TraceViewer';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Bench,resolve,label} from './Bench';
@@ -8,6 +9,9 @@ import {mergeSuggestions,rememberTrial,repeatKey,type ReusableTrial} from '../ut
 import {thermalSuggestions} from '../utils/bench';
 import {defaultScopePrefs, ScopePrefs, UPlotOscilloscope} from './UPlotOscilloscope';
 import {currentThermalFitSamples, fitThermalChannels, thermalFitPhase, type ThermalFitPhase, type ThermalFitPrediction} from '../utils/thermalFit';
+
+// v3.0 embeds these manifests. The catalog API rejects duplicate IDs.
+const standardIds=new Set(['stiffness','backlash','load-sweep','thermal-equilibrium']);
 
 type Section={title:string;keys:string[];summary:string;help?:string;save?:boolean;serial?:string};
 type ExperimentScope = {
@@ -89,7 +93,6 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
   const [report,setReport]=useState<{runKey?:string;html:string}>();
   const [reportError,setReportError]=useState('');
   const [source,setSource]=useState(defaultSource);
-  const [limits,setLimits]=useState({maxTorqueNm:'',maxCurrentA:'',maxVoltageV:'10',ttlMinutes:'60'});
   const [parametersOpen,setParametersOpen]=useState(true);
   const [view,setView]=useState<LibraryView>('scope');
   const [scopeFull,setScopeFull]=useState(false);
@@ -221,7 +224,12 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
   };
   const load=()=>perform(async()=>{
     const r=await req<{packages:Definition[];folder:string}>('/api/experiments');
-    setList(r.packages);setFolder(r.folder);if(r.packages.length) choose(r.packages.find(d=>d.id===(pkg?.id??'stiffness'))??r.packages[0]);
+    setList(r.packages);
+    setFolder(r.folder);
+    const next=r.packages.find(d=>d.id===(pkg?.id??'stiffness'))??r.packages[0];
+    if(!next){setPkg(undefined);edited();return}
+    if(next.digest!==pkg?.digest)choose(next);
+    else setPkg(next);
   });
   useEffect(()=>{void load();},[]);
   useEffect(()=>{
@@ -343,18 +351,24 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
     ? '本次试验未记录样本，无法生成分析报告。'
     : '分析完成后会在这里显示报告。';
   return <div className="h-full flex flex-col overflow-hidden text-sm" style={{userSelect:'text'}}>
-    <div className="shrink-0 flex items-center justify-between gap-3 px-3 py-2 hairline-b" style={{background:'var(--chrome)'}}>
-      <div className="flex min-w-0 items-center gap-2">
-        <h2 className="shrink-0 text-base font-semibold">试验库</h2>
-        <select aria-label="试验包" className="studio-input min-w-0 px-2 py-1 text-xs" disabled={busy||active} value={pkg?.id||''}
-          onChange={e=>choose(list.find(d=>d.id===e.target.value)!)}>
-          {list.map(d=><option key={d.id} value={d.id}>{d.name} · v{d.version}</option>)}
-        </select>
-        <button className={button+' shrink-0'} disabled={busy||active} onClick={load}>刷新</button>
+    <AgentHubBar state={state} folder={folder} active={active} busy={busy} reload={load}/>
+    <div className="experiment-layout">
+      <aside className="package-shelf" aria-label="试验包货架">
+        <h2>试验包 · {list.length}</h2>
+        {list.map(item=><button key={item.id} disabled={busy||active} aria-pressed={pkg?.id===item.id}
+          onClick={()=>{if(item.id!==pkg?.id)choose(item);setParametersOpen(true)}}>
+          <strong>{item.name}</strong>
+          <span className={standardIds.has(item.id)?'mw-tag':'plugin-tag'}>{standardIds.has(item.id)?'内置标准':'外部插件'}</span>
+          <small>v{item.version}</small>
+        </button>)}
+        {!busy&&!list.length&&<p>未加载试验包，请检查目录后刷新。</p>}
+      </aside>
+      <div className="experiment-body">
+      <div className="experiment-actions">
+        <strong>{pkg?.name||'标准试验库'}</strong>
         <button className={button+' shrink-0'} aria-expanded={parametersOpen} aria-controls="experiment-parameters"
           onClick={()=>setParametersOpen(open=>!open)}>{parametersOpen?'收起参数':'展开参数'}</button>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 ml-auto">
         <select aria-label="运行设备" className="studio-input px-2 py-1 text-xs" disabled={unavailable} value={simulate?'demo':'board'}
           onChange={e=>{edited();setSimulate(e.target.value==='demo');}}>
           <option value="demo">离线演练（不发实机指令）</option>
@@ -372,11 +386,10 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
 
     <div className="flex-1 min-h-0 flex overflow-hidden">
       <section id="experiment-parameters" aria-label="试验参数" hidden={!parametersOpen}
-        className="w-[400px] xl:w-[430px] shrink-0 overflow-y-auto hairline-r p-4 space-y-4" style={{background:'var(--chrome)'}}>
+        className="experiment-form shrink-0 overflow-y-auto hairline-r p-4 space-y-4" style={{background:'var(--chrome)'}}>
         {errorCard}
         {pkg&&<>
           <div className="space-y-2 rounded-lg hairline p-3" style={{background:'var(--surface-2)'}}>
-            <h3 className="font-semibold">{pkg.name}</h3>
             <p className="text-xs leading-5" style={{color:'var(--muted)'}}>{pkg.description}</p>
             <button className={button} disabled={unavailable} onClick={()=>perform(()=>suggest())}>按当前装夹填入建议值</button>
             {canReuse&&<div className="flex flex-wrap gap-2">
@@ -431,10 +444,8 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
             </div>}
           </fieldset>
         </>}
-        <details className="hairline-t pt-3 text-xs space-y-3">
-          <summary className="cursor-pointer font-semibold">高级工具（历史复算 · 自动化授权 · 目录）</summary>
-          {pkg?.canReanalyze&&<div className="space-y-2">
-            <h4 className="font-semibold">历史 CSV 复算</h4>
+        {pkg?.canReanalyze&&<details className="hairline-t pt-3 text-xs space-y-3">
+          <summary className="cursor-pointer font-semibold">历史 CSV 复算</summary>
             <p style={{color:'var(--muted)'}}>按当前峰值与周期重新拟合扭矩数据。</p>
             <input type="file" aria-label="历史 CSV" accept=".csv" className="w-full" disabled={busy} onChange={e=>{
               const file=e.target.files?.[0];
@@ -445,36 +456,21 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
                 setView('report');
               });
             }}/>
-          </div>}
-          <div className="space-y-2">
-            <h4 className="font-semibold">本机自动化授权</h4>
-            {state.envelope&&<div className="flex items-center gap-2">
-              <span>已授权 · {state.envelope.maxTorqueNm} N·m / {state.envelope.maxCurrentA} A / {state.envelope.maxVoltageV} V</span>
-              <button className={button} disabled={busy} onClick={()=>perform(async()=>{await post('grant',{revoke:true});})}>撤销授权</button>
-            </div>}
-            <div className="grid grid-cols-2 gap-2">{(Object.keys(limits) as (keyof typeof limits)[]).map(k=>
-              <label key={k}>{{maxTorqueNm:'扭矩上限 N·m',maxCurrentA:'电流上限 A',maxVoltageV:'电压上限 V',ttlMinutes:'有效时间 min'}[k]}
-                <input className="studio-input mt-1 w-full p-1.5" value={limits[k]} onChange={e=>setLimits({...limits,[k]:e.target.value})}/></label>)}</div>
-            <button className={button} disabled={!state.connected||busy||active} onClick={()=>perform(async()=>{await post('grant',limits);})}>开启自动化授权</button>
-          </div>
-          <div className="hairline-t pt-2 space-y-1 break-all" style={{color:'var(--muted)'}}>
-            <p>本地服务地址：{state.url}</p><p>试验包目录：{folder}</p>
-          </div>
-        </details>
+        </details>}
       </section>
 
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-        <dl aria-label="实时遥测" className="shrink-0 grid grid-cols-[minmax(0,1.6fr)_repeat(5,minmax(0,1fr))] hairline-b py-1.5"
+        <dl aria-label="实时遥测" className="experiment-readings shrink-0 grid hairline-b py-1.5"
           style={{background:'var(--surface-2)'}}>
           {telemetry.map(([name,value])=><div key={name} className="min-w-0 px-2 first:pl-3 border-r last:border-r-0" style={{borderColor:'var(--hairline)'}}>
-            <dt className="truncate text-[11px]" style={{color:'var(--muted)'}}>{name}</dt>
-            <dd className="truncate tabular-nums text-xs font-semibold" title={value}
+            <dt className="text-[11px]" style={{color:'var(--muted)'}}>{name}</dt>
+            <dd className="tabular-nums text-xs font-semibold" title={value}
               data-thermal-mos={name==='驱动 MOS' ? '' : undefined}
               data-thermal-slope={name==='温升斜率' ? '' : undefined}>{value}</dd>
           </div>)}
         </dl>
 
-        <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-1 hairline-b" style={{background:'var(--chrome)'}}>
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-1 hairline-b" style={{background:'var(--chrome)'}}>
           <div role="tablist" aria-label="试验视图" className="flex items-center gap-1">
             {([['scope','实时波形'],['compare','三曲线对照'],['report','分析报告']] as const).map(([tab,label])=>
               <button key={tab} type="button" id={'experiment-tab-'+tab} role="tab" aria-selected={view===tab} aria-controls="experiment-view"
@@ -523,6 +519,8 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
               </>}
         </div>
       </div>
+    </div>
+    </div>
     </div>
   </div>;
 }

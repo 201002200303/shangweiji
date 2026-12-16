@@ -33,7 +33,7 @@ export function PlanHistory({presets,disabled,refresh,notify}:{presets:BenchPres
       {rows.length?<>
         <select aria-label="历史方案" className="studio-input px-2 py-1 max-w-[45%]" value={index} onChange={e=>pick(rows,+e.target.value)}>{rows.map((r,i)=><option key={r.revision} value={i}>{r.name} · {r.saved} · #{r.revision}</option>)}</select>
         <input className="studio-input px-2 py-1" aria-label="恢复名称" value={name} onChange={e=>rename(e.target.value)}/>
-        <button className="studio-btn-primary py-1 px-3" disabled={disabled||waiting||!name.trim()} onClick={restore}>恢复为新方案</button>
+        <button className="studio-btn py-1 px-3" disabled={disabled||waiting||!name.trim()} onClick={restore}>恢复为新方案</button>
       </>:<p>覆盖或删除本机方案时，旧版本会保留在这里。</p>}
       <button className="studio-btn px-2 py-1" onClick={toggle}>收起</button>
     </div>}

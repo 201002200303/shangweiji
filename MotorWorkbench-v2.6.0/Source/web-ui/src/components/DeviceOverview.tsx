@@ -40,7 +40,7 @@ export function DeviceOverview({state,params:p,preset,reference,referenceName}:{
         <label>参考目标 <input aria-label="PID 参考目标" type="number" className="studio-input w-20" value={target} step=".1" onChange={e=>setTarget(e.target.value)}/> N·m</label></div>
       {gains&&<><table><thead><tr><th>增益</th><th>RAM 配置</th><th>按表换算</th><th>卸载修正后</th></tr></thead>
         <tbody>{['Kp','Ki','Kd'].map((k,i)=><tr key={k}><td>{k}</td><td>{num(gains.configured[i])}</td><td>{num(gains.tracking[i])}</td><td>{num(gains.unloading[i])}</td></tr>)}</tbody></table>
-        <p>{gains.slope?'S = '+num(gains.slope)+' mV/(N·m)':'无有效斜率，使用配置值'} · 按随包 H723 源码推算，非内部量读回。定压时不执行此闭环。卸载修正条件为误差 &lt; −0.04 N·m。</p></>}
+        <details><summary>查看增益换算与卸载条件</summary><p>{gains.slope?'S = '+num(gains.slope)+' mV/(N·m)':'无有效斜率，使用配置值'} · 按随包 H723 源码推算，非内部量读回。定压时不执行此闭环。卸载修正条件为误差 &lt; −0.04 N·m。</p></details></>}
       <details><summary>查看 {referenceName} 与当前 RAM 的差异</summary><SettingsDiff before={reference} after={p}/></details>
     </>}
   </section>

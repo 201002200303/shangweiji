@@ -1,7 +1,7 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Database,Search,Plus,Star} from 'lucide-react';
 import {productsCsv,template} from '../utils/productsCsv';
-import type {Module} from './Bench';
+import {resolve,type Module} from './Bench';
 import {req} from '../api';
 import {ManufacturerDetails} from './ManufacturerDetails';
 import {filterModels,familyOf} from '../utils/catalog';
@@ -87,7 +87,7 @@ export function ProductLibrary({disabled,refresh,select}:Props){
         <button className={control+' ml-auto'} disabled={disabled} onClick={()=>select({id:'custom',kind:'module'})}>跳过型号，直接标定</button>
         <label className={control+' cursor-pointer'}>导入 JSON / CSV<input type="file" className="hidden" accept=".json,.csv" disabled={waiting||disabled}
           onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void task(async()=>stage((await submit(/\.csv$/i.test(f.name)?productsCsv(await f.text()):JSON.parse(await f.text()),false)).items))}}/></label>
-        <button className={primary+' inline-flex gap-1 items-center'} disabled={disabled} onClick={()=>{fail('');edit('module')}}><Plus size={14}/>登记产品</button>
+        <button className={control+' inline-flex gap-1 items-center'} disabled={disabled} onClick={()=>{fail('');edit('module')}}><Plus size={14}/>登记产品</button>
       </header>
       {error&&<p role="alert" className="text-orange-500">{error}</p>}
       {mode&&<form className="rounded-xl hairline p-5 space-y-4" hidden={!!preview.length} style={{background:'var(--surface)'}} onSubmit={inspect}>
@@ -145,8 +145,24 @@ export function ProductLibrary({disabled,refresh,select}:Props){
               {info&&k==='ratedTorqueNm'&&<div className="flex justify-between"><dt style={hint}>额定转动 · {info.ratedRpm} rpm　N·m</dt><dd>{info.rotationNm}</dd></div>}
             </React.Fragment>)}
           </dl>
-          <button className={primary+' w-full'} disabled={disabled} onClick={()=>select(item)}>带入装夹草稿</button>
+          <button className={(mode||preview.length?control:primary)+' w-full'} disabled={disabled} onClick={()=>select(item)}>带入装夹草稿</button>
           <div className="leading-5 hairline-t pt-3" style={hint}>{item.dataSource}{item.measuredSource&&<p>{item.measuredSource}</p>}</div>
+          {item.kind==='module'&&<details key={item.id} className="space-y-2">
+            <summary className="cursor-pointer">本机型号实测 Kt</summary>
+            <p style={hint}>填写动力模组输出端数据，不含外接齿轮箱。该值对本机相同型号生效，留空可恢复标称值。</p>
+            <form className="flex gap-2" onSubmit={e=>{
+              e.preventDefault();
+              const value=String(new FormData(e.currentTarget).get('kt')??'').trim();
+              void task(async()=>{
+                await resolve({measure:true,measureId:item.id,measured:value?Number(value):null});
+                await Promise.all([load(),refresh()]);
+              });
+            }}>
+              <input aria-label="本机型号实测 Kt" name="kt" type="number" step="any" placeholder="N·m/A"
+                className="studio-input min-w-0 flex-1 px-2" defaultValue={item.measuredKtNmPerA??''}/>
+              <button className={control} disabled={disabled||waiting}>保存实测值</button>
+            </form>
+          </details>}
           {info&&<ManufacturerDetails key={item.id} info={info}/>}
         </aside>}
       </div>

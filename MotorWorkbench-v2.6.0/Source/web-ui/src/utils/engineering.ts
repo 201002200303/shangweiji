@@ -38,12 +38,6 @@ export function effectiveGains(p:BoardParams,nm:number) {
 }
 export const num=(n?:number|null,d=3)=>n==null||!Number.isFinite(n)?'—':String(+n.toFixed(d));
 const names={current:'相电流',position:'相对位置',speed:'速度',mit:'MIT',rest:'休眠',torque:'电机扭矩'};
-export function currentLabel(s?:TrialStep|null){
-  if(!s)return '未选段';
-  if(s.mode!=='dual')return num(s.stallMaxCurrentA)+' A';
-  if(s.motorMode==='position'||s.motorMode==='speed')return num(s.motorCurrentA)+' A';
-  return s.motorMode==='current'?'电流给定':'无该字段';
-}
 export function advice(s:TrialStep,kt?:number|null){
   const notes:string[]=[];
   const seek=s.mode==='dual'&&s.brakeMode==='lock_nm'&&s.motorMode!=='rest';

@@ -38,7 +38,7 @@
   --hairline-strong: rgba(255, 255, 255, 0.14);
   --ink: #eef1f6;
   --ink-2: #b9c1cf;
-  --muted: #707a8d;
+  --muted: #9caabe;
   --accent: #eef1f6;
   --accent-fg: #090a0d;
   --accent-soft: rgba(255, 255, 255, 0.07);
@@ -171,18 +171,6 @@ html, body, #root {
   }
 }
 
-/* The stop controls remain above the full-screen scope and outside the scrollable tabs. */
-:root { --toolbar-height: 44px; }
-.workbench-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 8px;
-  height: var(--toolbar-height);
-  position: relative;
-  z-index: 60;
-  white-space: nowrap;
-}
 .bench-panel :is(input:not([type=checkbox]), select) {
   display: block;
   width: 100%;
@@ -193,20 +181,6 @@ html, body, #root {
   border-radius: 5px;
 }
 .bench-panel label { display:block; min-width:0; }
-@media (max-width: 1210px) {
-  :root { --toolbar-height: 80px; }
-  .workbench-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: 40px 36px;
-    row-gap: 0;
-  }
-  .workbench-toolbar .devices { grid-row: 2; grid-column: 1/-1; }
-}
-@media (max-width: 630px) {
-  :root { --toolbar-height: 114px; }
-  .workbench-toolbar { grid-template-rows: 40px 70px; }
-  .workbench-toolbar .devices { flex-wrap: wrap; }
-}
 .bench-panel input[type="checkbox"] { vertical-align: middle; }
 .work-panel {
   position: fixed;
@@ -227,4 +201,3 @@ html, body, #root {
   box-shadow: 0 14px 40px #152a4826;
 }
 .work-panel td {vertical-align:top;}
-@media(max-width:1380px) { .workbench-toolbar nav svg { display:none } }
