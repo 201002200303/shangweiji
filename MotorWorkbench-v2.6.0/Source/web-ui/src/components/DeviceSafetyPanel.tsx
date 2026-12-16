@@ -225,7 +225,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
         <section className="rounded-lg hairline p-3.5 space-y-3" style={{ background: 'var(--surface)' }}>
           <div className="flex items-center justify-between gap-2 text-xs">
             <h2 className="font-semibold text-[13px]">测量通道</h2>
-            <span style={{ color: 'var(--muted)' }}>显示当前实时读数、刷新频率与延迟（超过 1 秒标橙）</span>
+            <span style={{ color: 'var(--muted)' }}>延迟超过 1 s 标橙</span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 text-xs tabular">
             {([
@@ -290,12 +290,9 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
           <div className="rounded-lg hairline p-4 space-y-3.5" style={{ background: 'var(--surface)' }}>
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-[13.5px] font-semibold">手动调试与鼠标长按点动</h3>
+                <h3 className="text-[13.5px] font-semibold">手动调试</h3>
                 <p className="text-[11px] mt-0.5" style={{ color: 'var(--muted)' }}>
-                  长按运行、松开即停（心跳超时 450 ms）。电流受板卡读回和协议共同限制。速度限流最高 6553.5 A，位置最高 409.5 A，两者按 0.1 A 向下量化。直接电流 −327.684 至 +327.674 A，分辨率 0.01 A。
-                </p>
-                <p className="text-[11px] mt-1" style={{ color: 'var(--muted)' }}>
-                  仅制动器扫点时，实测相电流达到扫描设定上限的 95% 会结束该方向采样。板卡相电流上限保持不变。
+                  点动时按住运行，松开即停。
                 </p>
               </div>
               <span
@@ -627,7 +624,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                 ['固件版本', state.firmware ? `v${state.firmware}` : '未连接'],
                 ['能力掩码 / 周期', `0x${state.modeMask.toString(16).toUpperCase().padStart(2, '0')} · ${state.periodMs} ms`],
                 ['堵转扭矩闭环', state.supportsStall ? '支持 (v2.4.0+)' : '未启用'],
-                ['当前运行前馈表', params ? `${params.feedforward.length} 点 · Flash 副本无法单独读回` : '—']
+                ['当前运行前馈表', params ? `${params.feedforward.length} 点` : '—']
               ].map(([k, v]) => (
                 <div key={k} className="p-2.5 rounded-md hairline" style={{ background: 'var(--surface-2)' }}>
                   <div className="text-[11px]" style={{ color: 'var(--muted)' }}>{k}</div>
@@ -646,7 +643,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-[13.5px] font-semibold">硬件安全联锁与保护阈值</h3>
-              <p className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>临时应用到 RAM，重启后恢复上电默认值</p>
+              <p className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>临时应用至 RAM</p>
             </div>
             {hasChanges&&<button className="studio-btn px-2 py-1" disabled={safetyLocked} onClick={()=>setEdits(undefined)}>恢复读值</button>}
             <button onClick={() => onSaveSafety(patch)} disabled={safetyLocked || !hasChanges}
@@ -669,7 +666,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
               const on = mask !== undefined && (mask & b.bit) !== 0;
               return (
                 <button
-                  key={b.bit}
+                  key={b.bit} title={b.desc}
                   disabled={safetyLocked}
                   aria-pressed={mask === undefined ? undefined : on}
                   onClick={() => { if (mask !== undefined) editSafety('protectMask', (mask ^ b.bit) >>> 0); }}
@@ -685,7 +682,6 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                       {mask === undefined ? '—' : on ? 'ON' : 'OFF'}
                     </span>
                   </div>
-                  <div className="text-[11px] mt-1" style={{ color: 'var(--muted)' }}>{b.desc}</div>
                 </button>
               );
             })}
@@ -710,7 +706,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
             <div>
               <span className="font-medium">DYN-200 扭矩方向</span>
               <span className="ml-2 text-[11px]" style={{ color: 'var(--muted)' }}>
-                点击临时应用后生效。堵转前核对正电流对应正扭矩。
+                堵转前核对正电流对应正扭矩。
               </span>
             </div>
             <div className="inline-flex rounded-md p-0.5 hairline" style={{ background: 'var(--surface-2)' }}>

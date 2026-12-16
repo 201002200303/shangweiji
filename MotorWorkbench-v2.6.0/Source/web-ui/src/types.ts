@@ -63,6 +63,80 @@ export interface CalibrationFit {
   conditions?: string;
 }
 
+export interface StopConditions {
+  slipRpm?: number;
+  slipDeg?: number;
+  tripNm?: number;
+  stopCurrentRatio?: number;
+}
+
+export interface SampleWindow extends StopConditions {
+  settleMs?: number;
+  sampleMs?: number;
+  minSamples?: number;
+}
+
+interface BrakeWindow extends SampleWindow {
+  maxGapMs?: number;
+  speedTolerancePct?: number;
+}
+
+export interface ScanOptions extends BrakeWindow {
+  pointTimeoutMs?: number;
+  overshootPct?: number;
+}
+
+export interface VerificationOptions extends BrakeWindow {
+  toleranceNm?: number;
+  tolerancePct?: number;
+  timeoutS?: number;
+}
+
+export interface Out1Options {
+  out1StableMs?: number;
+  out1ToleranceMv?: number;
+  out1TimeoutS?: number;
+  out1MaxAgeMs?: number;
+}
+
+export interface LockOptions {
+  lockTimeoutS?: number;
+  lockSpeedTolerancePct?: number;
+  lockStableMs?: number;
+  lockAverageMs?: number;
+  lockMaxGapMs?: number;
+  lockMinRpm?: number;
+  lockMinimumS?: number;
+  lockToleranceNm?: number;
+  lockTolerancePct?: number;
+}
+
+export interface CalibrationBoard extends Pick<AppState,'connectionId'|'bootId'> {
+  dynSign: number;
+  dynDecimals: number;
+  speedRpm: number;
+  currentA: number;
+}
+export interface ScanRequest extends CalibrationBoard, ScanOptions {
+  maxTorqueNm: number;
+  maxMv: number;
+  stepMv: number;
+  bidirectional: boolean;
+}
+export interface VerifyRequest extends CalibrationBoard, VerificationOptions {
+  targetNm: number;
+  threeLoads: boolean;
+  lowNm: number;
+  middleNm: number;
+}
+export interface AxisRequest extends SampleWindow, Out1Options, Pick<AppState,'connectionId'|'bootId'> {
+  identify: 'motor'|'dynamic';
+  fixtureKey: string;
+  maxA: number;
+  volts: number;
+  slew: number;
+}
+
 export interface CalVerifyResult {
   timeoutS?:number;
   status?:string;
@@ -88,6 +162,13 @@ export interface StopOutcome {
   stopResult: 'NotStarted' | 'Confirmed' | 'Unconfirmed';
   stopConfirmed: boolean;
   stopMessage: string;
+}
+
+export interface AgentGrant {
+  maxTorqueNm?: number;
+  maxCurrentA?: number;
+  maxVoltageV?: number;
+  ttlMinutes?: number;
 }
 
 export interface AppState extends StopOutcome {
@@ -117,7 +198,7 @@ export interface AppState extends StopOutcome {
   lastError: string;
   motionBlock?: string;
   archivePath?: string;
-  envelope?: {maxTorqueNm:number;maxCurrentA:number;maxVoltageV:number;expiresUtc:string}|null;
+  envelope?: {maxTorqueNm:number|null;maxCurrentA:number|null;maxVoltageV:number|null;expiresUtc:string|null}|null;
   analysisStatus?: string;
   hasReport?: boolean;
   runId?: string;
@@ -262,7 +343,7 @@ export type WaveShape = 'const' | 'ramp' | 'quarter_sine' | 'sine' | 'triangle' 
 export type MotorMode = 'speed' | 'position' | 'current' | 'mit' | 'torque' | 'rest';
 export type BrakeMode = 'off' | 'lock_nm' | 'closed_nm' | 'direct_v';
 
-export const LOCK_LOAD_DEFAULTS = { lockSpeedRpm: 20, lockCurrentA: 1.5, lockTimeoutS: 5, lockSpeedTolerancePct:10 };
+export const LOCK_LOAD_DEFAULTS = { lockSpeedRpm: 20, lockCurrentA: 1.5 };
 
 export const TIME_UNIT_LABELS: Record<TimeUnit, string> = {
   ms: '毫秒',
@@ -292,7 +373,7 @@ export function formatDuration(value: number, unit: TimeUnit): string {
   return `${value} ${TIME_UNIT_LABELS[unit]}`;
 }
 
-export interface TrialStep {
+export interface TrialStep extends StopConditions, LockOptions, Out1Options {
   id: string;
   name: string;
   enabled: boolean;
@@ -301,11 +382,17 @@ export interface TrialStep {
   durationUnit: TimeUnit;
   motorSlots?:Partial<Record<MotorMode,Partial<TrialStep>>>;
   brakeSlots?:Partial<Record<BrakeMode,Partial<TrialStep>>>;
-  stallServo?:'position'|'current';
+  stallServo?: 'auto'|'position'|'current';
+  sensitivity?: 'smooth'|'balanced'|'fast';
+  frictionA?: number;
+  servoResolutionNm?: number;
+  preLockS?: number;
+  holdConfirmS?: number;
+  stallOut1?: Out1Options;
+  waitForOut1?: boolean;
   servoKt?:number;
   servoSlew?:number;
-  servoSlipRpm?:number;
-  servoTripNm?:number;
+
   // 电机控制
   motorMode: MotorMode;
   motorShape: WaveShape;
@@ -328,8 +415,6 @@ export interface TrialStep {
   brakeDuty: number;
   lockSpeedRpm?: number;
   lockCurrentA?: number;
-  lockTimeoutS?: number;
-  lockSpeedTolerancePct?: number;
   // 堵转
   stallLockV: number;
   stallMaxCurrentA: number;
@@ -339,7 +424,7 @@ export interface TrialStep {
   stallAmpNm: number;
   stallFreqHz: number;
   stallDuty: number;
-  // 正弦堵转（抱闸稳压 -> 慢斜坡寻峰电流 -> 锁流纯正弦电流）
+  // 正弦堵转
   sineStallPeakNm?: number;
   sineStallPeriodS?: number;
   sineStallRampAps?: number;
@@ -412,6 +497,8 @@ export function makeStep(partial?: Partial<TrialStep>): TrialStep {
     brakeFreqHz: 0.5,
     brakeDuty: 0.5,
     ...LOCK_LOAD_DEFAULTS,
+    stallServo: 'auto',
+    sensitivity: 'balanced',
     stallLockV: 6.0,
     stallMaxCurrentA: 1.0,
     stallShape: 'ramp',
@@ -446,7 +533,7 @@ export function makeGroup(partial?: Partial<TrialGroup>): TrialGroup {
 export const TRIAL_TEMPLATES: { name: string; desc: string; groups: () => TrialGroup[] }[] = [
   {
     name: '正弦堵转 50 N·m × 10 循环 (周期 10s)',
-    desc: '10 V 抱闸，双向寻峰至 50 N·m，按实测加载与卸载曲线跟踪 10 个正弦周期',
+    desc: '10 V 抱闸，目标峰值 50 N·m，共 10 个正弦周期',
     groups: () => [
       makeGroup({
         name: '正弦堵转试验',
@@ -469,7 +556,7 @@ export const TRIAL_TEMPLATES: { name: string; desc: string; groups: () => TrialG
   },
   {
     name: '堵转斜坡验证 (0→2→1 N·m)',
-    desc: '抱死制动器 6 V，自适应 Kt 闭环平滑升矩、降矩与恒矩保持',
+    desc: '抱死制动器 6 V，斜坡升降与恒矩保持',
     groups: () => [
       makeGroup({
         name: '堵转组合',
@@ -536,8 +623,36 @@ export const TRIAL_TEMPLATES: { name: string; desc: string; groups: () => TrialG
   }
 ];
 
-function wireStep(step:TrialStep){
-  const {motorSlots,brakeSlots,...settings}=step;
+// Import older composer drafts once, so clearing a renamed limit cannot revive its old alias.
+export function restoreStep(saved:TrialStep & {servoSlipRpm?:number;servoTripNm?:number}):TrialStep {
+  const {servoSlipRpm,servoTripNm,...step}=saved;
+  return {...step,stallServo:step.stallServo??'auto',sensitivity:step.sensitivity??'balanced',
+    slipRpm:step.slipRpm??servoSlipRpm,tripNm:step.tripNm??servoTripNm};
+}
+
+function wireStep(step:TrialStep) {
+  const {motorSlots,brakeSlots,stallOut1,waitForOut1,
+    out1StableMs,out1ToleranceMv,out1TimeoutS,out1MaxAgeMs,
+    lockStableMs,lockAverageMs,lockMaxGapMs,lockMinimumS,lockMinRpm,
+    lockToleranceNm,lockTolerancePct,lockSpeedTolerancePct,lockTimeoutS,
+    stallServo,sensitivity,servoKt,servoSlew,frictionA,servoResolutionNm,
+    slipRpm,slipDeg,tripNm,stopCurrentRatio,preLockS,holdConfirmS,...settings}=step;
+  if (step.mode !== 'dual') {
+    // Current stall uses lockStableMs as an alias. Keep the two windows independent.
+    const current=stallServo!=='position';
+    const sinePosition=step.mode==='sine_stall' && stallServo!=='current';
+    return {...settings,stallServo,slipRpm,slipDeg,tripNm,stopCurrentRatio,
+      ...(current ? {sensitivity,servoKt,servoSlew,frictionA,...stallOut1} : {}),
+      ...(stallServo==='auto' ? {servoResolutionNm} : {}),
+      ...(sinePosition ? {preLockS,holdConfirmS} : {})};
+  }
+  if (step.motorMode==='rest')return settings;
+  const out1={out1StableMs,out1ToleranceMv,out1TimeoutS,out1MaxAgeMs};
+  if (step.brakeMode==='lock_nm')return {...settings,...out1,
+    lockStableMs,lockAverageMs,lockMaxGapMs,lockMinimumS,lockMinRpm,
+    lockToleranceNm,lockTolerancePct,lockSpeedTolerancePct,lockTimeoutS};
+  if (step.brakeMode==='direct_v' && step.brakeShape==='const')
+    return {...settings,waitForOut1:!!waitForOut1,...(waitForOut1?out1:{})};
   return settings;
 }
 export function serializeGroupsForRun(groups: TrialGroup[], onlyChecked: boolean) {

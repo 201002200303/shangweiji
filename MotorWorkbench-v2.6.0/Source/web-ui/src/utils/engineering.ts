@@ -1,7 +1,9 @@
 import type {TrialStep,BoardParams, MotorMode,BrakeMode,FeedforwardPt} from '../types';
 
 const motorKeys=['motorStart','motorEnd','motorAmp','motorShape','motorDuty','motorFreqHz','motorSpeedLimitRpm','motorCurrentA','mitKp','mitKd'] as const;
-const brakeKeys=['brakeStart','brakeEnd','brakeAmp','brakeShape','brakeFreqHz','brakeDuty','lockCurrentA','lockSpeedRpm','lockTimeoutS','lockSpeedTolerancePct'] as const;
+const brakeKeys=['brakeStart','brakeEnd','brakeAmp','brakeShape','brakeFreqHz','brakeDuty','lockCurrentA','lockSpeedRpm',
+  'lockTimeoutS','lockSpeedTolerancePct','lockStableMs','lockToleranceNm','lockTolerancePct','lockAverageMs','lockMaxGapMs',
+  'lockMinRpm','lockMinimumS','waitForOut1','out1StableMs','out1ToleranceMv','out1TimeoutS','out1MaxAgeMs'] as const;
 const pick=(s:TrialStep,keys:readonly (keyof TrialStep)[])=>Object.fromEntries(keys.map(k=>[k,s[k]]));
 export function changeMotor(s:TrialStep,mode:MotorMode):Partial<TrialStep> {
   if(mode===s.motorMode)return {};
@@ -13,8 +15,9 @@ export function changeMotor(s:TrialStep,mode:MotorMode):Partial<TrialStep> {
 export function changeBrake(s:TrialStep,mode:BrakeMode):Partial<TrialStep> {
   if(mode===s.brakeMode)return {};
   const brakeSlots={...s.brakeSlots,[s.brakeMode]:pick(s,brakeKeys)};
-  return {brakeStart:mode==='lock_nm'?1:0,brakeEnd:0,brakeAmp:0,brakeShape:'const',brakeFreqHz:.5,
-    brakeDuty:.5,lockSpeedRpm:20,lockCurrentA:1.5,lockTimeoutS:5,lockSpeedTolerancePct:10,...brakeSlots[mode],brakeSlots,brakeMode:mode};
+  const cleared=Object.fromEntries(brakeKeys.map(key=>[key,undefined]));
+  return {...cleared,brakeStart:mode==='lock_nm'?1:0,brakeEnd:0,brakeAmp:0,brakeShape:'const',brakeFreqHz:.5,
+    brakeDuty:.5,lockSpeedRpm:s.lockSpeedRpm,lockCurrentA:s.lockCurrentA,...brakeSlots[mode],brakeSlots,brakeMode:mode};
 }
 export function slopeAt(table:FeedforwardPt[],nm:number) {
   if(table.length<2)return 0;
@@ -41,10 +44,11 @@ const names={current:'相电流',position:'相对位置',speed:'速度',mit:'MIT
 export function advice(s:TrialStep,kt?:number|null){
   const notes:string[]=[];
   const seek=s.mode==='dual'&&s.brakeMode==='lock_nm'&&s.motorMode!=='rest';
-  const prepare=seek?'寻压 '+s.brakeStart+' N·m · '+s.lockCurrentA+' A':s.mode==='dual'?'无需寻压':'抱闸 '+s.stallLockV+' V';
+  const wait=s.mode==='dual'&&s.motorMode!=='rest'&&s.brakeMode==='direct_v'&&s.brakeShape==='const'&&s.waitForOut1;
+  const prepare=seek?'寻压 '+s.brakeStart+' N·m · '+s.lockCurrentA+' A':wait?'等待 OUT1 稳定':s.mode==='dual'?'无需寻压':'抱闸 '+s.stallLockV+' V';
   const brake={off:'制动关闭',lock_nm:'保持寻得电压',closed_nm:'持续扭矩闭环',direct_v:'直接电压'}[s.brakeMode];
-  const run=s.mode==='stall'?(s.stallServo==='current'?'电流前馈 + 扭矩反馈':'板端位置跟踪'):s.mode==='sine_stall'?'双向辨识 + 位置跟踪':
-    s.motorMode==='rest'?'电机与制动均关闭':names[s.motorMode]+' · '+brake;
+  const path={auto:'自动选择控制路径',current:'电流主导',position:'位置级联'}[s.stallServo??'auto'];
+  const run=s.mode!=='dual'?path:s.motorMode==='rest'?'电机与制动均关闭':names[s.motorMode]+' · '+brake;
   let match:number|undefined;
   if(s.mode==='dual'){
     if(s.motorMode==='position'&&s.motorShape==='sine'){

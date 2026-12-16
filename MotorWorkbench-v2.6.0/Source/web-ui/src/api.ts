@@ -1,5 +1,5 @@
 import {
-  AppState, BenchPreset, CurveSource, BoardIdentity, BoardParams, GlobalPlanConfig, SafetyParamsPatch, Sample,
+  AgentGrant, AppState, AxisRequest, CalVerifyResult, ScanRequest, VerifyRequest, BenchPreset, CurveSource, BoardIdentity, BoardParams, GlobalPlanConfig, SafetyParamsPatch, Sample,
   serializePlanPayload, StopOutcome, TrialGroup, TrialPlanPreview
 } from './types';
 
@@ -20,6 +20,8 @@ export const api = {
     req<{connectionId:number; review:{allowed:boolean; errors:string[]; details:string[]}}>('/api/plan/limits', {
       method:'POST', body:JSON.stringify(serializePlanPayload(groups, globalPlan, onlyChecked))
     }),
+  grant: (settings:AgentGrant|{revoke:true}) =>
+    req<{ok:boolean;envelope:AppState['envelope']}>('/api/experiments/grant',{method:'POST',body:JSON.stringify(settings)}),
   getState: () => req<AppState>('/api/state'),
   getPrefs: () => req<{ ok: boolean; prefs: Record<string, any> }>('/api/prefs'),
   setPrefs: (prefs: Record<string, any>) =>
@@ -59,11 +61,13 @@ export const api = {
     req<{ ok: boolean; activePreset: string; preset: BenchPreset }>('/api/presets/apply', { method: 'POST', body: JSON.stringify({ name }) }),
   deletePreset: (name: string) =>
     req<{ ok: boolean; presets: BenchPreset[]; activePreset: string }>('/api/presets', { method: 'DELETE', body:JSON.stringify({ name }) }),
-  startCalibration: (cfg: Record<string, unknown>) =>
+  startCalibration: (cfg: ScanRequest) =>
     req<{ ok: boolean }>('/api/calibrate/start', { method: 'POST', body: JSON.stringify(cfg) }),
   stopCalibration: () => req<StopOutcome & { ok: boolean }>('/api/calibrate/stop', { method: 'POST', body: '{}' }),
-  verifyCalibration: (targetNm: number, currentA: number, speedRpm: number, sensor: Record<string, unknown>) =>
-    req<{ ok: boolean; verify: any }>('/api/calibrate/verify', { method: 'POST', body: JSON.stringify({ ...sensor, targetNm, currentA, speedRpm }) }),
+  verifyCalibration: (cfg: VerifyRequest) =>
+    req<{ ok: boolean; verify: CalVerifyResult }>('/api/calibrate/verify', { method: 'POST', body: JSON.stringify(cfg) }),
+  identifyAxis: (cfg: AxisRequest) =>
+    req('/api/calibrate/verify', { method: 'POST', body: JSON.stringify(cfg) }),
   previewTrialGroups: (groups: TrialGroup[], globalPlan: GlobalPlanConfig, focusGroupId: string | undefined, signal: AbortSignal) =>
     req<TrialPlanPreview>('/api/plan/preview', {
       method: 'POST', body: JSON.stringify(serializePlanPayload(groups, globalPlan, true, focusGroupId)), signal

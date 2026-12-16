@@ -9,9 +9,9 @@ async function load(name) {
   return import('data:text/javascript;base64,'+Buffer.from(compiled.outputText).toString('base64'));
 }
 const {selectedCurve,presetPatch,currentCheck,ffKey,flashError,freshName,thermalSuggestions}=await load('utils/bench');
-const {makeStep,makeGroup}=await load('types');
+const {makeStep,makeGroup,restoreStep,serializeGroupsForRun}=await load('types');
 const {scopeData,lastMeasuredIndex}=await load('utils/scopeData');
-const {filterModels,familyOf,productName}=await load('utils/catalog');
+const {filterModels,familyOf,productName,fixtureOptions}=await load('utils/catalog');
 const products=JSON.parse(readFileSync(new URL('../../Profiles/joint-modules.json',import.meta.url),'utf8'))
   .filter(p=>p.id!=='custom').map(p=>({kind:'module',...p}));
 test('full catalog retains distinct base models, installation options and discontinued products',()=>{
@@ -168,9 +168,58 @@ test('nominal CSV separates gearbox specifications from measurements and validat
  assert.throws(()=>productsCsv('id,gearRatio\nbox,x'),/数值/);
 });
 test('draft storage does not serialize inactive motor or brake slots into commands',async()=>{
- const {serializeGroupsForRun}=await load('types');
  const s=makeStep({motorSlots:{current:{motorStart:7}},brakeSlots:{off:{brakeStart:9}}});
  const emitted=serializeGroupsForRun([makeGroup({steps:[s]})],true)[0].steps[0];
  assert.equal('motorSlots' in emitted,false);assert.equal('brakeSlots' in emitted,false);
  assert.equal(emitted.motorSpeedLimitRpm,60);
+});
+
+test('fixture options expose the full catalog, ratio and distinct local gearbox IDs',()=>{
+  const boxes=['gear-a','gear-b'].map(id=>({id,model:'G',kind:'gearbox',gearRatio:12.5}));
+  const rows=fixtureOptions([...products,...boxes,{id:'custom'}]);
+  assert.equal(rows.filter(o=>o.kind!=='gearbox').length,68);
+  assert.match(rows.find(o=>o.value==='ec-a5016-p2-17h-c').detail,/二代行星.*17:1/);
+  assert.deepEqual(rows.slice(-2).map(o=>o.label),['G · gear-a','G · gear-b']);
+  assert.match(rows.at(-1).detail,/12.5:1/);
+});
+
+const wire=s=>JSON.parse(JSON.stringify(serializeGroupsForRun([makeGroup({steps:[s]})],true)[0].steps[0]));
+test('stall limits are optional and clearing a migrated value removes it from the request',()=>{
+  const s=makeStep({mode:'stall'});
+  assert.equal(wire(s).stallServo,'auto');
+  assert.equal(wire(s).sensitivity,'balanced');
+  for(const key of ['slipRpm','slipDeg','tripNm','stopCurrentRatio'])assert.ok(!(key in wire(s)));
+  const old=restoreStep({...s,servoSlipRpm:6,servoTripNm:9});
+  assert.equal(wire(old).slipRpm,6);
+  const cleared=wire({...old,slipRpm:undefined,tripNm:0});
+  assert.equal(cleared.tripNm,0);
+  for(const key of ['slipRpm','servoSlipRpm','servoTripNm'])assert.ok(!(key in cleared));
+});
+test('sine stall sends only applicable windows and keeps the current path independent of seek values',()=>{
+  const s=makeStep({mode:'sine_stall',sensitivity:'smooth',servoResolutionNm:0,servoKt:1.2,frictionA:0,
+    servoSlew:4,preLockS:0,holdConfirmS:.3,slipDeg:2,stopCurrentRatio:.82,lockStableMs:540,out1StableMs:80});
+  const auto=wire(s);
+  for(const key of ['servoResolutionNm','servoKt','frictionA','servoSlew','slipDeg','stopCurrentRatio','preLockS','holdConfirmS','sensitivity'])
+    assert.equal(auto[key],s[key]);
+  assert.ok(!('lockStableMs' in auto)&&!('out1StableMs' in auto));
+  const current=wire({...s,stallServo:'current',stallOut1:{out1StableMs:0}});
+  assert.equal(current.out1StableMs,0);
+  assert.ok(!('preLockS' in current)&&!('stallOut1' in current));
+  assert.ok(!('servoSlew' in wire({...s,stallServo:'position'})));
+});
+test('OUT1 waits follow fixed voltage only and do not bleed across brake modes',()=>{
+  const fixed=makeStep({brakeMode:'direct_v',brakeShape:'const',waitForOut1:true,out1ToleranceMv:45,out1TimeoutS:0});
+  assert.equal(wire(fixed).waitForOut1,true);
+  assert.equal(wire(fixed).out1TimeoutS,0);
+  for(const patch of [{brakeShape:'sine'},{motorMode:'rest'},{waitForOut1:false}]){
+    const output=wire({...fixed,...patch});
+    assert.ok(!output.waitForOut1&&!('out1ToleranceMv' in output));
+  }
+  const lock={...fixed,...changeBrake(fixed,'lock_nm'),lockStableMs:350,lockToleranceNm:.09,lockTimeoutS:0};
+  assert.ok(!('out1ToleranceMv' in wire(lock)));
+  assert.equal(wire(lock).lockTimeoutS,0);
+  const restored={...lock,...changeBrake(lock,'direct_v')};
+  assert.equal(wire(restored).out1ToleranceMv,45);
+  assert.ok(!('lockStableMs' in wire(restored)));
+  assert.equal(wire({...restored,...changeBrake(restored,'lock_nm')}).lockToleranceNm,.09);
 });

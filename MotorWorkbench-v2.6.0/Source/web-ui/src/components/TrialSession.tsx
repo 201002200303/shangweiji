@@ -1,7 +1,7 @@
 import {useState,useEffect,useRef,useLayoutEffect} from 'react';
 import {api} from '../api';
 import {workspace} from '../utils/workspace';
-import {defaultGlobalPlan,TRIAL_TEMPLATES,type TrialGroup,type GlobalPlanConfig,type Sample,type BoardIdentity} from '../types';
+import {defaultGlobalPlan,restoreStep,TRIAL_TEMPLATES,type TrialGroup,type GlobalPlanConfig,type Sample,type BoardIdentity} from '../types';
 import type {ScopePrefs} from './UPlotOscilloscope';
 import {TrialWorkspace} from './TrialWorkspace';
 import type {Session} from './session';
@@ -25,7 +25,7 @@ function Composer({session,samples,dark,scopePrefs,setScopePrefs,handleStopRun,c
   const c=bench?.context;
   const mounted=c&&(c.fixtureId||c.moduleId!=='custom'||c.moduleName||c.sensorName||c.brakeName||c.dutId||c.customRatio||c.customKtNmPerA||c.customRated||c.sensorRangeNm||c.brakeRatedNm||c.mode!=='direct');
   const [stored]=useState(()=>workspace.get<{groups:TrialGroup[];globalPlan:GlobalPlanConfig;chosen:string}|null>(draftKey,null));
-  const [groups, setGroupsState] = useState<TrialGroup[]>(() => stored?.groups||TRIAL_TEMPLATES[0].groups());
+  const [groups, setGroupsState] = useState<TrialGroup[]>(() => stored?.groups.map(g=>({...g,steps:g.steps.map(restoreStep)}))??TRIAL_TEMPLATES[0].groups());
   const [globalPlan, setGlobalPlan] = useState<GlobalPlanConfig>(() => stored?.globalPlan||defaultGlobalPlan());
 
   const [undoStack,setUndoStack]=useState<TrialGroup[][]>([]);

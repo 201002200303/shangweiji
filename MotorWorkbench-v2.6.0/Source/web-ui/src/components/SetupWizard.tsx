@@ -10,7 +10,7 @@ import {useCalibrationDraft,type CalibrationDraft} from './useCalibrationDraft';
 import type {Session,WizardMode} from './session';
 
 type Props={session:Session;bench:Bench;mode:WizardMode;dark:boolean;exit:()=>void};
-const steps=['装了什么？','校准与验证','命名、保存并同步板卡'];
+const steps=['装夹选型','校准与验证','保存方案'];
 
 export function SetupWizard({session,bench,mode,dark,exit}:Props) {
   const [step,go]=useState<1|2|3>(mode.start);
@@ -100,16 +100,16 @@ function CalibrationSteps({session,bench,dark,step,go,exit}:Omit<Props,'mode'>&{
       <section className="mw-panel bench-panel">
         <label>方案名称<input value={name} onChange={e=>rename(e.target.value)} disabled={busy}/></label>
         {duplicate&&<p role="alert">已有同名方案，请换一个名称。</p>}
-        {local&&name.trim().toLowerCase()===local.name.toLowerCase()&&<p>将更新当前方案，原版本可在方案管理中恢复。</p>}
+        {local&&name.trim().toLowerCase()===local.name.toLowerCase()&&<p>将更新当前方案。</p>}
         <label>备注（可选）<input value={note} onChange={e=>annotate(e.target.value)} disabled={busy}/></label>
         <dl className="scheme-summary">
           <dt>物理装夹</dt><dd>{label(bench)} · {bench.context.sensorName||'扭矩传感器'} · {bench.context.brakeName||'磁粉制动器'}</dd>
           <dt>有效 Kt</dt><dd>{kt==null?'尚未确定':num(kt)+' N·m/A'}</dd>
           <dt>制动曲线</dt><dd>{curve?.length||0} 点 · {sources[source]} {fit?.virtual&&' · 虚拟扫描，仅供演练'}</dd>
         </dl>
-        {unavailable&&<p role="alert">所选曲线不可用，请返回上一步选择来源或「暂不标定」。</p>}
-        <label><input type="checkbox" checked={sync} disabled={busy} onChange={e=>toggle(e.target.checked)}/> 保存后立即应用到板卡 RAM（本次通电生效，不写 Flash）</label>
-        <p>{!sync?'只保存至本机。':!curve?.length?'没有制动曲线，将保留板卡原值。':!params?'当前未读取板卡，将先保存在本机，连接后可从顶栏同步。':'仅应用制动曲线。相电流与 OUT1 上限可在顶栏另行核对。'}</p>
+        {unavailable&&<p role="alert">曲线不可用，请重新选择来源。</p>}
+        <label><input type="checkbox" checked={sync} disabled={busy} onChange={e=>toggle(e.target.checked)}/> 保存后将制动曲线同步至 RAM</label>
+        {sync&&(!curve?.length||!params)&&<p>{!curve?.length?'无曲线，保留板卡原值。':'未读板卡，仅保存到本机。'}</p>}
       </section>
       <div className="setup-actions">
         <button disabled={busy} onClick={()=>go(2)}>← 上一步</button>
@@ -120,12 +120,12 @@ function CalibrationSteps({session,bench,dark,step,go,exit}:Omit<Props,'mode'>&{
   return <>
     <div className="mw-cards">{cards.map(([id,title,status])=>
       <button key={id} aria-pressed={kind===id} onClick={()=>select(id)} disabled={busy}><b>{title}</b><span>{status}</span></button>)}</div>
-    {!params&&<p className="mw-advice">{session.error||'从顶栏连接板卡后可操作。也可以跳过校准，先保存方案。'}</p>}
+    {!params&&<p className="mw-advice">{session.error||'连接板卡后可校准。'}</p>}
     {kind==='brake'?<BrakeCalibration session={{...session,busy}} data={data} dark={dark} run={run}/>:
       <AxisIdentification session={{...session,busy}} kind={kind} records={records} run={run}/>}
     <div className="setup-actions">
       <button disabled={busy} onClick={()=>go(1)}>← 上一步</button>
-      <p>分项校准均可跳过，直接进入下一步。</p>
+      <p>可跳过校准。</p>
       <button className="studio-btn-primary" disabled={busy} onClick={()=>go(3)}>下一步：保存并启用 →</button>
     </div>
   </>;

@@ -1,3 +1,4 @@
+import {BrakeOptions,StallOptions} from './TrialOptions';
 import type {Bench} from './Bench';
 import {changeMotor,changeBrake,advice} from '../utils/engineering';
 import {TraceViewer} from './TraceViewer';
@@ -129,7 +130,7 @@ function MotorProtocolFields({step,change}:{step:TrialStep;change:(patch:Partial
       </Field>
       {input('mit','mitKp','MIT Kp')}{input('mit','mitKd','MIT Kd')}
     </div>
-    <p className="text-[11px] text-[var(--muted)]">仅对应模式或波形生效。{step.motorMode==='mit'?'MIT 帧无相电流限幅字段。':''}</p>
+    {step.motorMode==='mit'&&<p className="text-[11px] text-[var(--muted)]">MIT 帧无相电流限幅字段。</p>}
   </>;
 }
 
@@ -323,7 +324,7 @@ export const TrialWorkspace: React.FC<Props> = ({
   return (
     <div className="flex flex-col h-full min-h-0">
       {onSetup&&!scopeFullscreen&&<div className="setup-banner">
-        <span>尚未选定装夹方案 · 首次使用请点击「新建装夹」完成引导配置</span>
+        <span>尚未选定装夹方案</span>
         <button className="studio-btn-primary px-3 py-2" disabled={setupBusy} onClick={onSetup}>+ 新建装夹</button>
       </div>}
       <div
@@ -672,7 +673,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                       {isGroupTruncated(selectedGroup) && (
                         <div className="p-2.5 rounded-md hairline space-y-2 text-[11px] text-amber-600 dark:text-amber-300" style={{ background: 'rgba(245,158,11,0.08)', borderColor: 'rgba(245,158,11,0.35)' }}>
                           <div>
-                            提示：组内已勾选段总长 <strong>{groupStepsSeconds(selectedGroup).toFixed(1)} 秒</strong>，当前组总时长仅设 <strong>{formatDuration(selectedGroup.repeatDurationVal, selectedGroup.repeatDurationUnit)}</strong>，运行到时将自动截断（保留为软提示，可按需运行）。
+                            已选段共 {groupStepsSeconds(selectedGroup).toFixed(1)} 秒，将在 {formatDuration(selectedGroup.repeatDurationVal, selectedGroup.repeatDurationUnit)} 截断。
                           </div>
                           <div className="flex items-center gap-1.5">
                             <button
@@ -698,9 +699,6 @@ export const TrialWorkspace: React.FC<Props> = ({
                         </div>
                       )}
 
-                      <p className="text-[11px] leading-relaxed p-2.5 rounded-md hairline" style={{ background: 'var(--surface)', color: 'var(--muted)' }}>
-                        组合内的所有勾选段按顺序执行。可将准备、耐久循环与收尾拆成多个组合；选择「无限循环」时会持续执行直到点击停止并安全归零。
-                      </p>
                     </div>
                   ) : selectedGroup && selectedStep ? (
                     <div key={selectedStep.id} className="space-y-3">
@@ -790,11 +788,9 @@ export const TrialWorkspace: React.FC<Props> = ({
                         </button>
                       </div>
 
+                      {selectedStep.mode!=='dual'&&<StallOptions step={selectedStep} change={setField} kt={bench?.transmission.effectiveKt}/>}
                       {selectedStep.mode === 'sine_stall' ? (
                         <div className="space-y-2.5 pt-2 hairline-t">
-                          <div className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                            抱闸稳压 → 双向寻峰 → 位置跟踪。<details><summary className="cursor-pointer">查看速度、相位和复用条件</summary>抱闸稳压 0.6 秒后双向寻峰。空行程按实测位移加速，接触后按局部刚度加载，再按实测加载与卸载曲线跟踪正弦扭矩。峰值、抱闸电压、有效限流或寻峰倍率改变时重新寻峰。只改周期不重寻。首周期后根据实测相位修正提前量，范围为 0 至周期的 10%，最多 160 ms。按次数执行无独立寻峰超时，制动力不足时可能持续寻找。执行速度字段为 6–80 rpm，过空程为 12–90 rpm。</details>
-                          </div>
                           <div className="grid grid-cols-2 gap-2">
                             <Field label="抱死电压" unit="V">
                               <NumericInput step={0.5} min={0} max={10} value={selectedStep.stallLockV}
@@ -809,7 +805,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <Field label="相电流上限" unit="A">
-                              <NumericInput step={1} min={0.2} max={409.5} value={selectedStep.stallMaxCurrentA}
+                              <NumericInput step={1} min={selectedStep.stallServo==='position' ? 0.1 : 0.01} max={selectedStep.stallServo==='current' ? 327.67 : 409.5} value={selectedStep.stallMaxCurrentA}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { stallMaxCurrentA: v })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
@@ -820,11 +816,11 @@ export const TrialWorkspace: React.FC<Props> = ({
                             </Field>
                           </div>
                           <div className="grid grid-cols-2 gap-2 items-end">
-                            <Field label="寻峰速度倍率" unit="×">
+                            {selectedStep.stallServo!=='current'&&<Field label="寻峰速度倍率" unit="×">
                               <NumericInput step={0.1} min={0.5} max={4} value={Number(((selectedStep.sineStallRampAps ?? 1.5) / 1.5).toPrecision(6))}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { sineStallRampAps: v * 1.5 })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
-                            </Field>
+                            </Field>}
                             <div className="h-[28px] flex items-center text-[11px] tabular" style={{ color: 'var(--muted)' }}>
                               ≈ {(toSeconds(selectedStep.durationVal, selectedStep.durationUnit) / (selectedStep.sineStallPeriodS ?? 10)).toFixed(1)} 个正弦循环
                             </div>
@@ -832,21 +828,6 @@ export const TrialWorkspace: React.FC<Props> = ({
                         </div>
                       ) : selectedStep.mode === 'stall' ? (
                         <div className="space-y-2.5 pt-2 hairline-t">
-                <Field label="堵转控制策略">
-                  <select aria-label="堵转控制策略" className="studio-input w-full p-2" value={selectedStep.stallServo||'position'}
-                    onChange={e=>setField({stallServo:e.target.value as 'current'|'position'})}>
-                    <option value="position">板端位置跟踪</option><option value="current">轴端电流前馈 + 扭矩反馈</option>
-                  </select>
-                </Field>
-                {selectedStep.stallServo==='current'?<>
-                  <button type="button" className="studio-btn p-1" disabled={!bench?.transmission.effectiveKt}
-                    onClick={()=>setField({servoKt:bench?.transmission.effectiveKt??undefined})}>从装夹填入 Kt</button>
-                  <div className="grid grid-cols-2 gap-2">{(['servoKt','servoSlew','servoSlipRpm','servoTripNm'] as const).map((k,i)=>
-                    <Field key={k} label={['轴端 Kt','电流斜率','滑移中止','过矩中止'][i]} unit={['N·m/A','A/s','rpm','N·m'][i]}>
-                      <NumericInput step={.1} value={selectedStep[k]??0} onChange={n=>setField({[k]:n})} className="studio-input w-full p-1"/>
-                    </Field>)}</div>
-                  <p>触及滑移或过矩、反馈中断时停机。控制原理见 F1。</p>
-                </>:<p>板端通过位置闭环跟踪目标扭矩。</p>}
                           <div className="grid grid-cols-2 gap-2">
                             <Field label="抱死电压" unit="V">
                               <NumericInput step={0.5} min={0} max={10} value={selectedStep.stallLockV}
@@ -854,7 +835,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
                             <Field label="相电流上限" unit="A">
-                              <NumericInput step={0.2} min={0.1} max={selectedStep.stallServo==="current"?327.67:409.5} value={selectedStep.stallMaxCurrentA}
+                              <NumericInput step={0.2} min={selectedStep.stallServo==='position' ? 0.1 : 0.01} max={selectedStep.stallServo==='current' ? 327.67 : 409.5} value={selectedStep.stallMaxCurrentA}
                                 onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { stallMaxCurrentA: v })}
                                 className="w-full h-[28px] px-2 studio-input tabular" />
                             </Field>
@@ -982,7 +963,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                             </Field>
                             {selectedStep.brakeMode === 'closed_nm' && maySlowOrReverse(selectedStep) && (
                               <p role="alert" className="rounded-md px-2 py-1.5 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300 bg-amber-500/10">
-                                当前电机模式存在过零/停转，实时扭矩闭环可能导致制动器过励磁。建议改用「目标扭矩自动定压」。
+                                过零或停转时有过励磁风险，建议自动定压。
                               </p>
                             )}
                             {selectedStep.brakeMode === 'lock_nm' && (
@@ -993,9 +974,9 @@ export const TrialWorkspace: React.FC<Props> = ({
                                     className="w-full h-[28px] px-2 studio-input tabular" />
                                 </Field>
                                 <div className="space-y-2">
-                                  <div className="grid grid-cols-3 gap-2">
+                                  <div className="grid grid-cols-2 gap-2">
                                     <Field label="寻压转速" unit="rpm">
-                                      <NumericInput step={1} min={3} max={3276.7}
+                                      <NumericInput step={1} min={-3276.7} max={3276.7}
                                         value={selectedStep.lockSpeedRpm ?? LOCK_LOAD_DEFAULTS.lockSpeedRpm}
                                         fallbackOnBlur={LOCK_LOAD_DEFAULTS.lockSpeedRpm}
                                         onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { lockSpeedRpm: v })}
@@ -1008,19 +989,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                                         onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { lockCurrentA: v })}
                                         className="min-w-0 w-full h-[28px] px-2 studio-input tabular" />
                                     </Field>
-                                    <Field label="超时" unit="s">
-                                      <NumericInput step={0.1} min={0.8}
-                                        value={selectedStep.lockTimeoutS ?? LOCK_LOAD_DEFAULTS.lockTimeoutS}
-                                        fallbackOnBlur={LOCK_LOAD_DEFAULTS.lockTimeoutS}
-                                        onChange={(v) => mutateStep(selectedGroup.id, selectedStep.id, { lockTimeoutS: v })}
-                                        className="min-w-0 w-full h-[28px] px-2 studio-input tabular" />
-                                    </Field>
                                   </div>
-                                  <Field label="寻压稳速容差 · 0 仅检查滑移" unit="%">
-                        <NumericInput min={0} max={100} step={1} value={selectedStep.lockSpeedTolerancePct??0} onChange={lockSpeedTolerancePct=>setField({lockSpeedTolerancePct})} className="studio-input w-full p-1"/>
-                      </Field>
-                      <details><summary className="cursor-pointer">查看定载判据</summary>
-                      <p className="text-[11px]" style={{color:'var(--muted)'}}>转速至少 3 rpm，扭矩误差 ≤max(0.03 N·m, 3%)。连续稳定 500 ms 后锁最近 150 ms 的平均电压。相邻同目标、转速、容差及限流可复用。全程跟踪请选择动态扭矩闭环。</p></details>
                                 </div>
                               </>
                             )}
@@ -1067,6 +1036,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                                 )}
                               </>
                             )}
+                            <BrakeOptions key={selectedStep.brakeMode} step={selectedStep} change={setField}/>
                           </div>
                         </>
                       )}

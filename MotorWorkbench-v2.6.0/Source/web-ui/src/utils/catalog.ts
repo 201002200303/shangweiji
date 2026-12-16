@@ -26,3 +26,23 @@ export function familyOf(rows:Module[],model:Module){
 export function productName(p:Module){
   return p.model + (p.catalog?.discontinued?' · 已停产':'');
 }
+
+export function fixtureOptions(modules:Module[]){
+  const products=modules.filter(p=>p.id!=='custom');
+  const names=new Set<string>(),duplicates=new Set<string>();
+  for(const p of products){
+    if(names.has(p.model))duplicates.add(p.model);
+    names.add(p.model);
+  }
+  return products.map(p=>{
+    const ratio=p.gearRatio;
+    const series=p.catalog?.series||(p.kind==='gearbox'?'齿轮箱':'模组');
+    return {
+      value:p.id,kind:p.kind,
+      label:productName(p)+(duplicates.has(p.model)?' · '+p.id:''),
+      detail:series+(ratio!=null?' · '+ratio+':1':''),
+      keywords:[p.catalog?.baseModel,p.catalog?.variant&&p.catalog.variant+'款',
+        p.catalog&&'ENCOS',ratio!=null?'减速比'+ratio+' ×'+ratio:''].join(' ')
+    };
+  });
+}

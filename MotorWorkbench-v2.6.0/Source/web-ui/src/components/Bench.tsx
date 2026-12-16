@@ -1,8 +1,9 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import type {ProductSelection, Session} from './session';
 import {req} from '../api';
 
-import {productName,type FactoryReference} from '../utils/catalog';
+import {SearchableSelect} from './SearchableSelect';
+import {fixtureOptions,type FactoryReference} from '../utils/catalog';
 
 export type Module={catalog?:FactoryReference|null;kind:string;peakTorqueNm?:number;peakCurrentA?:number;id:string;model:string;gearRatio:number|null;ratedTorqueNm:number|null;ratedCurrentA:number|null;ktNmPerA:number|null;measuredKtNmPerA:number|null;dataSource:string;measuredSource?:string;canAngleAlreadyDivided:boolean};
 type Context={
@@ -45,7 +46,7 @@ export function FixtureForm({session,bench,product,fresh,next}:{
     return ()=>{live=false};
   },[d,fresh]);
   const p=modules.find(x=>x.id===d?.moduleId),t=preview?.transmission;
-  const options=(all:boolean)=>modules.filter(x=>x.id!=='custom'&&(all||x.kind!=='gearbox')).map(x=><option key={x.id} value={x.id}>{productName(x)+(modules.some(p=>p.id!==x.id&&p.model===x.model)?' · '+x.id:'')}</option>);
+  const options=useMemo(()=>fixtureOptions(modules),[modules]);
   const number=(key:'externalRatio'|'efficiency'|'dutRatedTorqueNm'|'customRatio'|'customRated'|'customKtNmPerA'|'sensorRangeNm'|'brakeRatedNm',name:string)=>
     <label>{name}<input aria-label={name} type="number" step="any" placeholder="可留空" value={d?.[key]??''} onChange={e=>edit({...d!,[key]:e.target.value===''?null:+e.target.value})}/></label>;
 
@@ -69,8 +70,8 @@ export function FixtureForm({session,bench,product,fresh,next}:{
     <div className="setup-columns bench-panel">
       <section className="mw-panel">
         <h2>动力与传动</h2>
-      {!custom&&<label>动力模组<select aria-label="动力模组" value={d.moduleId} onChange={e=>edit({...d,moduleId:e.target.value,divided:null})}>
-        <option value="custom" disabled>请选择模组</option>{options(false)}</select></label>}
+      {!custom&&<SearchableSelect label="动力模组" value={d.moduleId}
+        options={options.filter(x=>x.kind!=='gearbox')} onSelect={moduleId=>edit({...d,moduleId,divided:null})}/>}
       {custom
         ? <div className="grid grid-cols-2 gap-2">
           <label className="col-span-2">模组型号或编号<input placeholder="可不填" value={d.moduleName??''} onChange={e=>edit({...d,moduleName:e.target.value})}/></label>
@@ -81,14 +82,13 @@ export function FixtureForm({session,bench,product,fresh,next}:{
           <summary className="cursor-pointer">模组库 · 标称 {fmt(p?.ktNmPerA??null)} N·m/A · 实测 {fmt(p?.measuredKtNmPerA??null)}</summary>
           <p className="my-2" style={{color:'var(--muted)'}}>{p?.dataSource} {p?.measuredSource}</p>
           {p?.catalog&&<p className="my-2">额定堵转 {p.ratedTorqueNm} N·m　{p.catalog.ratedRpm} rpm 转动 {p.catalog.rotationNm} N·m</p>}
-          <p>型号实测值只对应动力端，双向辨识结果可在下一步按装夹采用。</p>
         </details>}
       <label>传动方式<select aria-label="传动方式" value={d.mode} onChange={e=>edit({...d,mode:e.target.value,torqueSensorLocation:e.target.value==='direct'?'after_dut':d.torqueSensorLocation})}>
         <option value="direct">A · 模组直连传感器</option>
         <option value="series_gearbox">B · 模组串联减速箱</option></select></label>
       {d.mode!=='direct'&&<>
-        <label>外接减速箱或待测模组<select aria-label="外接减速箱" value={d.dutId} onChange={e=>edit({...d,dutId:e.target.value})}>
-          <option value="">未指定 / 自定义减速箱</option>{options(true)}</select></label>
+        <SearchableSelect label="外接减速箱或待测模组" value={d.dutId}
+          options={[{value:'',label:'未指定 / 自定义减速箱'},...options]} onSelect={dutId=>edit({...d,dutId})}/>
         {!d.dutId&&<label>减速箱型号或编号<input placeholder="可不填" value={d.gearboxName??''} onChange={e=>edit({...d,gearboxName:e.target.value})}/></label>}
         <div className="grid grid-cols-2 gap-2">
           {!d.dutId&&<>{number('externalRatio','外接减速比')}{number('dutRatedTorqueNm','待测额定 N·m')}</>}
@@ -108,7 +108,6 @@ export function FixtureForm({session,bench,product,fresh,next}:{
         <label>磁粉制动器<input placeholder="型号或编号" value={d.brakeName??''} onChange={e=>edit({...d,brakeName:e.target.value})}/></label>
         {number('brakeRatedNm','制动器额定 N·m')}
       </div>
-      <p style={{color:'var(--muted)'}}>量程与额定值用于识别装夹，保护参数由「设备与保护」管理。</p>
       {preview&&t&&<div className="rounded-lg p-3 leading-6 tabular-nums" style={{background:'var(--elevated)'}} data-bench-preview>
         待测额定 {fmt(t.effectiveRatedTorqueNm)} N·m · 总速比 {fmt(t.totalRatio)} · 角度倍率 {fmt(preview.suggested.scale)}<br/>
         传感器端 · {t.origin} · {fmt(t.effectiveKt)} N·m/A · 前馈 {fmt(preview.suggested.ff)} A/(N·m)
@@ -117,7 +116,7 @@ export function FixtureForm({session,bench,product,fresh,next}:{
       </section>
     </div>
     <div className="setup-actions">
-      <p>下一步将保存本机装夹草稿，保留原方案。不会写入板卡。</p>
+      <p>下一步仅保存本机草稿。</p>
       <button className="studio-btn-primary" disabled={saving||session.busy||!preview||(!custom&&d.moduleId==='custom')} onClick={save}>
         下一步：校准与验证 →
       </button>

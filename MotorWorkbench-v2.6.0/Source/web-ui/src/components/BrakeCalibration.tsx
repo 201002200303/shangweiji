@@ -6,6 +6,7 @@ import {num} from '../utils/engineering';
 import type {Session} from './session';
 import type {CalibrationDraft} from './useCalibrationDraft';
 import {NumericInput} from './NumericInput';
+import {AdvancedFields,scanFields,verificationFields} from './AdvancedFields';
 import {BrakeCurve} from './BrakeCurve';
 
 export const sources={scan:'本次扫描',local:'本机方案',board:'板卡运行表',empty:'暂不标定'};
@@ -13,7 +14,7 @@ type Props={session:Session;data:CalibrationDraft;dark:boolean;run:(action:()=>P
 
 export function BrakeCalibration({session,data,dark,run}:Props) {
   const {state,params,busy,commit,notify,preset}=session;
-  const {fields:f,setFields,test,setTest,sensor,editSensor,changed,curve,source,choose}=data;
+  const {fields:f,setFields,scanOptions,setScanOptions,test,setTest,sensor,editSensor,changed,curve,source,choose}=data;
   const [zeroed,setZeroed]=useState<string>();
   const board={...sensor,connectionId:state.connectionId,bootId:state.bootId};
   const ready=params&&state.connected&&!changed&&!busy;
@@ -28,12 +29,13 @@ export function BrakeCalibration({session,data,dark,run}:Props) {
   });
   const scan=()=>run(async()=>{
     const {maxTorqueNm,currentA,speedRpm,maxMv,stepMv,bidirectional}=f;
-    await api.startCalibration({...board,maxTorqueNm,currentA,speedRpm,maxMv,stepMv,bidirectional});
+    await api.startCalibration({...board,...scanOptions,maxTorqueNm,currentA,speedRpm,maxMv,stepMv,bidirectional});
     choose('scan');
     notify('已启动自动扫点');
   });
   const verify=()=>run(async()=>{
-    const {verify}=await api.verifyCalibration(f.verifyTargetNm,f.currentA,f.speedRpm,{...board,...test});
+    const {verify}=await api.verifyCalibration({...board,...test,targetNm:f.verifyTargetNm,currentA:f.currentA,speedRpm:f.speedRpm});
+    data.recordVerification(verify);
     notify(verify.passed?'板卡运行表验证通过':verify.status||'验证未通过',!verify.passed);
   });
   return <div className="setup-columns">
@@ -42,7 +44,7 @@ export function BrakeCalibration({session,data,dark,run}:Props) {
         <h2>空载调零</h2><b>{num(state.latest?.torque)} N·m</b>
         <button className="studio-btn p-2" disabled={!ready} onClick={zero}>传感器归零</button>
       </div>
-      <p>确认制动器无励磁、联轴器静止。{zeroed===JSON.stringify(board)&&'已归零。'}</p>
+      <p>制动器断励磁，联轴器静止。{zeroed===JSON.stringify(board)&&'已归零。'}</p>
       <div className="mw-row">
         <label>表头小数位 <select className="studio-input p-1" disabled={busy} value={sensor.dynDecimals}
           onChange={e=>editSensor({...sensor,dynDecimals:+e.target.value})}>
@@ -60,6 +62,7 @@ export function BrakeCalibration({session,data,dark,run}:Props) {
         {field('maxMv','电压上限 mV',500)}{field('stepMv','最大步长 mV',100)}
         <label className="self-end pb-2"><input type="checkbox" checked={f.bidirectional} onChange={e=>setFields({...f,bidirectional:e.target.checked})}/> 正反转扫点</label>
       </div>
+      <AdvancedFields fields={scanFields} values={scanOptions} change={patch=>setScanOptions({...scanOptions,...patch})}/>
       {params&&f.currentA>params.motorLimitMa/1000&&<div className="mw-advice">
         超出板卡上限 {params.motorLimitMa/1000} A。
         <button disabled={busy} className="underline" onClick={()=>commit({motorLimitMa:Math.round(f.currentA*1000)})}>临时提高至 {f.currentA} A</button>
@@ -72,10 +75,11 @@ export function BrakeCalibration({session,data,dark,run}:Props) {
       </div>
       <div className="mw-fields">
         {field('verifyTargetNm',test.threeLoads?'高载 N·m':'目标 N·m')}
-        {(['lowNm','middleNm','timeoutS'] as const).map((k,i)=>(test.threeLoads||i===2)&&<label key={k}>{['低载 N·m','中载 N·m','每档等待 s'][i]}
-          <NumericInput className="studio-input" value={test[k]} step={i===2?1:.1} onChange={n=>setTest({...test,[k]:n})}/></label>)}
+        {test.threeLoads&&(['lowNm','middleNm'] as const).map((k,i)=><label key={k}>{['低载 N·m','中载 N·m'][i]}
+          <NumericInput className="studio-input" value={test[k]} step={.1} onChange={n=>setTest({...test,[k]:n})}/></label>)}
       </div>
-      <p>按上方转速和相电流验证板卡 RAM。{mismatch&&'板卡运行表与右侧曲线不一致。'}</p>
+      <AdvancedFields fields={verificationFields} values={test} change={patch=>setTest({...test,...patch})}/>
+      {mismatch&&<p>板卡运行表与所选曲线不一致。</p>}
       <div className="mw-row">
         <button className="studio-btn p-2" disabled={!ready} onClick={verify}>稳态验证</button>
         {source==='scan'&&mismatch&&!!curve?.length&&<button disabled={!ready} className="studio-btn p-2"

@@ -66,15 +66,14 @@ export function BrakeCurve({state,dark,data}:{state:AppState;dark:boolean;data:C
       </strong>
     </div>
     <div className="curve-plot" ref={chartRef}>
-      {!last&&<p>完成扫点或选择已有曲线后，在这里查看量程。</p>}
+      {!last&&<p>暂无制动曲线</p>}
     </div>
     <div className="mw-row">
       <b>{last?'覆盖 0 – '+num(Math.max(...activeCurve.map(p=>p.t)))+' N·m':'暂无曲线'} · {activeCurve.length} 点</b>
       {fit?.virtual&&<span className="mw-advice">虚拟扫描 · 仅供演练</span>}
     </div>
     <details className="hairline-t pt-3">
-      <summary>查看原始点表与判据详情</summary>
-      <p>转速 ±10%，扭矩容差为 0.05 N·m 与目标值 4% 中的较大值。稳定 0.5 s 后独立采集 1 s，至少 10 个新样本。每档允许等待 0.5–3600 s。</p>
+      <summary>原始点表与验证结果</summary>
       {result?.levels?.map(level=><p key={level.targetNm}>{level.targetNm} N·m · {level.Status} · {level.samples} 点 · 平均误差 {num(level.avgErrorNm)} N·m</p>)}
       {fit&&<><p>扫描 Kt {num(fit.ktNmPerA)} N·m/A · {fit.reason} {fit.conditions}</p>
         {[fit.forward,fit.reverse].map((side,i)=>side&&<p key={i}>{i?'反向':'正向'} Kt {num(side.ktNmPerA)} · 空载 {num(side.idleA)} A · R² {num(side.r2)} · {side.points} 点</p>)}</>}

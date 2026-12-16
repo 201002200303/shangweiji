@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import type {BenchPreset,CurveSource} from '../types';
+import type {BenchPreset,CurveSource,ScanOptions,VerificationOptions,CalVerifyResult} from '../types';
 import {currentCheck,selectedCurve} from '../utils/bench';
 import {workspace} from '../utils/workspace';
 import type {Session} from './session';
@@ -18,7 +18,19 @@ export function useCalibrationDraft({preset,state,params}:Session, fixtureKey:st
     const {version,...saved}=prev;
     return {...defaults(preset),...(version===(preset?.updatedAt||'')?saved:{})};
   });
-  const [test,setTest]=useState(()=>workspace.get('verification:'+fixtureKey,{threeLoads:false,lowNm:.5,middleNm:1,timeoutS:15}));
+  const [scanOptions,setScanOptions]=useState(()=>workspace.get<ScanOptions>(memory+':options',{}));
+  useEffect(()=>workspace.set(memory+':options',scanOptions),[memory,scanOptions]);
+  type Test=VerificationOptions & {threeLoads:boolean;lowNm:number;middleNm:number};
+  const [test,setTest]=useState(()=>workspace.get<Test>('verification:'+fixtureKey,{threeLoads:false,lowNm:.5,middleNm:1}));
+  // The response identifies the run but does not echo every optional criterion.
+  const stampKey='verified:'+fixtureKey;
+  const [stamp,setStamp]=useState(()=>workspace.get(stampKey,{at:'',criteria:''}));
+  const criteria=JSON.stringify(test,Object.keys(test).sort());
+  function recordVerification(result:CalVerifyResult) {
+    const next={at:result.verifiedAt||'',criteria};
+    setStamp(next);
+    workspace.set(stampKey,next);
+  }
   useEffect(()=>{workspace.set(memory,{...fields,version:preset?.updatedAt||''})},[memory,preset?.updatedAt,fields]);
   useEffect(()=>{workspace.set('verification:'+fixtureKey,test)},[test,fixtureKey]);
   const [source,choose]=useState<CurveSource>(state.scanId?'scan':preset?'local':'empty');
@@ -33,11 +45,12 @@ export function useCalibrationDraft({preset,state,params}:Session, fixtureKey:st
   const curve=selectedCurve(source,state,params,preset);
   const fit=source==='scan'?state.calFit:source==='local'?preset?.calFit:null;
   const result=state.calVerify;
-  const matches=result?.timeoutS===test.timeoutS && (test.threeLoads?
+  const matches=!!result && stamp.at===result.verifiedAt && stamp.criteria===criteria && (test.threeLoads?
     result.levels?.length===3&&result.levels[0].targetNm===test.lowNm&&result.levels[1].targetNm===test.middleNm:
     result.levels?.length===1);
   const verified=matches&&!changed&&currentCheck(state,params,curve,fields.verifyTargetNm,fields.currentA,fields.speedRpm);
-  return {fields,setFields,reset:()=>setFields(defaults(preset)),test,setTest,source,choose,
+  return {fields,setFields,reset:()=>{setFields(defaults(preset));setScanOptions({})},
+    scanOptions,setScanOptions,test,setTest,recordVerification,source,choose,
     sensor,editSensor,changed,curve,fit,verified};
 }
 export type CalibrationDraft=ReturnType<typeof useCalibrationDraft>;

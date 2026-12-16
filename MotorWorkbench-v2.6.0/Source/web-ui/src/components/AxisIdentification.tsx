@@ -1,7 +1,8 @@
 import {useEffect,useState} from 'react';
 import type {Session} from './session';
-import type {AppState} from '../types';
-import {req} from '../api';
+import type {AppState,AxisRequest,SampleWindow,Out1Options} from '../types';
+import {api,req} from '../api';
+import {AdvancedFields,axisFields} from './AdvancedFields';
 import {workspace} from '../utils/workspace';
 import {num} from '../utils/engineering';
 
@@ -11,24 +12,34 @@ type RecordSet={kt?:number;stiffness?:number;clearanceDeg?:number;t50?:number;fr
 type Slot={candidate?:RecordSet;selected?:RecordSet};
 type Evidence={motor:Slot;dynamicResult:Slot;simulated:boolean};
 const axis=(body:object)=>req<{fixtureKey:string;records:Evidence}>('/api/axis',{method:'POST',body:JSON.stringify(body)});
-function SweepForm({state,disabled,fixture,kind,run}:{state:AppState;disabled:boolean;fixture:string;kind:string;run:(v:object)=>Promise<void>}){
+type SweepSettings=Pick<AxisRequest,'maxA'|'volts'|'slew'> & SampleWindow & Out1Options;
+function SweepForm({state,disabled,fixture,kind,run}:{
+  state:AppState;disabled:boolean;fixture:string;kind:AxisKind;run:(v:SweepSettings)=>Promise<void>
+}){
   const key='sweep:'+kind+fixture+state.transport;
-  const [fields,setFields]=useState(()=>workspace.get<Record<string,string>>(key,{maxA:'',volts:'',slew:'',slip:'',trip:''}));
+  const [fields,setFields]=useState(()=>{
+    const {maxA='',volts='',slew=''}=workspace.get<Record<string,string>>(key,{});
+    return {maxA,volts,slew};
+  });
+  const [options,setOptions]=useState(()=>workspace.get<SampleWindow & Out1Options>(key+':options',{}));
   const [confirm,setConfirm]=useState(false);
-  useEffect(()=>{setConfirm(false)},[state.connectionId,disabled]);
-  const names:Record<string,string>={maxA:'最大相电流 A',volts:'抱闸电压 V',slew:'电流斜率 A/s',slip:'滑移中止 rpm',trip:'过矩中止 N·m'};
+  useEffect(()=>{setConfirm(false)},[state.connectionId,state.bootId,disabled]);
+  const names={maxA:'最大相电流 A',volts:'抱闸电压 V',slew:'电流斜率 A/s'};
   return <form onSubmit={e=>{
     e.preventDefault();
     if(!confirm){setConfirm(true);return}
     setConfirm(false);
-    void run(Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,Number(v)])));
+    void run({...options,maxA:+fields.maxA,volts:+fields.volts,slew:+fields.slew});
   }}>
-    <div className="mw-fields">{Object.entries(names).map(([k,n])=><label key={k}>{n}
-      <input aria-label={n} className="studio-input" value={fields[k]} type="number" step="any" required onChange={e=>{
+    <div className="mw-fields">{(Object.keys(names) as (keyof typeof names)[]).map(k=><label key={k}>{names[k]}
+      <input aria-label={names[k]} className="studio-input" value={fields[k]} type="number" step="any" required onChange={e=>{
         const next={...fields,[k]:e.target.value};setConfirm(false);setFields(next);workspace.set(key,next)
       }}/></label>)}</div>
-    <details><summary>查看阶梯时序与中止条件</summary><p>均须为正。抱闸到位 0.3 s 后按 0 → ⅓ → ⅔ → 全幅 → 0 依次正反扫流，每档保持 0.8 s，末 0.3 s 取均值。触及滑移、过矩或反馈无效即停止。t50 含给定斜坡。</p></details>
-    {confirm&&<p className="text-amber-600">将向 {state.port} 输出双向电流 ±{fields.maxA} A 和 {fields.volts} V，请核对装夹与制动能力。</p>}
+    <AdvancedFields fields={axisFields} values={options} change={patch=>{
+      const next={...options,...patch};
+      setConfirm(false);setOptions(next);workspace.set(key+':options',next);
+    }}/>
+    {confirm&&<p className="text-amber-600">{state.port} · ±{fields.maxA} A · 抱闸 {fields.volts} V，请确认装夹。</p>}
     <button className="studio-btn py-2 px-3" disabled={disabled}>{confirm?'确认并开始双向扫流':'核对辨识参数'}</button>
     {confirm&&<button type="button" className="studio-btn px-3 py-2" onClick={()=>setConfirm(false)}>取消</button>}
   </form>
@@ -65,10 +76,9 @@ export function AxisIdentification({session,kind,records,run}:{
   return <div className="setup-columns">
     <section className="mw-panel">
       <div className="mw-row"><h2>双向阶梯辨识</h2><span className="mw-tag">{evidence?.simulated?'虚拟记录':'当前装夹'}</span></div>
-      <p>{motor?'核对抱闸能力，依次测量正反向电流与扭矩。':'记录整链刚度、空程和响应时间。无输出端角度时无法分离工装柔度。'}</p>
       <SweepForm key={kind+key+state.transport} state={state} disabled={busy||!params||!state.connected} fixture={key} kind={kind}
         run={settings=>run(async()=>{
-          await req('/api/calibrate/verify',{method:'POST',body:JSON.stringify({...settings,connectionId:state.connectionId,bootId:state.bootId,identify:kind,fixtureKey:key})});
+          await api.identifyAxis({...settings,connectionId:state.connectionId,bootId:state.bootId,identify:kind,fixtureKey:key});
           const r=await axis({});
           if(r.fixtureKey===key)update(r.records);
           notify('本次记录已保存，请核对后选择是否采用');
@@ -88,7 +98,7 @@ export function AxisIdentification({session,kind,records,run}:{
             <tbody>{result.rows.map((r,i)=><tr key={i}><td>{num(r.requested)}</td><td>{num(r.amps)}</td><td>{num(r.nm)}</td><td>{num(r.angle)}</td></tr>)}</tbody>
           </table>
         </details>
-      </>:<p>暂无候选记录。完成辨识后，可在这里核对并采用结果。</p>}
+      </>:<p>暂无辨识结果</p>}
     </section>
   </div>;
 }

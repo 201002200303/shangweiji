@@ -348,8 +348,8 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
   const errorCard=error&&<p role="alert" className="whitespace-pre-wrap break-words rounded-md border-l-2 border-orange-500 bg-orange-500/10 px-3 py-2 text-xs">{error}</p>;
   const renderedReport=history?.html ?? (state.hasReport&&report?.runKey===reportRunKey ? report?.html : undefined);
   const reportMessage=state.hasReport?'正在加载报告…':state.runId&&!state.running&&state.historyCount===0
-    ? '本次试验未记录样本，无法生成分析报告。'
-    : '分析完成后会在这里显示报告。';
+    ? '无样本，无法生成报告。'
+    : '等待分析报告';
   return <div className="h-full flex flex-col overflow-hidden text-sm" style={{userSelect:'text'}}>
     <AgentHubBar state={state} folder={folder} active={active} busy={busy} reload={load}/>
     <div className="experiment-layout">
@@ -390,7 +390,7 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
         {errorCard}
         {pkg&&<>
           <div className="space-y-2 rounded-lg hairline p-3" style={{background:'var(--surface-2)'}}>
-            <p className="text-xs leading-5" style={{color:'var(--muted)'}}>{pkg.description}</p>
+            {pkg.description&&<details className="text-xs leading-5"><summary className="cursor-pointer">试验说明</summary>{pkg.description}</details>}
             <button className={button} disabled={unavailable} onClick={()=>perform(()=>suggest())}>按当前装夹填入建议值</button>
             {canReuse&&<div className="flex flex-wrap gap-2">
               {last.runId&&<button disabled={unavailable} className={button} title={last.timestamp} onClick={prepareRepeat}>准备复测</button>}
@@ -403,7 +403,7 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
               {label(bench)}　传感器端 {bench.transmission.effectiveKt??'未知'} N·m/A
               <p>手填保留　{pkg.parameters.filter(([key])=>manual.includes(key)).map(([,title])=>title).join('、')||'无'}</p>
             </details>}
-            {bench&&importedAt!==revision&&<p className="text-xs text-orange-500">台架方案已更改。这份试验草稿保留旧参数，可重新填入建议值。</p>}
+            {bench&&importedAt!==revision&&<p className="text-xs text-orange-500">装夹已变更，草稿仍用原参数。</p>}
             {bench&&!thermal&&values.ff!=null&&
               <button className={button} disabled={unavailable} onClick={()=>perform(()=>suggest(true))}>按草稿峰值与周期重算增益</button>}
           </div>
@@ -427,7 +427,7 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
                 <span className="ml-2" style={{color:'var(--muted)'}}>{sectionSummary(s)}</span>
                 {s.serial&&!simulate&&<span className="ml-2">{state.auxEncoder?.port||values[s.serial]||'单端测角'}</span>}
               </summary>
-              {s.help&&<p className="my-2 text-xs leading-5" style={{color:'var(--muted)'}}>{s.help}</p>}
+              {s.help&&<details className="text-xs mt-2"><summary className="cursor-pointer">参数说明</summary>{s.help}</details>}
               {s.keys.includes('ff')&&Number.isFinite(demand)&&values.ff!=null&&<p className="my-2 text-xs">
                 峰值前馈 {Number((demand*Number(values.ff)).toPrecision(5))} A · 限流 {values.current} A
                 {demand*Number(values.ff)>Number(values.current)&&' · 预计触及限流'}
@@ -446,7 +446,6 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
         </>}
         {pkg?.canReanalyze&&<details className="hairline-t pt-3 text-xs space-y-3">
           <summary className="cursor-pointer font-semibold">历史 CSV 复算</summary>
-            <p style={{color:'var(--muted)'}}>按当前峰值与周期重新拟合扭矩数据。</p>
             <input type="file" aria-label="历史 CSV" accept=".csv" className="w-full" disabled={busy} onChange={e=>{
               const file=e.target.files?.[0];
               e.target.value='';
