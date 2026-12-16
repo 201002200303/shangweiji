@@ -10,7 +10,7 @@ namespace MotorWorkbench
         public double LoadTorqueNm = 0, StartTorqueNm = 5, MaxTorqueNm = 15, SlewNmPs = 1.5;
         public double TargetTempC = 95, CoilTripC = 101.5, NtcTripC = 85, AmbientC = 25, AgeMs = 250;
         public double MosLimitC = 90, MosTripC = 93;
-        public double SlipRpm = 10, SlipDeg = 0, FreezeS = 300, DerateHoldS = 10, MaxRateCPerMin = 20;
+        public double SlipRpm = 0, SlipDeg = 0, FreezeS = 300, DerateHoldS = 10, MaxRateCPerMin = 20;
         public double WindowS = 1800, SlopeLimitKPerH = 2, HoldStableS = 120;
         public double PreheatFactor = 1.15, ApproachMarginC = 12, VerifyS = 1800, SlewAps = 1;
         public double Kp = .14, Ki = .001, MaxRunS = 14400;

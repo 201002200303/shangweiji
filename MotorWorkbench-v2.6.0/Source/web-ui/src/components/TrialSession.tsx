@@ -63,7 +63,7 @@ function Composer({session,samples,dark,scopePrefs,setScopePrefs,handleStopRun,c
   const handleStartRun = async (onlyChecked: boolean, previewOnly: boolean) => {
     try {
       clearSamples();
-      await api.startRunGroups(groups,globalPlan,onlyChecked,previewOnly,fixtureKey);
+      await api.startRunGroups(groups,globalPlan,onlyChecked,previewOnly,board,fixtureKey);
     } catch (e: any) { showToast(e.message, true); }
   };
 

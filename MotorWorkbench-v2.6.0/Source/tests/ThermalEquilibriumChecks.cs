@@ -388,6 +388,9 @@ namespace MotorWorkbench
             Require(!ctrl.Update(atSpeedLimit).Finished, "default ignores position drift and allows the speed threshold");
             atSpeedLimit.TimeS = 2;
             atSpeedLimit.SpeedRpm = 10.1;
+            Require(!ctrl.Update(atSpeedLimit).Finished,"default does not force a stop above 10 rpm");
+            ctrl=new ThermalEquilibriumController(new ThermalEquilibriumSettings { SlipRpm=10 });
+            ctrl.Update(absentNtc);
             StopsAs(ctrl.Update(atSpeedLimit), "aborted_slip");
             ctrl = new ThermalEquilibriumController(new ThermalEquilibriumSettings { SlipRpm = 0, SlipDeg = 0 });
             ctrl.Update(locked);
@@ -399,11 +402,11 @@ namespace MotorWorkbench
         static void CheckPreflight()
         {
             var defaults = new ThermalEquilibriumSettings();
-            Require(defaults.NtcRole == "ignore" && defaults.SlipDeg == 0 && defaults.SlipRpm == 10 &&
+            Require(defaults.NtcRole == "ignore" && defaults.SlipDeg == 0 && defaults.SlipRpm == 0 &&
                 defaults.MosLimitC == 90 && defaults.MosTripC == 93,
-                "host defaults use optional external sensing and keep speed-slip protection");
+                "host defaults use optional external sensing and leave slip abort disabled");
             var initial = new ExperimentInput(Request(new Dictionary<string, object>()));
-            Require(initial.Text("ntcRole") == "ignore" && initial.Number("slipDeg") == 0 && initial.Number("slipRpm") == 10 &&
+            Require(initial.Text("ntcRole") == "ignore" && initial.Number("slipDeg") == 0 && initial.Number("slipRpm") == 0 &&
                 initial.Number("mosLimitC") == 90 && initial.Number("mosTripC") == 93,
                 "built-in thermal package matches the host's optional-sensor defaults");
             Require(initial.Number("approachMarginC") == defaults.ApproachMarginC &&

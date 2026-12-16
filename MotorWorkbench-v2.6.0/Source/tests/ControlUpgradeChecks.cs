@@ -26,7 +26,22 @@ namespace MotorWorkbench
                 {"slipRpm",null},{"tripNm",-1},{"slipDeg",0},{"stopCurrentRatio",null}};
             var req=new Map{{"steps",new[]{step}}};
             Func<TrialStepPlan> compile=()=>TrialPlanCompiler.Compile(req,false,fixture).Groups[0].Steps[0];
+            step["stallOptionsMode"]="stall";
+            Reject(()=>compile(),"另一模式");
+            step["stallOptionsMode"]="sine_stall";
+            step.Remove("slipRpm");
+            step["servoSlipRpm"]=13;
             var plan=compile();
+            Check(plan.Limits.slipRpm==0,"legacy ordinary slip leaked into sine");
+            step.Remove("servoSlipRpm");
+            step["slipRpm"]=null;
+            var seek=new Map{{"motorMode","current"},{"brakeMode","lock_nm"},{"brakeStart",1},{"lockCurrentA",2},{"lockSpeedRpm",1}};
+            var slow=new Map{{"steps",new[]{seek}}};
+            Check(TrialPlanCompiler.Compile(slow).Groups[0].Steps[0].AutoLoad.MinRpm==0,"default low speed");
+            seek["lockMinRpm"]=3;
+            Reject(()=>TrialPlanCompiler.Compile(slow),"lockMinRpm");
+            seek["lockMinRpm"]=0;
+            TrialPlanCompiler.Compile(slow);
             Check(plan.Servo.kt==2 && plan.Servo.frictionA==.2 && plan.ResolutionNm==.02,"fixture gain + friction");
             Check(plan.Evaluate(1,4,0).TargetTorqueNm==2 && plan.Evaluate(3,4,0).TargetTorqueNm==-2,"signed sine reference");
             step["servoResolutionNm"]=.01;
@@ -98,6 +113,8 @@ namespace MotorWorkbench
                         {"brakeStart",.2},{"waitForOut1",true},{"out1StableMs",50},{"durationS",.1}},
                     new Map{{"motorMode","current"},{"motorStart",.25},{"brakeMode","lock_nm"},{"brakeStart",1},
                         {"lockCurrentA",3},{"lockSpeedRpm",20},{"durationS",.1}},
+                    new Map{{"motorMode","current"},{"motorStart",.3},{"brakeMode","lock_nm"},{"brakeStart",1},
+                        {"lockCurrentA",3},{"lockSpeedRpm",20},{"waitForOut1",true},{"out1StableMs",50},{"durationS",.1}},
                     new Map{{"mode","sine_stall"},{"stallServo","current"},{"servoKt",1},{"servoSlew",20},
                         {"sineStallPeakNm",1},{"sineStallPeriodS",.2},{"stallLockV",5},{"stallMaxCurrentA",3},{"durationS",.25}}
                 };
@@ -105,9 +122,15 @@ namespace MotorWorkbench
                 var lease=new BoardActivityCoordinator().Acquire(b);
                 var log=new ModernRunJournal();
                 log.Begin("handoff","virtual");
-                int preparation=0;
+                int preparation=0, reuseSamples=0; bool firstWave=false;
                 bool auto=false,playingFixed=false;
                 b.ValidateCommand=(cmd,s)=>{
+                    if(cmd.Mode==H723Mode.Current && cmd.CurrentA==.25) firstWave=true;
+                    if(firstWave && cmd.Mode==H723Mode.Speed && cmd.SpeedRpm==20)
+                    {
+                        Check(cmd.BrakeDirect && cmd.BrakeDirectMv>0,"reuse must not seek again");
+                        reuseSamples++;
+                    }
                     if(cmd.Mode==H723Mode.Speed && cmd.SpeedRpm==12) playingFixed=true;
                     if(cmd.Mode==H723Mode.Current && cmd.BrakeDirectMv==200 && cmd.CurrentA==0)
                     {
@@ -130,7 +153,8 @@ namespace MotorWorkbench
                 Check(preparation>=10 && rows.Any(s=>s.stepIndex==1 && s.sentMotor==12 && s.outCmdV==.2),"fixed OUT1");
                 Check(rows.Any(s=>s.stepIndex==2 && s.sentMotor==14 && s.outCmdV==.2),"continued OUT1");
                 Check(auto && rows.Any(s=>s.stepIndex==3 && s.sentMode=="Current" && s.lockedBrakeV>0 && s.sentBrakeV==s.lockedBrakeV),"auto lock");
-                Check(rows.Any(s=>s.stepIndex==4 && s.sentMotor>0) && rows.Any(s=>s.stepIndex==4 && s.sentMotor<0),"current sine playback");
+                Check(reuseSamples>=10 && rows.Any(s=>s.stepIndex==4 && s.sentMotor==.3),"reuse must confirm OUT1 before playback");
+                Check(rows.Any(s=>s.stepIndex==5 && s.sentMotor>0) && rows.Any(s=>s.stepIndex==5 && s.sentMotor<0),"current sine playback");
                 Check(File.Exists(Path.Combine(run.Folder,"report.html")),"report");
                 var sw=Stopwatch.StartNew();
                 double[] ticks=TrialScheduler.Ticks(b,sw,CancellationToken.None).Take(61).ToArray();

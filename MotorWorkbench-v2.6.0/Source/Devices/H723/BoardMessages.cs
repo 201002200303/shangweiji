@@ -187,7 +187,7 @@ namespace MotorWorkbench
         public uint CurveMs, TargetMilliNm;
         public ushort AngleAgeMs;
         public int AngleMilliDegrees;
-        public bool HasDriveTemp;
+        public bool HasDriveTemp, LowSlip;
         public short DriveCentiC;
 
         public void Write(BinaryWriter w)
@@ -217,7 +217,7 @@ namespace MotorWorkbench
         public const int MaxSamples = 5;
         public uint BootId, RunId;
         public BoardSample[] Samples;
-        public bool IsCurve, IsPosition;
+        public bool IsCurve, IsPosition, HasBrakeStatus;
 
         public BoardFrame Encode(ushort seq, bool alarm = false)
         {
@@ -233,6 +233,7 @@ namespace MotorWorkbench
                     w.Write(Samples[0].AngleAgeMs);
                     w.Write(Samples[0].AngleMilliDegrees);
                     if (Samples[0].HasDriveTemp) w.Write(Samples[0].DriveCentiC);
+                    if (HasBrakeStatus) w.Write((byte)(Samples[0].LowSlip?1:0));
                 }
             }));
         }
@@ -248,13 +249,15 @@ namespace MotorWorkbench
             int maximum = frame.Message == BoardMessage.EventAlarm || position ? 1 : curve ? 4 : MaxSamples;
             if (count < 1 || count > maximum)
                 throw new InvalidDataException("Invalid telemetry sample count.");
-            bool driveTemp = position && frame.Payload.Length == 9 + BoardSample.Size + 8;
-            int sampleSize = BoardSample.Size + (curve ? 9 : position ? (driveTemp ? 8 : 6) : 0);
+            int extension = frame.Payload.Length - 9 - BoardSample.Size;
+            bool status = position && (extension == 7 || extension == 9);
+            bool driveTemp = position && (extension == 8 || extension == 9);
+            int sampleSize = BoardSample.Size + (curve ? 9 : position ? (driveTemp ? 8 : 6) + (status ? 1 : 0) : 0);
             return BoardProtocol.Read(frame, frame.Message, 9 + count * sampleSize, r => {
                 var batch = new BoardTelemetry
                 {
                     BootId = r.ReadUInt32(), RunId = r.ReadUInt32(), Samples = new BoardSample[count],
-                    IsCurve = curve, IsPosition = position
+                    IsCurve = curve, IsPosition = position, HasBrakeStatus = status
                 };
                 r.ReadByte();
                 for (int i = 0; i < count; i++)
@@ -275,6 +278,7 @@ namespace MotorWorkbench
                         sample.AngleMilliDegrees = r.ReadInt32();
                         sample.HasDriveTemp = driveTemp;
                         if (driveTemp) sample.DriveCentiC = r.ReadInt16();
+                        if (status) sample.LowSlip = (r.ReadByte() & 1) != 0;
                     }
                     batch.Samples[i] = sample;
                 }
@@ -286,7 +290,8 @@ namespace MotorWorkbench
     internal struct BoardFeatures
     {
         public const uint DriveTempCapability = 64;
-        public const byte ExtendedRequest = 1, DriveTempRequest = 2;
+        public const byte ExtendedRequest = 1, DriveTempRequest = 2, BrakeStatusRequest = 3;
+        public bool SupportsBrakeStatus { get { return (Capabilities & 128) != 0; } }
         public uint BootId, Capabilities;
         public byte BoardType, Flags, Major, Minor, Patch;
         public ushort ModeMask, PeriodMs;

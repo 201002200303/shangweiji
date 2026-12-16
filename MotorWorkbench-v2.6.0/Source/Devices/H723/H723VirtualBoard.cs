@@ -41,7 +41,7 @@ namespace MotorWorkbench
         const double ThermalRotaryIdleA = .5;
         internal bool VirtualTorsionFixture;
         double thermalTimeScale, thermalKt, thermalAmbientC = 25, thermalCoilC = 25, thermalMosC = 25;
-        bool driveTelemetry;
+        bool driveTelemetry, brakeStatusTelemetry, lowSlipActive;
         int rawTorqueMilliNm;
         static readonly int[] SensorUnitsPerNm = { 1, 10, 100, 1000, 10000, 100000, 1000000 };
 
@@ -117,7 +117,7 @@ namespace MotorWorkbench
             stallTargetMnm = stallLimitMa = 0; stallSampleAt = null;
             thermalTimeScale = 0;
             thermalMosC = thermalCoilC = thermalAmbientC = 25;
-            driveTelemetry = false;
+            driveTelemetry = brakeStatusTelemetry = false;
         }
 
         public void PressK2()
@@ -135,17 +135,18 @@ namespace MotorWorkbench
             switch (f.Message)
             {
                 case BoardMessage.GetCaps:
-                    if (p.Length == 0) driveTelemetry = false;
+                    if (p.Length == 0) driveTelemetry = brakeStatusTelemetry = false;
                     if (p.Length != 1 || p[0] != 1) return false;
                     Send(new BoardCaps { BootId=BootId, RunId=RunId, Stage=Stage, Fault=Fault,
                         HasControlSequence=lastControl!=null, LastControlSequence=lastControl==null ? (ushort)0 : lastControl.Sequence,
                         ModeMask=127,PeriodMs=(ushort)livePeriod }.Encode(f.Sequence));
                     break;
                 case BoardMessage.GetFeatures:
-                    if (p.Length != 0 && !(p.Length == 1 && (p[0] == BoardFeatures.ExtendedRequest || p[0] == BoardFeatures.DriveTempRequest))) return true;
-                    driveTelemetry = p.Length == 1 && p[0] == BoardFeatures.DriveTempRequest;
+                    if (p.Length != 0 && !(p.Length == 1 && (p[0] == BoardFeatures.ExtendedRequest || p[0] == BoardFeatures.DriveTempRequest || p[0] == BoardFeatures.BrakeStatusRequest))) return true;
+                    brakeStatusTelemetry = p.Length == 1 && p[0] == BoardFeatures.BrakeStatusRequest;
+                    driveTelemetry = brakeStatusTelemetry || (p.Length == 1 && p[0] == BoardFeatures.DriveTempRequest);
                     Send(new BoardFrame(f.Sequence, BoardMessage.Features, BoardProtocol.Payload(w => {
-                        w.Write(BootId); w.Write(4u | 16u | 32u | BoardFeatures.DriveTempCapability); w.Write((byte)1); w.Write((byte)3);
+                        w.Write(BootId); w.Write(4u | 16u | 32u | BoardFeatures.DriveTempCapability | 128u); w.Write((byte)1); w.Write((byte)3);
                         w.Write((byte)2); w.Write((byte)4); w.Write((byte)3);
                         if (p.Length == 1) { w.Write((ushort)127); w.Write((ushort)livePeriod); }
                     })));
@@ -179,6 +180,12 @@ namespace MotorWorkbench
                         break;
                     }
                     if (k2Stopped || Fault != BoardFault.None || (mode != BoardLiveMode.Debug && mode != BoardLiveMode.Torque)) break;
+                    if (lastStreamSeq.HasValue || BitConverter.ToUInt32(p,13)>liveParams.MotorLimitMilliA ||
+                        (BitConverter.ToInt32(p,9)!=0 && (BitConverter.ToUInt32(p,13)==0 ? liveParams.MotorLimitMilliA : BitConverter.ToUInt32(p,13))<100))
+                    {
+                        Send(Reply(f,lastStreamSeq.HasValue ? BoardStatus.WrongState : BoardStatus.UnsafePlan));
+                        break;
+                    }
                     RunId = BitConverter.ToUInt32(p, 4);
                     if (RunId == 0) RunId = 1;
                     SpeedCommandMilliRpm = BitConverter.ToInt32(p, 9);
@@ -220,6 +227,7 @@ namespace MotorWorkbench
             bool persist = (next.Flags & 1) != 0;
             if (Stage == BoardStage.LiveTrack || (persist && (Stage == BoardStage.DebugOpen || Active)))
                 return BoardStatus.WrongState;
+            if (Stage==BoardStage.DebugOpen && CurrentLimitMilliA>next.MotorLimitMilliA) return BoardStatus.UnsafeConfig;
             liveParams = next;
             if (persist) flashParams = next.Clone();
             return BoardStatus.Ok;
@@ -354,6 +362,7 @@ namespace MotorWorkbench
             if (brakeTarget == 0) { liveIntegral = pidCorrection = 0; return 0; }
             float ff = Math.Max(0, Math.Min(LimitMv, Feedforward(brakeTarget)));
             bool lowSlip = lastStreamSeq.HasValue && motorSeen && Math.Abs((long)measuredSpeed) < 1500;
+            lowSlipActive=lowSlip;
             if (torqueSeen && pidSampleAt != torqueAt)
             {
                 float measured = Math.Abs((float)measuredTorque) / 1000f;
@@ -457,6 +466,7 @@ namespace MotorWorkbench
 
         void LiveCycle()
         {
+            lowSlipActive=false;
             bool driving = Stage == BoardStage.LiveTrack || Stage == BoardStage.DebugOpen;
             double dt = livePeriod * .001;
             if (driving && now - lastHeartbeat >= 600) { Latch(BoardFault.HeartbeatLost); return; }

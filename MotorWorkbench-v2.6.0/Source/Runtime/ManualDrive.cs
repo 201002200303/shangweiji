@@ -41,27 +41,27 @@ namespace MotorWorkbench
             double? posTarget = null;
             if (mode == "position" && !isHeartbeat)
             {
-                H723Connection currentBoard;
-                currentBoard = board;
+                var currentBoard = board;
                 if (currentBoard == null) throw new InvalidOperationException("请先连接 H723 串口或虚拟板卡。");
                 var latest = currentBoard.Latest;
                 double baseDeg = (latest.HasValue && latest.Value.AngleAgeMs <= 250)
                     ? latest.Value.AngleMilliDegrees / 1000.0
                     : currentBoard.ReadAngleMilliDegrees() / 1000.0;
-                posTarget = baseDeg + DebugRange(deltaDeg,-3600,3600,"位置增量 °");
+                posTarget = DebugRange(baseDeg + deltaDeg,int.MinValue/1000d,int.MaxValue/1000d,"绝对位置 °");
             }
-            double requestedSpeed = DebugRange(Request.Dbl(req,"speedRpm",0),-500,500,"转速 rpm");
+            double requestedSpeed = DebugRange(Request.Dbl(req,"speedRpm",0),DriveEncoding.MinRpm,DriveEncoding.MaxRpm,"转速 rpm");
+            if (mode=="position") requestedSpeed=DebugRange(Math.Abs(requestedSpeed),.1,DriveEncoding.PositionRpm,"位置速度上限 rpm");
             double requestedCurrent = Request.Dbl(req,"currentA",1);
             requestedCurrent = mode == "current" ? DebugRange(requestedCurrent,-327.684,327.674,"ENCOS 直接电流 A") :
-                DebugRange(requestedCurrent,mode == "position" ? .2 : .1,mode == "position" ? 409.5 : 6553.5,"限流 A");
-            double requestedVoltage = DebugRange(Request.Dbl(req,"dacV",0),0,10,"OUT1 V");
+                DebugRange(requestedCurrent,DriveEncoding.LimitStepA,mode == "position" ? DriveEncoding.PositionLimitA : DriveEncoding.SpeedLimitA,"限流 A");
+            double requestedVoltage = DebugRange(Request.Dbl(req,"dacV",0),0,ushort.MaxValue/1000d,"OUT1 V");
 
             if (isHeartbeat && mode!=this.mode) throw new InvalidOperationException("点动模式已变化，请重新操作");
             var next=new ManualDrive {
                 mode=mode,hold=holdMode,beat=Stopwatch.GetTimestamp(),Speed=requestedSpeed,
                 Current=requestedCurrent,Voltage=(ushort)Math.Round(requestedVoltage*1000),angle=posTarget??angle
             };
-            string action=mode=="position" ? "位置微调 Δ"+deltaDeg+"° · 速度上限 "+Math.Max(1,Math.Abs(next.Speed))+" rpm" :
+            string action=mode=="position" ? "位置微调 Δ"+deltaDeg+"° · 速度上限 "+next.Speed+" rpm" :
                 mode=="current" ? "恒流" : next.Speed+" rpm";
             next.Message=(holdMode?"长按点动 · ":"调试 · ")+action+" · "+next.Current+" A · OUT1 "+next.Voltage/1000.0+" V";
             return next;
@@ -71,6 +71,7 @@ namespace MotorWorkbench
         {
             var limits=lease.Board.ReadParams();
             uint owner=lease.BeginRun();
+            bool? debugProtocol=null;
             while (!lease.Token.IsCancellationRequested)
             {
                 var cmd=latest();
@@ -78,13 +79,24 @@ namespace MotorWorkbench
                     return "点动松开已自动停止";
                 DebugRange(Math.Abs(cmd.Current),0,limits.MotorLimitMilliA/1000.0,"板卡读回相电流幅值 A");
                 DebugRange(cmd.Voltage/1000.0,0,LimitReview.VoltageLimit(limits)/1000.0,"板卡读回 OUT1 V");
-                if (cmd.mode=="speed") lease.Board.SendDebug(owner,cmd.Speed,cmd.Current,cmd.Voltage);
+                bool debug=cmd.mode=="speed";
+                bool entering=debugProtocol!=debug;
+                if (entering && debugProtocol.HasValue)
+                {
+                    lease.Board.IdleBetweenProtocols(owner);
+                    lease.Token.ThrowIfCancellationRequested();
+                    debugProtocol=null;
+                    continue; // Re-read the latest intent and hold expiry after the round trip.
+                }
+                if (debug) lease.Board.SendDebug(owner,cmd.Speed,cmd.Current,cmd.Voltage);
                 else lease.Board.Send(owner,new H723Setpoint {
                     Mode=cmd.mode=="current"?H723Mode.Current:H723Mode.Position,
                     AngleDegrees=cmd.mode=="position"?cmd.angle:0,
-                    SpeedLimitRpm=cmd.mode=="position"?Math.Max(1,Math.Abs(cmd.Speed)):0,
+                    SpeedLimitRpm=cmd.mode=="position"?cmd.Speed:0,
                     CurrentA=cmd.Current,BrakeDirect=true,BrakeDirectMv=cmd.Voltage
                 });
+                if (entering) lease.Board.ConfirmManualMode(owner,debug);
+                debugProtocol=debug;
                 lease.Token.WaitHandle.WaitOne(25);
             }
             return "手动调试已停止";

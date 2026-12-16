@@ -16,6 +16,28 @@ namespace MotorWorkbench
         private byte[] outbound;
         private BoardFrame pending, response;
         private BoardCaps caps;
+        // The USB driver can deliver several 5 ms frames in a single read. Retain them
+        // independently of the latest-value control loop and of legacy request queues.
+        internal struct Observation
+        {
+            internal BoardSample Sample;
+            internal uint Owner;
+            internal long ReceivedMs;
+        }
+        readonly Observation[] recent = new Observation[512];
+        long acquired;
+        internal long Cursor { get { lock (gate) return acquired; } }
+        internal void ReadSince(ref long cursor, List<Observation> rows, out long now)
+        {
+            rows.Clear();
+            lock (gate)
+            {
+                now=clock.ElapsedMilliseconds;
+                if (acquired-cursor>recent.Length) throw new IOException("板卡采样积压，无法保证逐帧记录。");
+                while (cursor<acquired) rows.Add(recent[cursor++ % recent.Length]);
+            }
+        }
+
         private BoardSample? latest;
         private uint latestRunId;
         public bool StoppedByBoard(uint run)
@@ -24,6 +46,9 @@ namespace MotorWorkbench
         }
         private long lastTelemetry, nextHeartbeat, latestSampleAt;
         private ushort controlSequence, heartbeatSequence, capsSequence;
+        private int emergencyEpoch;
+        private volatile bool inhibited;
+        internal bool Inhibited { get { return inhibited; } }
         private uint runId, positionRequestRunId, stoppedPositionRunId;
         private bool starting, queueRunTelemetry, positionRun, positionRequestAborted, disposed;
         private bool driveTelemetry;
@@ -109,9 +134,54 @@ namespace MotorWorkbench
             }
         }
 
-        public void ClearFault()
+        // Bypass the ordinary request queue. Only an in-flight wire frame may finish first.
+        // Sequence allocation is shared with Execute so queued older controls cannot undo ESTOP.
+        internal void EmergencyStop()
         {
-            lock (trialGate) Control(BoardAction.ClearFault, 0);
+            lock (writeGate)
+            {
+                BoardFrame frame;
+                lock (gate)
+                {
+                    if (disposed || caps.BootId == 0) throw new IOException("急停目标不可用");
+                    inhibited = true;
+                    emergencyEpoch++;
+                    runId = 0;
+                    positionRun = queueRunTelemetry = false;
+                    positionRequestAborted = true;
+                    telemetry.Clear();
+                    frame = new BoardControl { BootId=caps.BootId, Action=BoardAction.EmergencyStop }.Encode(controlSequence++);
+                    Monitor.PulseAll(gate);
+                }
+                link.Write(BoardProtocol.Encode(frame));
+            }
+        }
+
+        public void ClearFault(Func<bool> stillRequested=null)
+        {
+            int epoch;
+            lock (gate) epoch=emergencyEpoch;
+            lock (trialGate)
+            lock (requestGate)
+            {
+                BoardFrame frame;
+                lock (gate)
+                {
+                    if (epoch!=emergencyEpoch || (stillRequested!=null && !stillRequested()))
+                        throw new IOException("新的急停已取消本次复位");
+                    frame = new BoardControl { BootId=caps.BootId, Action=BoardAction.ClearFault }.Encode(controlSequence++);
+                }
+                var reply=BoardReply.Decode(Request(frame));
+                if (reply.Status!=BoardStatus.Ok) throw new IOException("板卡拒绝清故障 · "+reply.Status);
+                var state=QueryCaps();
+                lock (gate)
+                {
+                    if (epoch!=emergencyEpoch || state.Stage!=BoardStage.Idle || state.Fault!=BoardFault.None)
+                        throw new IOException("复位未确认，板卡尚未恢复 Idle");
+                    inhibited=false;
+                    if (latest.HasValue && latest.Value.Fault!=BoardFault.None) latest=null;
+                }
+            }
         }
         public void Configure(BoardConfig config) { Execute(seq => config.Encode(seq)); }
         public void Plan(BoardStepPlan plan) { Execute(seq => plan.Encode(seq)); }
@@ -127,7 +197,7 @@ namespace MotorWorkbench
                     Fail("主控板已重启（BOOT_ID 变化）。");
                     throw new IOException(Failure);
                 }
-                driveTelemetry = requestFormat == BoardFeatures.DriveTempRequest && features.SupportsDriveTemp;
+                driveTelemetry = (requestFormat == BoardFeatures.DriveTempRequest || requestFormat == BoardFeatures.BrakeStatusRequest) && features.SupportsDriveTemp;
                 return features;
             }
         }
@@ -148,12 +218,15 @@ namespace MotorWorkbench
 
         public void SendStream(uint run, H723Setpoint point)
         {
+            var capture = Capture;
+            if (capture != null) capture.Check();
+            BoardFrame frame;
             lock (writeGate)
             {
-                BoardFrame frame;
                 lock (gate)
                 {
                     Check();
+                    if (inhibited) throw new OperationCanceledException("急停锁存中");
                     frame = point.Encode(heartbeatSequence++, caps.BootId, run);
                     if (runId != run) lastTelemetry = clock.ElapsedMilliseconds;
                     runId = run;
@@ -161,11 +234,9 @@ namespace MotorWorkbench
                     // Streaming setpoints refresh the device watchdog. A stalled sender must time out.
                     nextHeartbeat = long.MaxValue;
                 }
-                var capture = Capture;
-                if (capture != null) capture.Check();
                 link.Write(BoardProtocol.Encode(frame));
-                if (capture != null) capture.Frame("tx-setpoint", frame);
             }
+            if (capture != null) capture.Frame("tx-setpoint", frame);
         }
 
         public BoardV2Params QueryParams()
@@ -262,6 +333,7 @@ namespace MotorWorkbench
                 {
                     // A session failure disables new motion, but an identified board can still receive a best-effort stop.
                     if (!stopping || disposed || caps.BootId == 0) Check();
+                    if (!stopping && inhibited) throw new OperationCanceledException("急停锁存中");
                     if (!stopping && (positionRun || positionRequestRunId != 0))
                         throw new InvalidOperationException("位置试验进行中。");
                     command.BootId = caps.BootId;
@@ -323,7 +395,9 @@ namespace MotorWorkbench
         {
             lock (requestGate)
             {
-                var reply = BoardReply.Decode(Request(makeFrame(controlSequence++)));
+                BoardFrame frame;
+                lock (gate) frame = makeFrame(controlSequence++);
+                var reply = BoardReply.Decode(Request(frame));
                 if (reply.Status != BoardStatus.Ok) throw new IOException("板卡拒绝 " + reply.Request + " · " + reply.Status);
                 return reply;
             }
@@ -459,7 +533,9 @@ namespace MotorWorkbench
                         foreach(var point in batch.Samples)
                             if(point.Stage==BoardStage.Complete || point.Fault!=BoardFault.None) notify();
                     received=Stopwatch.GetTimestamp();
+                    latestSampleAt=clock.ElapsedMilliseconds;
                     foreach(var s in batch.Samples){
+                        recent[acquired++ % recent.Length]=new Observation{Sample=s,Owner=batch.RunId,ReceivedMs=latestSampleAt};
                         angle.Add(received,unchecked(s.TickMs-s.AngleAgeMs),s.AngleMilliDegrees/1000d,s.AngleAgeMs);
                         torque.Add(received,unchecked(s.TickMs-s.TorqueAgeMs),s.TorqueMilliNm/1000d,s.TorqueAgeMs);
                         current.Add(received,unchecked(s.TickMs-s.MotorAgeMs),s.MotorCurrentMilliA/1000d,s.MotorAgeMs);
@@ -467,7 +543,6 @@ namespace MotorWorkbench
                     }
                     latest = batch.Samples[batch.Samples.Length - 1];
                     latestRunId = batch.RunId;
-                    latestSampleAt = clock.ElapsedMilliseconds;
                     bool positionStatus = batch.IsPosition || frame.Message == BoardMessage.EventAlarm ||
                         latest.Value.Stage == BoardStage.Complete || latest.Value.Stage == BoardStage.FaultLatched;
                     bool matchesRun = runId != 0 && batch.RunId == runId && (!positionRun || positionStatus);
@@ -486,9 +561,9 @@ namespace MotorWorkbench
                 {
                     BoardReply reply = BoardReply.Decode(frame);
                     if (reply.BootId != caps.BootId) { Fail("主控板已重启（BOOT_ID 变化）。"); return; }
-                    if (reply.Request == BoardMessage.StreamSetpoint && reply.Status != BoardStatus.Ok)
+                    if ((reply.Request == BoardMessage.StreamSetpoint || reply.Request == BoardMessage.LiveCommand) && reply.Status != BoardStatus.Ok)
                     {
-                        streamRejection = "流式给定被板卡拒绝 · " + reply.Status;
+                        streamRejection = reply.Request + " 给定被板卡拒绝 · " + reply.Status;
                         Monitor.PulseAll(gate);
                         return;
                     }

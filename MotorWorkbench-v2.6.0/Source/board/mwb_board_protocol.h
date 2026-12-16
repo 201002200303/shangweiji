@@ -27,6 +27,8 @@ enum {
     MWB_FEATURE_CURVE = 1u, MWB_FEATURE_OFFLINE_RECIPE = 2u, MWB_FEATURE_LIVE_STREAM = 4u,
     MWB_FEATURE_POSITION = 8u, MWB_FEATURE_MOTOR_PHASE_RANGE = 16u, MWB_FEATURE_STREAM_MODES = 32u,
     MWB_FEATURE_DRIVE_TEMP = 64u, MWB_REQUEST_DRIVE_TEMP = 2u,
+    MWB_FEATURE_BRAKE_STATUS = 128u, MWB_REQUEST_BRAKE_STATUS = 3u,
+    MWB_BRAKE_LOW_SLIP = 1u,
     MWB_BOARD_V1 = 1, MWB_BOARD_V2 = 2
 };
 enum { MWB_FEATURE_LOCAL_ARMED = 1u, MWB_FEATURE_CONFIGURED = 2u };
@@ -272,7 +274,7 @@ static inline int mwb_payload_length_valid(const mwb_frame *frame)
     case MWB_GET_CAPS: return !frame->length || (frame->length == 1 && frame->payload[0] == 1);
     case MWB_GET_FEATURES:
         return !frame->length || (frame->length == 1 &&
-            (frame->payload[0] == 1 || frame->payload[0] == MWB_REQUEST_DRIVE_TEMP));
+            (frame->payload[0] == 1 || frame->payload[0] == MWB_REQUEST_DRIVE_TEMP || frame->payload[0] == MWB_REQUEST_BRAKE_STATUS));
     case MWB_GET_SAVED_RECIPE: case MWB_GET_PARAMS:
     case MWB_GET_ANGLE: case MWB_GET_MOTOR_PHASE_RANGE: return frame->length == 0;
     case MWB_HEARTBEAT: return frame->length == MWB_HEARTBEAT_SIZE;
@@ -286,7 +288,9 @@ static inline int mwb_payload_length_valid(const mwb_frame *frame)
     case MWB_MOTOR_PHASE_RANGE: return frame->length == MWB_PHASE_RANGE_SIZE;
     case MWB_POSITION_TELEMETRY:
         return (frame->length == MWB_BATCH_HEADER + MWB_POSITION_SAMPLE_SIZE ||
-                frame->length == MWB_BATCH_HEADER + MWB_POSITION_DRIVE_SAMPLE_SIZE) &&
+                frame->length == MWB_BATCH_HEADER + MWB_POSITION_DRIVE_SAMPLE_SIZE ||
+                frame->length == MWB_BATCH_HEADER + MWB_POSITION_SAMPLE_SIZE + 1 ||
+                frame->length == MWB_BATCH_HEADER + MWB_POSITION_DRIVE_SAMPLE_SIZE + 1) &&
                frame->payload[MWB_BATCH_COUNT] == 1;
     case MWB_STEP_PLAN: return frame->length == MWB_PLAN_SIZE;
     case MWB_CURVE_PLAN:

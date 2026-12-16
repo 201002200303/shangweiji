@@ -382,6 +382,7 @@ export interface TrialStep extends StopConditions, LockOptions, Out1Options {
   durationUnit: TimeUnit;
   motorSlots?:Partial<Record<MotorMode,Partial<TrialStep>>>;
   brakeSlots?:Partial<Record<BrakeMode,Partial<TrialStep>>>;
+  stallSlots?:Partial<Record<'stall'|'sine_stall',Partial<TrialStep>>>;
   stallServo?: 'auto'|'position'|'current';
   sensitivity?: 'smooth'|'balanced'|'fast';
   frictionA?: number;
@@ -627,11 +628,12 @@ export const TRIAL_TEMPLATES: { name: string; desc: string; groups: () => TrialG
 export function restoreStep(saved:TrialStep & {servoSlipRpm?:number;servoTripNm?:number}):TrialStep {
   const {servoSlipRpm,servoTripNm,...step}=saved;
   return {...step,stallServo:step.stallServo??'auto',sensitivity:step.sensitivity??'balanced',
-    slipRpm:step.slipRpm??servoSlipRpm,tripNm:step.tripNm??servoTripNm};
+    slipRpm:step.slipRpm??(step.mode==='stall'?servoSlipRpm:undefined),
+    tripNm:step.tripNm??(step.mode==='stall'?servoTripNm:undefined)};
 }
 
 function wireStep(step:TrialStep) {
-  const {motorSlots,brakeSlots,stallOut1,waitForOut1,
+  const {motorSlots,brakeSlots,stallSlots,stallOut1,waitForOut1,
     out1StableMs,out1ToleranceMv,out1TimeoutS,out1MaxAgeMs,
     lockStableMs,lockAverageMs,lockMaxGapMs,lockMinimumS,lockMinRpm,
     lockToleranceNm,lockTolerancePct,lockSpeedTolerancePct,lockTimeoutS,
@@ -641,14 +643,14 @@ function wireStep(step:TrialStep) {
     // Current stall uses lockStableMs as an alias. Keep the two windows independent.
     const current=stallServo!=='position';
     const sinePosition=step.mode==='sine_stall' && stallServo!=='current';
-    return {...settings,stallServo,slipRpm,slipDeg,tripNm,stopCurrentRatio,
+    return {...settings,stallOptionsMode:step.mode,stallServo,slipRpm,slipDeg,tripNm,stopCurrentRatio,
       ...(current ? {sensitivity,servoKt,servoSlew,frictionA,...stallOut1} : {}),
       ...(stallServo==='auto' ? {servoResolutionNm} : {}),
       ...(sinePosition ? {preLockS,holdConfirmS} : {})};
   }
   if (step.motorMode==='rest')return settings;
   const out1={out1StableMs,out1ToleranceMv,out1TimeoutS,out1MaxAgeMs};
-  if (step.brakeMode==='lock_nm')return {...settings,...out1,
+  if (step.brakeMode==='lock_nm')return {...settings,...out1,waitForOut1:!!waitForOut1,
     lockStableMs,lockAverageMs,lockMaxGapMs,lockMinimumS,lockMinRpm,
     lockToleranceNm,lockTolerancePct,lockSpeedTolerancePct,lockTimeoutS};
   if (step.brakeMode==='direct_v' && step.brakeShape==='const')

@@ -89,6 +89,7 @@ def optional_limits(exe):
             d = next(p for p in mwb.invoke(port, "packages", {})["packages"] if p["id"] == "load-sweep")
             plan = dict(id=d["id"], digest=d["digest"], simulate=False, values={p[0]:p[3] for p in d["parameters"]})
             assert mwb.invoke(port, "review", {"plan":plan})["review"]["allowed"]
+            plan.update(connectionId=caps["connectionId"],bootId=caps["bootId"])
             run = mwb.invoke(port, "start", {"plan":plan})
             time.sleep(.25)
             assert mwb.invoke(port, "stop", {"runId":run["runId"]})["stopConfirmed"]
@@ -127,6 +128,12 @@ def envelope(exe):
                     assert word in str(exc), exc
                 else:
                     raise AssertionError(word)
+            reject("connectionId")
+            plan.update(connectionId=caps["connectionId"]+1,bootId=caps["bootId"])
+            reject("connectionId")
+            plan.update(connectionId=caps["connectionId"],bootId=caps["bootId"]+1)
+            reject("connectionId")
+            plan["bootId"]=caps["bootId"]
             for key, high, word in [("rated",100,"扭矩"),("current",10,"电流"),("volts",11,"电压")]:
                 old,values[key] = values[key],high
                 reject(word)
@@ -141,7 +148,8 @@ def envelope(exe):
                         break
                     time.sleep(.1)
                 assert state["runId"]==run["runId"] and state["stopResult"]=="Confirmed" and state["hasReport"],state
-            mwb.call(port,"estop",{})
+            stopped=mwb.call(port,"estop",{})
+            assert stopped["stopConfirmed"] and "急停已锁存" in stopped["motionBlock"] and not stopped["authorized"]
             reject("托管")
             print("PASS explicit headless envelope, virtual connect, bounds, precheck, repeated changed plans, estop revoke")
         finally:

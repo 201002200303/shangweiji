@@ -396,7 +396,7 @@ internal static class GuiRunner
             "['热平衡判定','台架与室温','安全保护','高级整定（一般不用改）'].includes(s.textContent.trim())).length===4",
             "thermal experiment and collapsed settings");
         page.WaitFor("document.querySelector('[data-param=ntcRole]')?.value==='ignore' && " +
-            "document.querySelector('[data-param=slipDeg]')?.value==='0' && document.querySelector('[data-param=slipRpm]')?.value==='10' && " +
+            "document.querySelector('[data-param=slipDeg]')?.value==='0' && document.querySelector('[data-param=slipRpm]')?.value==='0' && " +
             "document.querySelector('[data-param=mosTripC]')?.value==='93' && " +
             "document.querySelector('[data-param=currentA][aria-label=目标相电流]')?.value==='4' && " +
             "!document.querySelector('[data-param=targetTorqueNm],[data-param=ktNmPerA],[data-param=minRunS]," +
@@ -1123,6 +1123,8 @@ internal static class GuiRunner
         Assert(RunSamples().Any(s => SampleNumber(s, "outCmdV") > 0), "restart entered the new run");
         var emergency = PostJson("/api/estop", "{}");
         Assert((bool)emergency["stopConfirmed"] && !(bool)emergency["running"], "estop returns actual board confirmation");
+        Assert(((string)emergency["motionBlock"]).Contains("急停已锁存"),"firmware emergency latch confirmed");
+        PostJson("/api/clear-fault","{}");
         Pass("T11 停止等待板卡确认，停止后立即重启，急停返回真实确认");
     }
 
@@ -1198,6 +1200,17 @@ internal static class GuiRunner
 
     static Dictionary<string, object> PostJson(string path, string body)
     {
+        if (path=="/api/run/start")
+        {
+            var plan=Json.Deserialize<Dictionary<string,object>>(body);
+            if (!plan.ContainsKey("connectionId") && (!plan.ContainsKey("previewOnly") || !(bool)plan["previewOnly"]))
+            {
+                var target=GetJson("/api/state");
+                plan["connectionId"]=target["connectionId"];
+                plan["bootId"]=target["bootId"];
+                body=Json.Serialize(plan);
+            }
+        }
         using (var wc = new WebClient { Encoding = Encoding.UTF8 })
         {
             wc.Headers[HttpRequestHeader.ContentType] = "application/json";

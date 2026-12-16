@@ -35,8 +35,49 @@ namespace MotorWorkbench
                 Check((bool)((Map)state()["calVerify"])["passed"],"virtual verification");
                 var board=(H723Connection)typeof(ModernWorkbenchSession).GetField("board",
                     System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(session);
+                var sync=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                var sessionGate=typeof(ModernWorkbenchSession).GetField("gate",sync).GetValue(session);
+                var connectionGate=typeof(ModernWorkbenchSession).GetField("connectionGate",sync).GetValue(session);
+                var sendGate=typeof(H723Connection).GetField("sendGate",sync).GetValue(board);
+                var wire=typeof(H723Connection).GetField("session",sync).GetValue(board);
+                var requests=typeof(BoardSession).GetField("requestGate",sync).GetValue(wire);
+                Action<Map> debug=x=>{x["active"]=true;session.HandleDebug(x);};
+                Func<BoardStage,bool> reached=stage=>System.Threading.SpinWait.SpinUntil(
+                    ()=>board.Latest.HasValue && board.Latest.Value.Stage==stage,2000);
+                debug(new Map{{"speedRpm",700}});
+                Check(reached(BoardStage.DebugOpen),"manual speed protocol");
+                debug(new Map{{"mode","current"},{"currentA",.4}});
+                Check(reached(BoardStage.LiveTrack),"manual speed to stream");
+                debug(new Map{{"speedRpm",-600}});
+                Check(reached(BoardStage.DebugOpen),"manual stream to speed");
+                System.Threading.Tasks.Task<object> emergency;
+                lock(sessionGate) lock(connectionGate) lock(sendGate) lock(requests)
+                {
+                    emergency=System.Threading.Tasks.Task.Run(()=>session.HandleEstop());
+                    Check(reached(BoardStage.FaultLatched) && board.Latest.Value.Fault==BoardFault.EmergencyStop,
+                        "ESTOP must precede all application, send and request locks");
+                }
+                Check(emergency.Wait(5000) && (bool)state()["stopConfirmed"] && !(bool)state()["debugging"],"latch confirmation");
+                try {session.HandleConnect(new Map()); throw new Exception("unconfirmed Idle allowed replacement");}
+                catch(IOException){}
+                Check(state()["connectionId"].Equals(identity["connectionId"]) && ((string)state()["motionBlock"]).Contains("急停已锁存"),
+                    "blocked swap must retain identity and latch");
+                session.HandleClearFault();
+                Check((string)state()["motionBlock"]=="" && reached(BoardStage.Idle),"clear latch then confirm Idle");
+                session.Grant(identity);
+                session.HandleConnect(new Map());
+                Check(!(bool)state()["authorized"],"grant must not cross a connection");
+                try {session.Grant(identity);throw new Exception("stale grant");}catch(InvalidOperationException){}
+                try {session.Grant(new Map());throw new Exception("unbound grant");}catch(InvalidOperationException){}
+                var unbound=new Map{{"steps",new[]{new Map{{"motorMode","rest"}}}}};
+                try {session.HandleRunStart(unbound);throw new Exception("unbound run");}catch(InvalidOperationException){}
+                board=(H723Connection)typeof(ModernWorkbenchSession).GetField("board",sync).GetValue(session);
+                session.HandleCalibrateVerify(new Map {{"targetNm",1.5},{"currentA",2},{"speedRpm",20}});
                 board.Simulate(v=>v.Reboot(v.BootId+1));
                 try { board.ReadParams(); } catch (IOException) {}
+                try {session.HandleDisconnect();throw new Exception("unconfirmed disconnect");}catch(IOException){}
+                Check(ReferenceEquals(board,typeof(ModernWorkbenchSession).GetField("board",sync).GetValue(session)),
+                    "transport failure must keep old connection");
                 var lost=state();
                 Check(!(bool)lost["connected"] && lost["calVerify"]==null && lost["bootId"]==null,"reboot retained verification");
             }

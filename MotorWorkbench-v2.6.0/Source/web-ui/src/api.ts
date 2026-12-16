@@ -20,7 +20,7 @@ export const api = {
     req<{connectionId:number; review:{allowed:boolean; errors:string[]; details:string[]}}>('/api/plan/limits', {
       method:'POST', body:JSON.stringify(serializePlanPayload(groups, globalPlan, onlyChecked))
     }),
-  grant: (settings:AgentGrant|{revoke:true}) =>
+  grant: (settings:(AgentGrant & Pick<AppState,'connectionId'|'bootId'>)|{revoke:true}) =>
     req<{ok:boolean;envelope:AppState['envelope']}>('/api/experiments/grant',{method:'POST',body:JSON.stringify(settings)}),
   getState: () => req<AppState>('/api/state'),
   getPrefs: () => req<{ ok: boolean; prefs: Record<string, any> }>('/api/prefs'),
@@ -72,10 +72,10 @@ export const api = {
     req<TrialPlanPreview>('/api/plan/preview', {
       method: 'POST', body: JSON.stringify(serializePlanPayload(groups, globalPlan, true, focusGroupId)), signal
     }),
-  startRunGroups: (groups: TrialGroup[], globalPlan: GlobalPlanConfig, onlyChecked: boolean, previewOnly: boolean,fixtureKey?:string) =>
+  startRunGroups: (groups: TrialGroup[], globalPlan: GlobalPlanConfig, onlyChecked: boolean, previewOnly: boolean,board:Pick<AppState,'connectionId'|'bootId'>|null,fixtureKey?:string) =>
     req<{ ok: boolean; totalS: number }>('/api/run/start', {
       method: 'POST',
-      body: JSON.stringify({ ...serializePlanPayload(groups, globalPlan, onlyChecked), previewOnly,fixtureKey:fixtureKey||undefined })
+      body: JSON.stringify({ ...serializePlanPayload(groups, globalPlan, onlyChecked), previewOnly,...board,fixtureKey:fixtureKey||undefined })
     }),
   stopRun: () => req<StopOutcome & { ok: boolean }>('/api/run/stop', { method: 'POST', body: '{}' })
 };

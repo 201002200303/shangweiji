@@ -1,6 +1,6 @@
 import {BrakeOptions,StallOptions} from './TrialOptions';
 import type {Bench} from './Bench';
-import {changeMotor,changeBrake,advice} from '../utils/engineering';
+import {changeMotor,changeBrake,changeTrialMode,advice} from '../utils/engineering';
 import {TraceViewer} from './TraceViewer';
 import React, { useState } from 'react';
 import { NumericInput } from './NumericInput';
@@ -749,7 +749,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                       {/* Intuitive Mode Toggle: 转动带载 | 堵转 | 正弦堵转 */}
                       <div className="grid grid-cols-3 p-0.5 rounded-md hairline" style={{ background: 'var(--surface-2)' }}>
                         <button
-                          onClick={() => mutateStep(selectedGroup.id, selectedStep.id, { mode: 'dual' })}
+                          onClick={() => setField(changeTrialMode(selectedStep,'dual'))}
                           className="py-1 rounded text-[11.5px]"
                           style={{
                             background: selectedStep.mode === 'dual' ? 'var(--elevated)' : 'transparent',
@@ -760,7 +760,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                           转动带载
                         </button>
                         <button
-                          onClick={() => mutateStep(selectedGroup.id, selectedStep.id, { mode: 'stall' })}
+                          onClick={() => setField(changeTrialMode(selectedStep,'stall'))}
                           className="py-1 rounded text-[11.5px]"
                           style={{
                             background: selectedStep.mode === 'stall' ? 'var(--elevated)' : 'transparent',
@@ -771,12 +771,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                           堵转
                         </button>
                         <button
-                          onClick={() => mutateStep(selectedGroup.id, selectedStep.id, {
-                            mode: 'sine_stall',
-                            sineStallPeakNm: selectedStep.sineStallPeakNm ?? 50,
-                            sineStallPeriodS: selectedStep.sineStallPeriodS ?? 10,
-                            sineStallRampAps: selectedStep.sineStallRampAps ?? 1.0
-                          })}
+                          onClick={() => setField(changeTrialMode(selectedStep,'sine_stall'))}
                           className="py-1 rounded text-[11.5px]"
                           style={{
                             background: selectedStep.mode === 'sine_stall' ? 'var(--elevated)' : 'transparent',

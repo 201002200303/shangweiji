@@ -23,7 +23,19 @@ namespace MotorWorkbench
         volatile bool disposed;
         bool transitioning;
 
+        // This lock only publishes the current target. Never perform I/O or wait for a lease under it.
+        readonly object routeGate = new object();
+        volatile int emergencyEpoch;
+        volatile int emergencyRequests;
         H723Connection board;
+        const string Latched = "急停已锁存 · 请核对机械静止和残余载荷，排除危险后在「设备与安全」点击「清故障」复位。";
+        void RequireConnection(Dictionary<string,object> request)
+        {
+            if (board==null || board.Failure!=null || transitioning ||
+                Request.Str(request,"connectionId","")!=connectionId.ToString() ||
+                Request.Str(request,"bootId","")!=board.Features.BootId.ToString())
+                throw new InvalidOperationException("缺少连接编号或板卡连接已变更，请重新读取 connectionId 和 bootId。");
+        }
         long connectionId;
         string transport = "none", portName = "";
         readonly BenchPlans plans=new BenchPlans();
@@ -159,7 +171,7 @@ namespace MotorWorkbench
                     currentStepA=.01, speedLimitStepA=.1, positionLimitStepA=.1,
                     envelope, authorized=envelope!=null, fixture=PlanFixture(null),
                     packageEndpoint="/api/experiments", stateEndpoint="/api/state",
-                    requestFields=new[]{"id","digest","values","simulate","checkOnly"},
+                    requestFields=new[]{"id","digest","values","simulate","checkOnly","connectionId","bootId"},
                     optionalLimits=new[]{"maxTorqueNm","maxCurrentA","maxVoltageV","ttlMinutes"}
                 };
             }
@@ -228,15 +240,34 @@ namespace MotorWorkbench
             lock (connectionGate)
             {
                 H723Connection previous;
-                lock (gate) { transitioning = true; previous = board; Revoke(); }
+                int epoch;
+                lock (gate)
+                {
+                    lock (routeGate)
+                    {
+                        if (emergencyRequests!=0) throw new IOException("急停正在确认，暂不能切换板卡。");
+                        epoch=emergencyEpoch;
+                        previous=board;
+                    }
+                    transitioning = true;
+                    Revoke();
+                }
                 try
                 {
                     var result = coordinator.StopAndWait(previous);
-                    if (coordinator.Current != null)
-                        throw new IOException("旧板卡活动尚未收尾，稍后重试连接操作。");
+                    if (coordinator.Current != null || result.State==BoardStopState.Unconfirmed ||
+                        (previous!=null && (!result.Confirmed || previous.Inhibited)))
+                    {
+                        lock (gate) if (previous!=null && !previous.Inhibited) motionBlock=RecoveryMessage(result.Message);
+                        throw new IOException("旧板卡停机或活动收尾未确认，已保留原连接和运行结果。"+result.Message);
+                    }
                     lock (gate)
                     {
-                        board = null;
+                        lock (routeGate)
+                        {
+                            if (epoch!=emergencyEpoch) throw new IOException("急停已打断换板。");
+                            board = null;
+                        }
                         calibration=new BrakeCalibrationRunner();
                         transport = "none";
                         portName = "";
@@ -259,7 +290,13 @@ namespace MotorWorkbench
                     catch (Exception ex) { blocked = RecoveryMessage(ex.Message); }
                     lock (gate)
                     {
-                        board = next;
+                        bool interrupted;
+                        lock (routeGate)
+                        {
+                            interrupted=epoch!=emergencyEpoch;
+                            if (!interrupted) board=next;
+                        }
+                        if (interrupted) { next.Dispose(); throw new IOException("急停已打断新连接。"); }
                         motionBlock = blocked;
                         connectionId++;
                         transport = kind;
@@ -277,27 +314,51 @@ namespace MotorWorkbench
 
         public object HandleEstop()
         {
-            lock (connectionGate)
+            H723Connection target;
+            lock (routeGate)
             {
-                H723Connection current;
-                lock (gate) { transitioning = true; current = board; Revoke(); }
-                try
+                emergencyEpoch++;
+                emergencyRequests++;
+                target=board;
+            }
+            try
+            {
+                string failure=null;
+                // Dispatch before taking the application lock, revoking grants or waiting for workers.
+                try { if (target!=null) target.SendEmergencyStop(); }
+                catch (Exception ex) { failure=ex.Message; }
+                lock (gate) Revoke();
+                var lease=coordinator.Current;
+                if (lease!=null) lease.Cancel();
+                if (target!=null)
                 {
-                    var result = coordinator.StopAndWait(current);
-                    lock (gate)
+                    try { target.ConfirmEmergencyStop(); failure=null; }
+                    catch (Exception ex)
                     {
-                        if (result.Confirmed) motionBlock = "";
-                        SetStatus("已请求急停", result, lastError);
+                        try { target.SendEmergencyStop(); target.ConfirmEmergencyStop(); failure=null; }
+                        catch (Exception retry) { failure=(failure??ex.Message)+" · "+retry.Message; }
                     }
                 }
-                finally { lock (gate) transitioning = false; }
+                var finished=lease==null ? BoardStopResult.NotStarted : lease.CancelAndWait();
+                lock (gate)
+                {
+                    if (target!=null)
+                    {
+                        lastStop=failure==null ? new BoardStopResult(BoardStopState.Confirmed,Latched)
+                            : BoardStopResult.Unconfirmed("急停锁存未确认 · "+failure);
+                        status=motionBlock=lastStop.Message;
+                        lastError=failure??(lease!=null&&!lease.IsComplete ? finished.Message : "");
+                    }
+                    else SetStatus("未连接板卡 · 已请求取消本地活动",finished,null);
+                }
             }
+            finally { lock (routeGate) emergencyRequests--; }
             return Snapshot();
         }
 
         BoardActivityCoordinator.Lease Acquire(bool required = true, bool useBoard = true)
         {
-            if (disposed || transitioning)
+            if (disposed || transitioning || emergencyRequests!=0)
                 throw new InvalidOperationException("正在切换连接或停机，请等待收尾完成。");
             if (active != null)
                 throw new InvalidOperationException("板卡活动进行中，请等待收尾完成。");
@@ -336,13 +397,13 @@ namespace MotorWorkbench
             lock (gate)
             {
                 if (!ReferenceEquals(active, lease)) return;
-                if (result.Confirmed && ReferenceEquals(lease.Board, board)) motionBlock = "";
+                if (result.Confirmed && ReferenceEquals(lease.Board, board) && board!=null && !board.Inhibited) motionBlock = "";
                 if (activity == Activity.Calibration && (error != null || lease.Token.IsCancellationRequested))
                     calibration.Finish(error == null ? message : message + " · " + error);
                 if(result.State==BoardStopState.Unconfirmed) Revoke();
                 active = null;
                 activity = Activity.None;
-                SetStatus(message, result, error);
+                if (board==null || !board.Inhibited) SetStatus(message, result, error);
             }
         }
 
@@ -401,10 +462,16 @@ namespace MotorWorkbench
 
         public object HandleClearFault()
         {
+            int requestedAt=emergencyEpoch;
             return WithBoard((b, id) =>
             {
-                b.ClearFault();
-                lock (gate) { lastError = ""; status = "故障已清除"; }
+                b.ClearFault(()=>emergencyRequests==0 && requestedAt==emergencyEpoch);
+                lock (gate)
+                {
+                    if (b.Inhibited || emergencyRequests!=0) throw new IOException("急停已打断复位");
+                    lastError=motionBlock="";
+                    SetStatus("故障已清除",BoardStopResult.Idle,null);
+                }
                 return Snapshot();
             });
         }
@@ -448,7 +515,8 @@ namespace MotorWorkbench
         }
 
         readonly object debugGate = new object();
-        long lastPress, heldPress;
+        long lastPress, heldPress, debugCursor;
+        uint? debugFirstTick;
 
         public object HandleDebug(Dictionary<string, object> req)
         {
@@ -495,6 +563,7 @@ namespace MotorWorkbench
             lock (gate)
             {
                 current=board; prior=manual;
+                if (req.ContainsKey("connectionId") || req.ContainsKey("bootId")) RequireConnection(req);
                 if (Request.Bool(req,"holdMode",false) && Request.Str(req,"connectionId","")!=connectionId.ToString())
                     return Snapshot();
             }
@@ -506,6 +575,7 @@ namespace MotorWorkbench
                 if (start && Request.Bool(req,"heartbeat",false)) throw new InvalidOperationException("点动已结束，心跳不能重新启动，请重新操作");
                 var lease=start ? Start(Activity.Debug,"正在启动手动调试") : active;
                 lease.Token.ThrowIfCancellationRequested();
+                if (start) { debugCursor=current.Cursor; debugFirstTick=null; }
                 manual=next;
                 status=next.Message;
                 if (start) Task.Run(()=>RunWorker(lease,()=>ManualDrive.Run(lease,()=>manual),"手动调试已停止","手动调试异常停止"));
@@ -516,6 +586,7 @@ namespace MotorWorkbench
         void PollTelemetry()
         {
             var clock = Stopwatch.StartNew();
+            var rows=new List<BoardSession.Observation>();
             while (!disposed)
             {
                 Thread.Sleep(40);
@@ -527,10 +598,23 @@ namespace MotorWorkbench
                         nextAngle=DateTime.UtcNow.AddMilliseconds(200);
                         try{WithBoard((b,id)=>{b.PollAngle();return true;});}catch(Exception ex){status="空闲测角 · "+ex.Message;}
                     }
-                    var sample = board.Latest;
-                    if (sample.HasValue)
-                        Journal.Publish(ModernRunJournal.ToSample(sample.Value, clock.Elapsed.TotalSeconds, 0,
-                            activity == Activity.Debug ? manual.Speed : 0, -1, 0), false, activity == Activity.Debug);
+                    if (activity==Activity.Debug)
+                    {
+                        long now;
+                        try { board.ReadSince(ref debugCursor,rows,out now); }
+                        catch (IOException ex) { lastError=ex.Message; debugCursor=board.Cursor; continue; }
+                        foreach (var row in rows)
+                        {
+                            if (!debugFirstTick.HasValue) debugFirstTick=row.Sample.TickMs;
+                            double elapsed=unchecked(row.Sample.TickMs-debugFirstTick.Value)*.001;
+                            Journal.Publish(ModernRunJournal.ToSample(row.Sample,elapsed,0,manual.Speed,-1,0),false,true);
+                        }
+                    }
+                    else
+                    {
+                        var sample=board.Latest;
+                        if (sample.HasValue) Journal.Publish(ModernRunJournal.ToSample(sample.Value,clock.Elapsed.TotalSeconds,0,0,-1,0));
+                    }
                 }
             }
         }
@@ -555,7 +639,8 @@ namespace MotorWorkbench
                 if(Request.Bool(request,"revoke",false)) Revoke();
                 else
                 {
-                    if(board==null || transitioning) throw new InvalidOperationException("请先连接板卡");
+                    RequireConnection(request);
+                    if (board.Inhibited || emergencyRequests!=0 || motionBlock.Length!=0) throw new InvalidOperationException("请先确认板卡安全状态");
                     var next=new SessionEnvelope(request);
                     Revoke();
                     board.OnControlLost(next.Revoke);
@@ -601,8 +686,7 @@ namespace MotorWorkbench
             {
                 RefreshEnvelope();
                 if(envelope==null) throw new InvalidOperationException("自动化托管未开启、已到期或已撤销");
-                if(request.ContainsKey("connectionId") && Request.Str(request,"connectionId","")!=connectionId.ToString())
-                    throw new InvalidOperationException("板卡连接已变更，请重新读取设备能力。");
+                RequireConnection(request);
                 request["simulate"]=false;
                 var run=CompileExperiment(request);
                 run.Envelope=envelope;
@@ -630,7 +714,7 @@ namespace MotorWorkbench
                 {
                     var review=run.Review(b,settings);
                     if (motionBlock.Length!=0) review.errors.Add(motionBlock);
-                    return new {ok=true,connectionId=id,review};
+                    return new {ok=true,connectionId=id,bootId=b.Features.BootId,review};
                 }
             });
         }
@@ -652,8 +736,8 @@ namespace MotorWorkbench
             }
             lock (gate)
             {
-                if(!run.Preview && (board==null || board.IsVirtual ||
-                    (request.ContainsKey("connectionId") && Request.Str(request,"connectionId","")!=connectionId.ToString())))
+                if (!run.Preview) RequireConnection(request);
+                if(!run.Preview && board.IsVirtual)
                     throw new InvalidOperationException("请连接所选实机板卡，或切换到离线演练");
                 return Submit(run);
             }
@@ -702,7 +786,12 @@ namespace MotorWorkbench
 
         public object HandleRunStart(Dictionary<string,object> request)
         {
-            lock(gate) return Submit(FreePlan(request));
+            lock(gate)
+            {
+                var run=FreePlan(request);
+                if (!run.Preview) RequireConnection(request);
+                return Submit(run);
+            }
         }
 
         object Submit(TrialRun run)
@@ -879,7 +968,12 @@ namespace MotorWorkbench
             if (disposed) return;
             disposed = true;
             try { TransitionBoard(null, "none", ""); }
-            catch (IOException) { }
+            catch (IOException)
+            {
+                // Process teardown cannot transfer ownership to another board.
+                var current=board;
+                if (current!=null) try { current.Dispose(); } catch (IOException) { }
+            }
             telemetryThread.Join(250); if(aux!=null)aux.Dispose();
         }
 

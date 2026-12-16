@@ -134,6 +134,7 @@ static void publish(bench *b, uint8_t message)
             frame.length = MWB_BATCH_HEADER + MWB_POSITION_DRIVE_SAMPLE_SIZE;
             mwb_put_i16(p + MWB_POSITION_SAMPLE_DRIVE_CENTIC, b->input.drive_cc);
         }
+        if (b->brake_status_telemetry) frame.payload[frame.length++] = b->brake_status;
     }
     else if (message == MWB_TELEMETRY_BATCH && b->run_curve)
     {
@@ -577,7 +578,11 @@ static void regulate_v2(bench *b, uint32_t target_mnm)
         }
         /* Clamp the complete demand every tick, including feedforward changes between samples. */
         b->desired_mv = clamp(ff + b->live_pid_out, 0.0f, limit_mv);
-        if (low_slip) b->desired_mv = fminf(b->desired_mv, b->slew_mv);
+        if (low_slip)
+        {
+            b->brake_status |= MWB_BRAKE_LOW_SLIP;
+            b->desired_mv = fminf(b->desired_mv, b->slew_mv);
+        }
     }
     if (p->dac_slew_mv_s == 0) b->slew_mv = b->desired_mv;
     else
@@ -743,6 +748,7 @@ void bench_tick(bench *b, uint32_t now, const bench_inputs *inputs)
     int at_speed, at_load;
     b->now = now;
     b->input = *inputs;
+    b->brake_status = 0;
     uint32_t period = b->live_mode == MWB_LIVE_STREAM ? b->stream_period_ms : MWB_CONTROL_PERIOD_MS;
     if (b->tick_seen && now - b->last_tick > period && busy(b))
         latch(b, MWB_POWER);
@@ -865,7 +871,7 @@ void bench_tick(bench *b, uint32_t now, const bench_inputs *inputs)
     }
     if (b->offline_running && b->stage == MWB_COMPLETE) advance_offline(b);
     apply(b);
-    if (now - b->last_publish >= 20)
+    if (now - b->last_publish >= MWB_CONTROL_PERIOD_MS)
     {
         b->last_publish = now;
         publish(b, MWB_TELEMETRY_BATCH);
@@ -1157,6 +1163,7 @@ static uint8_t operate(bench *b, const uint8_t *data)
         return MWB_OK;
     case MWB_CLEAR_FAULT:
         if (reference) return MWB_WRONG_REFERENCE;
+        if (b->stop_pressed) return MWB_INTERLOCK_ACTIVE;
         if (b->stage != MWB_FAULT_LATCHED) return MWB_WRONG_STATE;
         if (!b->v2_enabled && (interlock(b) || magnitude(b->input.rpm_milli) > b->plan.speed_tol ||
             magnitude(b->input.torque_milli) > b->plan.unload_tol)) return MWB_INTERLOCK_ACTIVE;
@@ -1189,6 +1196,8 @@ static uint8_t apply_v2_params(bench *b, const uint8_t *p, uint8_t length)
     int save_flash = (p[MWB_PARAMS_FLAGS] & 1u) != 0;
     if (!bench_v2_decode_params(&next, p, length)) return MWB_INVALID_PAYLOAD;
     if (b->live_mode == MWB_LIVE_POSITION || b->live_mode == MWB_LIVE_STREAM || (save_flash && busy(b))) return MWB_WRONG_STATE;
+    if ((b->live_mode == MWB_LIVE_DEBUG || b->live_mode == MWB_LIVE_TORQUE) &&
+        b->motor_ma > next.motor_limit_ma) return MWB_UNSAFE_CONFIG;
     if (save_flash)
     {
         uint8_t blob[4 + MWB_PARAMS_SIZE - 5];
@@ -1214,13 +1223,13 @@ static uint8_t handle_zero_torque(bench *b)
     return MWB_OK;
 }
 
-static void handle_live_command(bench *b, const uint8_t *p)
+static uint8_t handle_live_command(bench *b, const uint8_t *p)
 {
     uint8_t mode;
     int32_t speed;
     uint32_t current;
-    if (!b->v2_enabled || mwb_get_u32(p) != b->boot) return;
-    if (b->stage == MWB_FAULT_LATCHED) return;
+    if (!b->v2_enabled || mwb_get_u32(p) != b->boot) return MWB_WRONG_BOOT;
+    if (b->stage == MWB_FAULT_LATCHED) return MWB_WRONG_STATE;
     mode = p[MWB_LIVE_MODE];
     if (mode == MWB_LIVE_IDLE || mode == MWB_LIVE_UNLOAD)
     {
@@ -1233,15 +1242,16 @@ static void handle_live_command(bench *b, const uint8_t *p)
         zero(b);
         enter(b, MWB_IDLE);
         apply(b);
-        return;
+        return MWB_OK;
     }
     if (b->stop_pressed || b->k2_stopped || b->offline_running ||
-        b->live_mode == MWB_LIVE_POSITION || b->live_mode == MWB_LIVE_STREAM) return;
-    if (mode != MWB_LIVE_DEBUG && mode != MWB_LIVE_TORQUE) return;
+        b->live_mode == MWB_LIVE_POSITION || b->live_mode == MWB_LIVE_STREAM) return MWB_WRONG_STATE;
+    if (mode != MWB_LIVE_DEBUG && mode != MWB_LIVE_TORQUE) return MWB_INVALID_PAYLOAD;
     speed = mwb_get_i32(p + MWB_LIVE_SPEED);
-    current = speed ? mwb_get_u32(p + MWB_LIVE_CURRENT) : 0;
-    if (speed && !current) current = b->v2.motor_limit_ma;
-    if (current > ENCOS_SPEED_CURRENT_MAX_MA) return;
+    current = mwb_get_u32(p + MWB_LIVE_CURRENT);
+    if (current > b->v2.motor_limit_ma || current > ENCOS_SPEED_CURRENT_MAX_MA) return MWB_UNSAFE_PLAN;
+    current = !speed ? 0 : current ? current : b->v2.motor_limit_ma;
+    if (speed && current < 100u) return MWB_UNSAFE_PLAN;
     b->last_heartbeat = b->now;
     b->run = mwb_get_u32(p + MWB_LIVE_RUN);
     if (b->run == 0) b->run = 1;
@@ -1263,6 +1273,7 @@ static void handle_live_command(bench *b, const uint8_t *p)
         b->curve_target = b->live_target_mnm;
         if (b->stage != MWB_LIVE_TRACK) enter(b, MWB_LIVE_TRACK);
     }
+    return MWB_OK;
 }
 
 static void send_angle(bench *b, uint16_t sequence)
@@ -1496,11 +1507,12 @@ static void receive(void *context, const mwb_frame *frame)
     const uint8_t *p = frame->payload;
     uint8_t status;
     int extended = b->stream_output && frame->length == 1 && p[0] == 1;
-    int drive_temp = b->position_output && frame->length == 1 && p[0] == MWB_REQUEST_DRIVE_TEMP;
+    int brake_status = b->stream_output && frame->length == 1 && p[0] == MWB_REQUEST_BRAKE_STATUS;
+    int drive_temp = b->position_output && ((frame->length == 1 && p[0] == MWB_REQUEST_DRIVE_TEMP) || brake_status);
     if (frame->message == MWB_GET_CAPS && (frame->length == 0 || extended))
     {
         mwb_frame caps = {0};
-        if (!extended) b->drive_temp_telemetry = 0;
+        if (!extended) b->drive_temp_telemetry = b->brake_status_telemetry = 0;
         caps.seq = frame->seq;
         caps.message = MWB_CAPS;
         caps.length = MWB_CAPS_SIZE;
@@ -1532,8 +1544,9 @@ static void receive(void *context, const mwb_frame *frame)
             (b->v2_enabled ? MWB_FEATURE_LIVE_STREAM : 0u) |
             (b->position_output ? (MWB_FEATURE_POSITION | MWB_FEATURE_MOTOR_PHASE_RANGE | MWB_FEATURE_DRIVE_TEMP) : 0u);
         b->drive_temp_telemetry = drive_temp;
+        b->brake_status_telemetry = brake_status;
         features.seq = frame->seq;
-        if (b->stream_output) bits |= MWB_FEATURE_STREAM_MODES;
+        if (b->stream_output) bits |= MWB_FEATURE_STREAM_MODES | MWB_FEATURE_BRAKE_STATUS;
         features.message = MWB_FEATURES;
         features.length = MWB_FEATURES_SIZE;
         mwb_put_u32(features.payload, b->boot);
@@ -1575,7 +1588,8 @@ static void receive(void *context, const mwb_frame *frame)
     }
     if (b->v2_enabled && frame->message == MWB_LIVE_COMMAND && frame->length == MWB_LIVE_CMD_SIZE)
     {
-        handle_live_command(b, p);
+        status = handle_live_command(b, p);
+        if (status != MWB_OK && p[MWB_LIVE_MODE] == MWB_LIVE_DEBUG) send_reply(b, frame, status, 0);
         return;
     }
     if (b->board_type == MWB_BOARD_V1 && frame->message == MWB_GET_SAVED_RECIPE && frame->length == 0)

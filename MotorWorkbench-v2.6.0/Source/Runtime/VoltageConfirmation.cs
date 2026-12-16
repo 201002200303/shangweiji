@@ -11,9 +11,11 @@ namespace MotorWorkbench
     {
         public readonly double stableMs,toleranceMv,timeoutS;
         public readonly int maxAgeMs;
+        internal readonly bool ConfirmOnReuse;
 
         internal VoltageConfirmation(Map step,bool automatic=false,bool stall=false)
         {
+            ConfirmOnReuse=!automatic;
             stableMs=Option.Read(step,"out1StableMs",stall?Option.Read(step,"lockStableMs",300):automatic?0:200);
             toleranceMv=Option.Read(step,"out1ToleranceMv",stall?-1:automatic?0:100);
             timeoutS=Option.Read(step,"out1TimeoutS",-1);

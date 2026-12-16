@@ -262,7 +262,7 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixt
     return ()=>{current=false;};
   },[state.hasReport,reportRunKey]);
   const demand=Number(values.peak??Number(values.rated)*Number(pkg?.ratedFraction));
-  const payload={id:pkg?.id,digest:pkg?.digest,bench,values,simulate,checkOnly:false,connectionId:state.connectionId};
+  const payload={id:pkg?.id,digest:pkg?.digest,bench,values,simulate,checkOnly:false,connectionId:state.connectionId,bootId:state.bootId};
   async function perform(action:()=>Promise<void>){
     setBusy(true);setError('');
     try{await action();}catch(e){setError(e instanceof Error ? e.message : String(e));}finally{setBusy(false);}

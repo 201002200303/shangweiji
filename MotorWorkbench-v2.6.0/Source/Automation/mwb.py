@@ -68,7 +68,7 @@ TOOLS = {
     "review": ("Read-only preflight. Supply id, digest, values, checkOnly and simulate in plan", {"plan": "object"}),
     "simulate": ("Start an isolated virtual run only", {"plan": "object"}),
     "connect": ("Connect the specified board serial port or virtual", {"device":"string"}),
-    "start": ("Run a package on the connected board with an active grant and any user-specified limits", {"plan":"object"}),
+    "start": ("Run an authorized package. Include connectionId and bootId from the reviewed board in plan", {"plan":"object"}),
     "stop": ("Request stop of the specified running trial and return confirmation", {"runId": "string"}),
     "analyze": ("Reanalyze supplied paired CSV text without motion. Writes a new local report",
                 {"csv": "string", "peak": "number", "period": "number", "name": "string"}),

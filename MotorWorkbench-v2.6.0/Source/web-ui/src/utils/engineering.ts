@@ -5,6 +5,29 @@ const brakeKeys=['brakeStart','brakeEnd','brakeAmp','brakeShape','brakeFreqHz','
   'lockTimeoutS','lockSpeedTolerancePct','lockStableMs','lockToleranceNm','lockTolerancePct','lockAverageMs','lockMaxGapMs',
   'lockMinRpm','lockMinimumS','waitForOut1','out1StableMs','out1ToleranceMv','out1TimeoutS','out1MaxAgeMs'] as const;
 const pick=(s:TrialStep,keys:readonly (keyof TrialStep)[])=>Object.fromEntries(keys.map(k=>[k,s[k]]));
+const stallKeys=['stallServo','sensitivity','frictionA','servoResolutionNm','servoKt','servoSlew','stallOut1',
+  'slipRpm','slipDeg','tripNm','stopCurrentRatio','preLockS','holdConfirmS','stallLockV','stallMaxCurrentA'] as const;
+export function changeTrialMode(s:TrialStep,mode:TrialStep['mode']):Partial<TrialStep> {
+  if(mode===s.mode)return {};
+  const stallSlots={...s.stallSlots};
+  if(s.mode!=='dual')stallSlots[s.mode]=pick(s,stallKeys);
+  const cleared=Object.fromEntries(stallKeys.map(key=>[key,undefined]));
+  return {...cleared,stallServo:'auto',sensitivity:'balanced',stallLockV:6,stallMaxCurrentA:1,
+    ...(mode==='dual'?{}:stallSlots[mode]),stallSlots,mode};
+}
+
+export function stallPath(s:TrialStep,fixtureKt?:number|null) {
+  if(s.stallServo && s.stallServo!=='auto')return s.stallServo;
+  const kt=s.servoKt||fixtureKt||0;
+  const a=Math.abs(s.stallStartNm), b=Math.abs(s.stallEndNm);
+  const peak=s.mode==='sine_stall'?s.sineStallPeakNm??50:
+    s.stallShape==='sine'||s.stallShape==='triangle'?a+Math.abs(s.stallAmpNm):
+    s.stallShape==='const'||(s.stallShape==='pulse'&&s.stallDuty===0)?a:
+    s.stallShape==='pulse'&&s.stallDuty===1?b:Math.max(a,b);
+  const tolerance=s.servoResolutionNm??peak/20;
+  return kt>0 && s.stallLockV>0 && s.stallMaxCurrentA<=327.67 && (!tolerance||kt*.01<=tolerance)?'current':'position';
+}
+
 export function changeMotor(s:TrialStep,mode:MotorMode):Partial<TrialStep> {
   if(mode===s.motorMode)return {};
   const motorSlots={...s.motorSlots,[s.motorMode]:pick(s,motorKeys)};
@@ -47,7 +70,7 @@ export function advice(s:TrialStep,kt?:number|null){
   const wait=s.mode==='dual'&&s.motorMode!=='rest'&&s.brakeMode==='direct_v'&&s.brakeShape==='const'&&s.waitForOut1;
   const prepare=seek?'寻压 '+s.brakeStart+' N·m · '+s.lockCurrentA+' A':wait?'等待 OUT1 稳定':s.mode==='dual'?'无需寻压':'抱闸 '+s.stallLockV+' V';
   const brake={off:'制动关闭',lock_nm:'保持寻得电压',closed_nm:'持续扭矩闭环',direct_v:'直接电压'}[s.brakeMode];
-  const path={auto:'自动选择控制路径',current:'电流主导',position:'位置级联'}[s.stallServo??'auto'];
+  const path=stallPath(s,kt)==='current'?'电流主导':s.mode==='sine_stall'?'正弦位置寻峰':'位置级联';
   const run=s.mode!=='dual'?path:s.motorMode==='rest'?'电机与制动均关闭':names[s.motorMode]+' · '+brake;
   let match:number|undefined;
   if(s.mode==='dual'){

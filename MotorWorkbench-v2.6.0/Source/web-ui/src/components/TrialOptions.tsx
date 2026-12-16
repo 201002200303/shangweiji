@@ -1,3 +1,4 @@
+import {stallPath} from '../utils/engineering';
 import type {TrialStep} from '../types';
 import {AdvancedFields,OptionInputs,out1Fields,stopFields,type OptionField} from './AdvancedFields';
 
@@ -14,7 +15,7 @@ const lockFields:OptionField[]=[
   ['lockStableMs','寻压判稳 ms','默认 500',1],['lockAverageMs','均值窗口 ms','默认 150',1],
   ['lockMaxGapMs','最大间隔 ms','默认 100',1],['lockMinimumS','最短寻压 s','默认 0.8'],
   ['lockToleranceNm','绝对容差 N·m','默认 0.03'],['lockTolerancePct','相对容差 %','默认 3'],
-  ['lockMinRpm','最低转速 rpm','默认 3'],['lockSpeedTolerancePct','转速容差 %','关闭'],
+  ['lockMinRpm','最低转速 rpm','0 关闭'],['lockSpeedTolerancePct','转速容差 %','关闭'],
   ['lockTimeoutS','寻压超时 s','默认 5'],...out1Fields
 ];
 
@@ -38,6 +39,8 @@ export function StallOptions({step,change,kt}:Props & {kt?:number|null}) {
         </select>
       </label>
     </div>
+    <p className="text-xs">生效策略 · {stallPath(step,kt)==='current'?'电流主导':step.mode==='sine_stall'?'正弦位置寻峰':'位置级联'}
+      {' · 滑移中止 '}{step.slipRpm?step.slipRpm+' rpm':'转速关闭'} / {step.slipDeg?step.slipDeg+'°':'角度关闭'}</p>
     <AdvancedFields fields={stopFields} values={step} change={change}>
       {current&&<>
         <div className="flex items-center justify-between">电流主导
@@ -54,7 +57,14 @@ export function StallOptions({step,change,kt}:Props & {kt?:number|null}) {
 
 export function BrakeOptions({step,change}:Props) {
   if(step.motorMode==='rest')return null;
-  if(step.brakeMode==='lock_nm')return <AdvancedFields fields={lockFields} values={step} change={change}/>;
+  if(step.brakeMode==='lock_nm')return <>
+    <label className="flex items-center gap-2 text-xs">
+      <input type="checkbox" checked={!!step.waitForOut1} onChange={e=>change({waitForOut1:e.target.checked})}/>
+      锁压及复用时等待 OUT1 回采稳定
+    </label>
+    <p className="text-xs">最低转速默认关闭。实测低于 1.5 rpm 时，板卡禁止继续加压。</p>
+    <AdvancedFields fields={lockFields} values={step} change={change}/>
+  </>;
   if(step.brakeMode!=='direct_v'||step.brakeShape!=='const')return null;
   return <>
     <label className="flex items-center gap-2 text-xs">

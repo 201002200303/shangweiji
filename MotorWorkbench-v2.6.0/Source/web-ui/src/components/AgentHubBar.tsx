@@ -24,7 +24,7 @@ export function AgentHubBar({state,folder,busy,active,reload}:Props) {
         const value=data.get(key);
         if(value)limits[key]=Number(value);
       }
-      await api.grant(limits);
+      await api.grant({...limits,connectionId:state.connectionId,bootId:state.bootId});
     } catch(e:any){fail(e.message)} finally{wait(false)}
   }
   return <section className="agent-hub">

@@ -77,6 +77,12 @@ namespace MotorWorkbench
         {
             try
             {
+                if (board.Inhibited)
+                {
+                    if (owner.HasValue) board.StopIfOwned(owner.Value);
+                    board.ConfirmEmergencyStop();
+                    return new BoardStopResult(BoardStopState.Confirmed,"板卡已报告急停锁存，需显式复位");
+                }
                 board.StopAndConfirm(owner);
                 return BoardStopResult.Idle;
             }

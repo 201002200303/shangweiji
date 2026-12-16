@@ -10,7 +10,8 @@ namespace MotorWorkbench
         readonly int maxTorqueAgeMs,stableMs,averageMs;
         readonly double minimumS,minRpm;
         double peakTorqueNm, peakSpeedRpm;
-        bool hasTorqueFeedback, hasSpeedFeedback;
+        internal const string LowSlipReason="欠滑移 · 实测转速低于 1.5 rpm，板卡禁止继续增加 OUT1，仍可卸载。";
+        bool hasTorqueFeedback, hasSpeedFeedback, lowSlip;
         uint? steadySince, lastTorqueStamp;
         long voltageSum;
         readonly Queue<KeyValuePair<uint,ushort>> settledVoltages=new Queue<KeyValuePair<uint,ushort>>();
@@ -33,6 +34,7 @@ namespace MotorWorkbench
 
         internal ushort? Observe(BoardSample sample,double elapsed,bool gap,long receptionAgeMs=0)
         {
+            lowSlip=sample.LowSlip;
             bool torqueFresh = sample.TorqueAgeMs <= maxTorqueAgeMs - receptionAgeMs;
             bool motorFresh = sample.MotorAgeMs <= 200 - receptionAgeMs;
             double torqueNm = Math.Abs(sample.TorqueMilliNm / 1000.0);
@@ -69,7 +71,8 @@ namespace MotorWorkbench
         internal string Diagnosis()
         {
             string diagnostics;
-            if (!hasTorqueFeedback) diagnostics = "未收到新鲜的 DYN-200 扭矩反馈，请检查测功仪接线和通信。";
+            if (lowSlip) diagnostics=LowSlipReason;
+            else if (!hasTorqueFeedback) diagnostics = "未收到新鲜的 DYN-200 扭矩反馈，请检查测功仪接线和通信。";
             else if (!hasSpeedFeedback) diagnostics = "未收到新鲜的电机转速反馈，请检查电机连接。";
             else if (peakSpeedRpm < minRpm)
                 diagnostics = string.Format("实测峰值 {0:F3} N·m，转速峰值仅 {1:F2} rpm，未达到 "+minRpm+" rpm 滑移门槛，请检查限流和制动负载。",

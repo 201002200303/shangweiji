@@ -183,6 +183,25 @@ test('fixture options expose the full catalog, ratio and distinct local gearbox 
   assert.match(rows.at(-1).detail,/12.5:1/);
 });
 
+const {changeTrialMode,stallPath}=await load('utils/engineering');
+test('stall strategies and slip limits survive switching independently',()=>{
+  const a=makeStep({mode:'stall',stallServo:'current',slipRpm:4,slipDeg:3,servoKt:2,stallMaxCurrentA:30});
+  const sine={...a,...changeTrialMode(a,'sine_stall')};
+  assert.equal(stallPath(sine),'position');
+  assert.equal(wire(sine).stallOptionsMode,'sine_stall');
+  for(const k of ['stallSlots','slipDeg','slipRpm','servoKt'])assert.ok(!(k in wire(sine)));
+  const b={...sine,stallServo:'position',slipRpm:12};
+  const dual={...b,...changeTrialMode(b,'dual')};
+  const back={...dual,...changeTrialMode(dual,'stall')};
+  assert.equal(wire(back).slipRpm,4);
+  assert.equal(wire(back).stallServo,'current');
+  assert.equal(wire({...back,...changeTrialMode(back,'sine_stall')}).slipRpm,12);
+  assert.equal(wire(restoreStep({...sine,servoSlipRpm:77})).slipRpm,undefined);
+});
+test('lock reuse carries OUT1 wait and the explicit low speed override',()=>{
+  const s=wire(makeStep({mode:'dual',brakeMode:'lock_nm',lockMinRpm:0,waitForOut1:true,out1StableMs:200}));
+  assert.equal(s.lockMinRpm,0);assert.equal(s.waitForOut1,true);assert.equal(s.out1StableMs,200);
+});
 const wire=s=>JSON.parse(JSON.stringify(serializeGroupsForRun([makeGroup({steps:[s]})],true)[0].steps[0]));
 test('stall limits are optional and clearing a migrated value removes it from the request',()=>{
   const s=makeStep({mode:'stall'});

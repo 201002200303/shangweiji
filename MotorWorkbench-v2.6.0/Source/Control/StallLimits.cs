@@ -33,6 +33,16 @@ namespace MotorWorkbench
             slipRpm=rpm; tripNm=trip; slipDeg=degrees; stopCurrentRatio=ratio;
         }
 
+        internal static StallLimits ForTrial(Map step,bool sine)
+        {
+            string mode=sine?"sine_stall":"stall";
+            if (ModernRequest.Str(step,"stallOptionsMode",mode)!=mode)
+                throw new ArgumentException("堵转策略和滑移参数属于另一模式，请重新选择。");
+            // Historical servoSlipRpm/servoTripNm and slip/trip belong to ordinary stall only.
+            return sine ? new StallLimits(Option.Read(step,"slipRpm"),Option.Read(step,"tripNm"),
+                Option.Read(step,"slipDeg"),Option.Read(step,"stopCurrentRatio")) : Parse(step);
+        }
+
         internal static StallLimits Parse(Map p)
         {
             return new StallLimits(Option.Read(p,p.ContainsKey("slipRpm")?"slipRpm":p.ContainsKey("servoSlipRpm")?"servoSlipRpm":"slip"),

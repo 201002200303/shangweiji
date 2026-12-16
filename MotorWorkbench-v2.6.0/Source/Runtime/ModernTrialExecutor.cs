@@ -155,7 +155,7 @@ namespace MotorWorkbench
                     }
 
                     var monitor=step.Limits==null?null:new StallMonitor(step.Limits,step.MaxCurrentA);
-                    if(step.Servo!=null || (step.Confirmation!=null && !continueFixed && (load==null || newLock)))
+                    if(step.Servo!=null || (step.Confirmation!=null && !continueFixed && (load==null || newLock || step.Confirmation.ConfirmOnReuse)))
                     {
                         double preparedAt=clock.Elapsed.TotalSeconds;
                         double remaining=budget.Remaining(preparedAt);
@@ -212,7 +212,10 @@ namespace MotorWorkbench
                         if (addToTotal && startingTotal >= 0) progress.TotalS = startingTotal + elapsed;
                     }
                 },
-                dto => journal.Publish(dto, true));
+                dto => {
+                    lock (gate) progress.Message=dto.stage=="LowSlip" ? AutoLoadController.LowSlipReason : "自动定载中 · 正在恒速寻压";
+                    journal.Publish(dto,true);
+                });
         }
 
         internal static ushort AcquireLoad(H723Connection b, uint owner, TrialAutoLoadPlan plan, double currentA,
@@ -243,7 +246,7 @@ namespace MotorWorkbench
                     if (sample.Stage == BoardStage.LiveTrack)
                     {
                         var dto = ModernRunJournal.ToSample(sample, baseTime + elapsed, plan.TargetNm, plan.SpeedRpm, stepIndex, round);
-                        dto.stage = "AutoLoad";
+                        dto.stage = sample.LowSlip ? "LowSlip" : "AutoLoad";
                         publish(dto);
                         var voltage=window.Observe(sample,elapsed,gap,b.FastForward ? 0 : age);
                         if (voltage.HasValue) return voltage.Value;
@@ -259,8 +262,10 @@ namespace MotorWorkbench
             StallMonitor monitor, BoardV2Params settings, Stopwatch clock, double baseTime, int stepIndex, int round, CancellationToken token)
         {
             double start = clock.Elapsed.TotalSeconds;
-            var baseline = board.Latest;
-            uint? lastTick = baseline.HasValue ? baseline.Value.TickMs : (uint?)null;
+            long cursor=board.Cursor;
+            var rows=new List<BoardSession.Observation>();
+            uint? firstTick=null;
+            double firstTime=0;
             double? positionAnchorDeg = step.MotorMode == H723Mode.Position ? board.InitialAngleDegrees() : (double?)null;
             var servo=step.Servo==null?null:new CurrentStallLoop(step.Servo,settings,monitor);
             bool first=true;
@@ -282,14 +287,16 @@ namespace MotorWorkbench
                 if (positionAnchorDeg.HasValue && cmd.Mode == H723Mode.Position)
                     cmd.AngleDegrees = positionAnchorDeg.Value + cmd.AngleDegrees;
                 board.Send(owner, cmd);
-                bool owned;long age;
-                var sample=board.Snapshot(owner,out owned,out age);
-                if (owned && sample.HasValue && sample.Value.TickMs!=lastTick &&
-                    (step.AutoLoad==null || sample.Value.Stage==BoardStage.LiveTrack))
+                long receivedAt;
+                board.ReadSince(ref cursor,rows,out receivedAt);
+                foreach (var row in rows)
                 {
-                    lastTick=sample.Value.TickMs;
-                    if(monitor!=null && servo==null) monitor.Check(sample.Value,board.FastForward?0:age);
-                    var dto = ModernRunJournal.ToSample(sample.Value, baseTime + elapsed,
+                    var sample=row.Sample;
+                    if (row.Owner!=owner || (step.AutoLoad!=null && sample.Stage!=BoardStage.LiveTrack)) continue;
+                    if (!firstTick.HasValue) { firstTick=sample.TickMs; firstTime=elapsed; }
+                    double at=firstTime+unchecked(sample.TickMs-firstTick.Value)*.001;
+                    if(monitor!=null && servo==null) monitor.Check(sample,board.FastForward?0:receivedAt-row.ReceivedMs);
+                    var dto = ModernRunJournal.ToSample(sample, baseTime + Math.Min(at,duration),
                         point.TargetTorqueNm, point.MotorValue, stepIndex, round);
                     dto.angleOrigin=positionAnchorDeg;
                     if(servo!=null){dto.motorCmd=cmd.CurrentA;dto.stage="CurrentStall";}
@@ -297,7 +304,7 @@ namespace MotorWorkbench
                     {
                         dto.stage="Executing";
                         dto.lockedBrakeV=lockedMv/1000.0;
-                        if (sample.Value.DacCommandMilliV == 0)
+                        if (sample.DacCommandMilliV == 0)
                             throw new InvalidOperationException("锁压执行期间 OUT1 意外归零，已停止试验。");
                     }
                     journal.Publish(dto, true);

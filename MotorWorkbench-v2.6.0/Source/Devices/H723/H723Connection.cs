@@ -7,6 +7,14 @@ namespace MotorWorkbench
 {
     internal enum H723Mode : byte { Rest, Speed, Position, Mit, Current, Torque, StallTorque }
 
+    // Wire units are milli-rpm / mA. ENCOS speed and position limits use 0.1 A steps.
+    internal static class DriveEncoding
+    {
+        internal const double MinRpm=int.MinValue/1000d, MaxRpm=int.MaxValue/1000d;
+        internal const double SpeedLimitA=ushort.MaxValue/10d, PositionLimitA=4095/10d;
+        internal const double PositionRpm=32767/10d, LimitStepA=.1;
+    }
+
     internal struct H723Setpoint
     {
         public const uint BrakeDirectMvFlag = 0x80000000u;
@@ -70,6 +78,11 @@ namespace MotorWorkbench
         internal object Channels(){return session.Channels();}
         internal void PollAngle(){session.PollAngle();}
         internal BoardSample? Snapshot(uint owner,out bool matches,out long age,out long stamp){return session.Snapshot(owner,out matches,out age,out stamp);}
+        internal long Cursor { get { return session.Cursor; } }
+        internal void ReadSince(ref long cursor, System.Collections.Generic.List<BoardSession.Observation> rows, out long now)
+        {
+            session.ReadSince(ref cursor,rows,out now);
+        }
         internal long ReceptionAgeMs { get { return session.LatestSampleAgeMs; } }
         internal H723Setpoint? LastSent { get; private set; }
         internal Action<H723Setpoint,BoardSample?> ValidateCommand;
@@ -88,7 +101,7 @@ namespace MotorWorkbench
             {
                 var legacy = session.QueryFeatures();
                 if ((legacy.Capabilities & 32) == 0) throw new IOException("板卡未声明流式模式，主通道需要 H723 v2.3 或更高版本。");
-                Features = session.QueryFeatures(legacy.SupportsDriveTemp ? BoardFeatures.DriveTempRequest : BoardFeatures.ExtendedRequest);
+                Features = session.QueryFeatures(legacy.SupportsBrakeStatus ? BoardFeatures.BrakeStatusRequest : legacy.SupportsDriveTemp ? BoardFeatures.DriveTempRequest : BoardFeatures.ExtendedRequest);
                 if (PeriodMs < 1 || PeriodMs >= BoardProtocol.HeartbeatTimeoutMs || Features.ModeMask == 0)
                     throw new IOException("板卡报告的指令周期或控制模式无效。");
             }
@@ -132,7 +145,7 @@ namespace MotorWorkbench
         {
             lock (sendGate)
             {
-                if (disposed || active) throw new InvalidOperationException("板卡已关闭或正在运行。");
+                if (disposed || active || session.Inhibited) throw new InvalidOperationException("板卡已关闭或正在运行。");
                 var caps = session.QueryCaps();
                 if (caps.Stage != BoardStage.Idle && caps.Stage != BoardStage.Complete)
                     throw new IOException("板卡未处于空闲状态 · " + caps.Stage + " " + caps.Fault);
@@ -144,7 +157,7 @@ namespace MotorWorkbench
         }
         private void Check()
         {
-            if (!active || disposed) throw new OperationCanceledException("板卡已停止。");
+            if (!active || disposed || session.Inhibited) throw new OperationCanceledException("板卡已停止。");
             if (session.Failure != null) throw new IOException(session.Failure);
             if (session.StreamRejection != null) throw new IOException(session.StreamRejection);
             if (session.StoppedByBoard(runId)) throw new OperationCanceledException("板卡已执行 K2 停止。");
@@ -198,12 +211,40 @@ namespace MotorWorkbench
         }
         private void AdvanceVirtual() { if (FastForward) virtualLink.Change(b => b.Advance((uint)PeriodMs)); }
         internal void Simulate(Action<VirtualBoard> action) { virtualLink.Change(action); }
+        internal void SendEmergencyStop() { session.EmergencyStop(); }
+        internal bool Inhibited { get { return session.Inhibited; } }
+        internal void ConfirmEmergencyStop()
+        {
+            var state=session.QueryCaps();
+            if (state.Stage!=BoardStage.FaultLatched || state.Fault!=BoardFault.EmergencyStop)
+                throw new IOException("未读回急停锁存 · "+state.Stage+" "+state.Fault);
+        }
+
+        internal void IdleBetweenProtocols(uint owner)
+        {
+            lock (sendGate)
+            {
+                if (owner!=runId) throw new OperationCanceledException("调试会话已结束");
+                Check();
+                session.SendLive(new BoardLiveCommand { Mode=BoardLiveMode.Idle },false);
+                ConfirmIdle();
+                Check();
+            }
+        }
+
+        internal void ConfirmManualMode(uint owner, bool debug)
+        {
+            var state=session.QueryCaps();
+            if (state.RunId!=owner || state.Stage!=(debug?BoardStage.DebugOpen:BoardStage.LiveTrack) || state.Fault!=BoardFault.None)
+                throw new IOException("板卡未确认手动模式 · "+state.Stage+" "+state.Fault);
+        }
+
         public void Stop()
         {
             lock (sendGate)
             {
                 active = false;
-                if (!disposed) session.SendLive(new BoardLiveCommand { Mode = BoardLiveMode.Idle }, false);
+                if (!disposed && !session.Inhibited) session.SendLive(new BoardLiveCommand { Mode = BoardLiveMode.Idle }, false);
             }
         }
         internal void StopIfOwned(uint owner)
@@ -237,7 +278,7 @@ namespace MotorWorkbench
             return result;
         }
         public H723PhaseRange PhaseRange() { return session.ReadPhaseRange(); }
-        public void ClearFault() { session.ClearFault(); }
+        public void ClearFault(Func<bool> stillRequested=null) { session.ClearFault(stillRequested); }
         public void ZeroTorque() { session.ZeroTorque(); }
         public void Dispose()
         {

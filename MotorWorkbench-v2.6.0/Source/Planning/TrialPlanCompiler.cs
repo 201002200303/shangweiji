@@ -39,7 +39,7 @@ namespace MotorWorkbench
             StableMs=Option.Count(options,"lockStableMs",500);
             AverageMs=Option.Count(options,"lockAverageMs",150);
             MaxGapMs=Option.Count(options,"lockMaxGapMs",100);
-            MinRpm=Option.Read(options,"lockMinRpm",3);
+            MinRpm=Option.Read(options,"lockMinRpm");
             MinimumS=Option.Read(options,"lockMinimumS",.8);
             ToleranceNm=Math.Max(Option.Read(options,"lockToleranceNm",.03),targetNm*Option.Read(options,"lockTolerancePct",3)/100);
         }
@@ -299,7 +299,7 @@ namespace MotorWorkbench
                 label=group+" / "+Name+" · 轴端电流闭环";
                 review.details.Add(label+" · K_eff="+Servo.kt+" N·m/A，摩擦电流 "+Servo.frictionA+" A，"+Servo.sensitivity+"，斜率 "+Servo.slewAps+" A/s。");
             }
-            if(Limits!=null) review.details.Add(label+" · 电流扭矩分辨率 "+(ResolutionNm>0?ResolutionNm+" N·m":"未知")+
+            if(Limits!=null) review.details.Add(label+" · 生效策略 "+(Servo!=null?"电流主导":SineStall!=null?"正弦位置寻峰":"位置级联")+" · 电流扭矩分辨率 "+(ResolutionNm>0?ResolutionNm+" N·m":"未知")+
                 "，可选中止值（0 关闭） "+Limits.slipRpm+" rpm / "+Limits.slipDeg+"° / "+Limits.tripNm+" N·m / 电流比例 "+Limits.stopCurrentRatio);
             if (!board.Supports(Servo==null?MotorMode:H723Mode.Current))
                 review.errors.Add(label + " · 板卡握手未声明该模式，请核对固件。");
@@ -659,7 +659,7 @@ namespace MotorWorkbench
                     InRange(Required(step,"lockSpeedRpm"), -3276.7, 3276.7, "lockSpeedRpm"),
                     InRange(Required(step,"lockCurrentA"), .1, 6553.5, "lockCurrentA"),
                     Option.Read(step,"lockTimeoutS",5),Option.Read(step,"lockSpeedTolerancePct"),step);
-                if(autoLoad.SpeedRpm==0 || Math.Abs(autoLoad.SpeedRpm)<autoLoad.MinRpm)
+                if(H723Setpoint.Milli(autoLoad.SpeedRpm)==0 || Math.Abs(autoLoad.SpeedRpm)<autoLoad.MinRpm)
                     throw new ArgumentException("lockSpeedRpm 必须非零，且绝对值不得小于 lockMinRpm。");
                 if(autoLoad.TimeoutS>0 && autoLoad.TimeoutS<Math.Max(autoLoad.MinimumS,autoLoad.StableMs*.001))
                     throw new ArgumentException("lockTimeoutS 小于判稳所需时间。");
@@ -670,8 +670,10 @@ namespace MotorWorkbench
                 if (brakeMode == TrialBrakeMode.ClosedTorque)
                     InRange(brake.Max, double.MinValue, MaxBrakeNm, "brakeTorque");
             }
-            VoltageConfirmation confirmation=autoLoad==null?null:new VoltageConfirmation(step,true);
-            if(brakeMode==TrialBrakeMode.DirectVoltage && ReadBool(step,"waitForOut1",false))
+            // A first lock always needs a fresh direct-voltage echo. Opt-in stability also applies on reuse.
+            bool waitForOut1=ReadBool(step,"waitForOut1",false);
+            VoltageConfirmation confirmation=autoLoad==null?null:new VoltageConfirmation(step,!waitForOut1);
+            if(brakeMode==TrialBrakeMode.DirectVoltage && waitForOut1)
             {
                 if(brake.Min!=brake.Max) throw new ArgumentException("waitForOut1 仅适用于固定制动电压。");
                 confirmation=new VoltageConfirmation(step);
@@ -698,7 +700,7 @@ namespace MotorWorkbench
                 : ReadWave(step,"stall","Nm","ramp",.5,2,.5,duration);
             ValidateBounds(wave,MinSignedWireValue,MaxSignedWireValue,"stallTorque");
             double peak=Math.Max(Math.Abs(wave.Min),Math.Abs(wave.Max));
-            var limits=StallLimits.Parse(step);
+            var limits=StallLimits.ForTrial(step,sine);
             var transmission=fixture!=null && fixture.ContainsKey("transmission") ? fixture["transmission"] as Dictionary<string,object> : null;
             var measurement=transmission!=null && transmission.ContainsKey("measurement") ? transmission["measurement"] as Dictionary<string,object> : null;
             double kt=Option.Read(step,"servoKt");
@@ -714,7 +716,7 @@ namespace MotorWorkbench
             {
                 double measuredFriction=measurement!=null && kt>0?Option.Read(measurement,"frictionNm")/kt:Option.Read(transmission,"idleA");
                 double friction=Option.Read(step,"frictionA",measuredFriction);
-                double slew=Positive(step,"servoSlew",sine?ReadDouble(step,"sineStallRampAps",amps):amps);
+                double slew=Positive(step,"servoSlew",amps);
                 var servo=new CurrentStallPlan(kt,amps,slew,mv,limits,friction,ReadString(step,"sensitivity","balanced"),step);
                 return new TrialStepPlan(name,duration,H723Mode.StallTorque,wave,currentA:amps,stallMv:mv,
                     servo:servo,limits:limits,resolutionNm:resolution,brakeMode:TrialBrakeMode.DirectVoltage);

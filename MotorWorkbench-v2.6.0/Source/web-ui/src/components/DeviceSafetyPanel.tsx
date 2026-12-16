@@ -55,7 +55,8 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
   const [jogCurrentA,setJogCurrentA]=useState(()=>workspace.get<number>("jogCurrentA",2));
   const [jogBrakeV,setJogBrakeV]=useState(()=>workspace.get<number>("jogBrakeV",0));
   const [stepDeg,setStepDeg]=useState(()=>workspace.get<number>('stepDeg',5));
-  const positionInvalid=stepDeg<.1||stepDeg>3600||positionRpm<1||positionRpm>500||positionCurrent<.2||positionCurrent>409.5||positionBrake<0||positionBrake>10;
+  const out1Max=params?Math.min(params.dacRangeMv,params.dacLimitMv||params.dacRangeMv)/1000:10;
+  const positionInvalid=stepDeg<.001||positionRpm<.1||positionRpm>3276.7||positionCurrent<.1||positionCurrent>409.5||positionBrake<0||positionBrake>out1Max;
   useEffect(()=>{
     for(const [key,value] of Object.entries({stepDeg,positionRpm,positionCurrent,positionBrake,jogRpm,jogCurrentA,jogBrakeV}))workspace.set(key,value);
   },[stepDeg,positionRpm,positionCurrent,positionBrake,jogRpm,jogCurrentA,jogBrakeV]);
@@ -166,7 +167,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
   };
 
   const latest = state.latest;
-  const debugDisabled = !state.connected || state.running || state.calibrating;
+  const debugDisabled = !state.connected || !!state.motionBlock || state.running || state.calibrating;
 
   const [edits, setEdits] = useState<{ source: BoardParams; values: Partial<SafetyValues> }>();
   const safetyValues = params && {
@@ -204,7 +205,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
 
   const sendDebug = async (active: boolean, rpm = debugRpm, cur = debugCurrentA, dac = debugDacV) => {
     try {
-      const result = await api.setDebug(active, rpm, cur, dac);
+      const result = await api.setDebug(active, rpm, cur, dac, {connectionId:state.connectionId??undefined,bootId:state.bootId??undefined});
       if (!active && result.stopMessage) onToast(result.stopMessage, result.stopResult === 'Unconfirmed');
     } catch (e: any) { onToast(e.message, true); }
   };
@@ -333,17 +334,17 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                 <div className="grid grid-cols-3 gap-2">
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>点动转速 (rpm)</span>
-                    <NumericInput step={5} min={1} max={500} value={jogRpm} onChange={(v) => setJogRpm(Math.max(1, Math.abs(v)))}
+                    <NumericInput step={5} min={.001} max={2147483.647} value={jogRpm} onChange={(v) => setJogRpm(Math.abs(v))}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>限流上限 (A)</span>
-                    <NumericInput step={0.5} min={0.2} value={jogCurrentA} onChange={(v) => setJogCurrentA(Math.max(0.2, v))}
+                    <NumericInput step={0.5} min={0.1} max={6553.5} value={jogCurrentA} onChange={(v) => setJogCurrentA(v)}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>联动 OUT1 (V)</span>
-                    <NumericInput step={0.5} min={0} max={10} value={jogBrakeV} onChange={(v) => setJogBrakeV(Math.max(0, Math.min(10, v)))}
+                    <NumericInput step={0.5} min={0} max={out1Max} value={jogBrakeV} onChange={(v) => setJogBrakeV(v)}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                 </div>
@@ -400,27 +401,27 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
             {debugTab === 'position' && (
               <div className="space-y-3 text-xs">
                 <div className="grid grid-cols-2 gap-2">
-                  <label className="space-y-1"><span>定位电流 0.2–409.5 A</span>
-                    <NumericInput step={0.1} min={.2} max={409.5} value={positionCurrent} onChange={setPositionCurrent} className="w-full h-[30px] px-2 studio-input tabular"/>
+                  <label className="space-y-1"><span>定位电流 0.1–409.5 A</span>
+                    <NumericInput step={0.1} min={.1} max={409.5} value={positionCurrent} onChange={setPositionCurrent} className="w-full h-[30px] px-2 studio-input tabular"/>
                   </label>
                   <label className="space-y-1">
-                    <span style={{ color: 'var(--muted)' }}>相对步距 0.1–3600°</span>
-                    <NumericInput step={1} min={0.1} max={3600} value={stepDeg} onChange={(v) => setStepDeg(v)}
+                    <span style={{ color: 'var(--muted)' }}>相对步距 °</span>
+                    <NumericInput step={1} min={0.001} value={stepDeg} onChange={(v) => setStepDeg(v)}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <label className="space-y-1">
-                    <span style={{ color: 'var(--muted)' }}>期望速度 1–500 rpm</span>
-                    <NumericInput step={2} min={1} max={500} value={positionRpm} onChange={(v) => setPositionRpm(v)}
+                    <span style={{ color: 'var(--muted)' }}>期望速度 0.1–3276.7 rpm</span>
+                    <NumericInput step={2} min={.1} max={3276.7} value={positionRpm} onChange={(v) => setPositionRpm(v)}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>抱闸 OUT1 (V)</span>
-                    <NumericInput step={0.5} min={0} max={10} value={positionBrake} onChange={(v) => setPositionBrake(v)}
+                    <NumericInput step={0.5} min={0} max={out1Max} value={positionBrake} onChange={(v) => setPositionBrake(v)}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                 </div>
                 <div className="text-[11px]" style={{ color: 'var(--muted)' }}>
-                  {positionInvalid?'请核对步距、速度、电流及 OUT1 0–10 V 范围。':'按住相对定位，松开即释放。'}
+                  {positionInvalid?`请核对步距、速度、电流及 OUT1 0–${out1Max} V 范围。`:'按住相对定位，松开即释放。'}
                 </div>
                 <div className="grid grid-cols-3 gap-2 select-none">
                   {([-10, -2, -0.5, 0.5, 2, 10] as const).map((deg) => (
@@ -475,7 +476,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                     <span className="tabular font-semibold">{debugDacV.toFixed(2)} V</span>
                   </div>
                   <input
-                    type="range" min={0} max={10} step={0.1} value={debugDacV}
+                    type="range" min={0} max={out1Max} step={0.001} value={debugDacV}
                     onChange={(e) => setDebugDacV(Number(e.target.value))}
                     className="w-full"
                     style={{ accentColor: 'var(--ink)' }}
@@ -484,7 +485,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                 <div className="grid grid-cols-2 gap-2 items-end">
                   <label className="space-y-1">
                     <span style={{ color: 'var(--muted)' }}>试探相电流幅值 (A)</span>
-                    <NumericInput step={0.2} min={0.1} value={effortA} onChange={(v) => setEffortA(Math.max(0.1, Math.abs(v)))}
+                    <NumericInput step={0.01} min={0.01} value={effortA} onChange={setEffortA}
                       className="w-full h-[30px] px-2 studio-input tabular" />
                   </label>
                   <button
@@ -538,7 +539,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
                     <span className="tabular font-semibold">{debugDacV.toFixed(2)} V</span>
                   </div>
                   <input
-                    type="range" min={0} max={10} step={0.1} value={debugDacV}
+                    type="range" min={0} max={out1Max} step={0.001} value={debugDacV}
                     onChange={(e) => {
                       const v = Number(e.target.value);
                       setDebugDacV(v);

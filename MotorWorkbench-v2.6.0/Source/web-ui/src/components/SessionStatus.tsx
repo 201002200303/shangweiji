@@ -9,7 +9,7 @@ export function SessionAlerts({state,streamBroken,inputNotice,setInputNotice}:{
   const loadTarget = state.lockedTargetNm?.toFixed(2);
   const loadVoltage = state.lockedBrakeV?.toFixed(2);
   const lockedLoad = state.running && state.lockStage === 'Executing' && loadVoltage !== undefined;
-  const loadStatus = seekingLoad
+  const loadStatus = state.status?.includes('欠滑移') || state.status?.includes('等待 OUT1') ? state.status : seekingLoad
     ? `自动定载中（目标 ${loadTarget} N·m · 正在恒速寻压…）`
     : lockedLoad ? `已锁定 ${loadTarget} N·m @ ${loadVoltage} V · 正在运行${state.runStepName || '试验波形'}` : '';
 

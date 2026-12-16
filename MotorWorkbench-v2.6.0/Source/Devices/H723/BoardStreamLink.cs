@@ -21,7 +21,7 @@ namespace MotorWorkbench
         public BoardSerialLink(string name, int baudRate = 921600)
         {
             port = new SerialPort(name, baudRate, Parity.None, 8, StopBits.One) {
-                Handshake = Handshake.None, ReadTimeout = 10, WriteTimeout = 100
+                Handshake = Handshake.None, ReadBufferSize = 65536, ReadTimeout = 10, WriteTimeout = 100
             };
             try { port.Open(); }
             catch { port.Dispose(); throw; }

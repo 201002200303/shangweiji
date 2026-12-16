@@ -33,7 +33,7 @@ namespace MotorWorkbench
             // A completed USB write is not a CAN acknowledgement.
             sentMode=p.Mode.ToString();
             if(p.Mode==H723Mode.StallTorque || (!p.BrakeDirect && p.Mode!=H723Mode.Rest)
-                || stage=="CurrentStall" || stage=="AutoLoad" || (p.Mode==H723Mode.Position && lockedBrakeV.HasValue)
+                || stage=="CurrentStall" || stage=="AutoLoad" || stage=="LowSlip" || (p.Mode==H723Mode.Position && lockedBrakeV.HasValue)
                 || (p.Mode==H723Mode.Current && targetTorque!=0 && !lockedBrakeV.HasValue))
                 controlTarget=targetTorque;
             double? value=null;
@@ -527,7 +527,7 @@ namespace MotorWorkbench
 
         static double? TrackingError(ModernSampleDto s)
         {
-            if (!s.torque.HasValue || s.stage=="AutoLoad" || (s.sentMode!=null && !s.controlTarget.HasValue) || (s.lockedBrakeV.HasValue && s.sentMode!="Position")) return null;
+            if (!s.torque.HasValue || s.stage=="AutoLoad" || s.stage=="LowSlip" || (s.sentMode!=null && !s.controlTarget.HasValue) || (s.lockedBrakeV.HasValue && s.sentMode!="Position")) return null;
             return (s.sentBrakeNm.HasValue ? Math.Abs(s.torque.Value) : s.torque.Value) - s.targetTorque;
         }
 

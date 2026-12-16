@@ -104,7 +104,7 @@ typedef struct {
     bench_apply_params v2_apply;
     bench_store_recipe v2_save;
     bench_position_output position_output;
-    uint8_t drive_temp_telemetry;
+    uint8_t drive_temp_telemetry, brake_status_telemetry, brake_status;
     int32_t position_origin_mdeg, position_target_mdeg;
     uint32_t position_speed_mrpm;
     encos_ranges drive_ranges;

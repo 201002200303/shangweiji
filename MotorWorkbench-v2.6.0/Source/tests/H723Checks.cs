@@ -68,7 +68,56 @@ namespace MotorWorkbench
                 Console.WriteLine("PASS H723 virtual Flash reboot; 12000 commands / 60 s, measured {0:F3} -> {1:F3} Nm; K2/Idle/watchdog 600 ms zero, overshoot accepted, current=-2.250 A",
                     pos.TorqueMilliNm/1000.0,neg.TorqueMilliNm/1000.0);
             }
+            using (var c=H723Connection.OpenVirtual(5,true))
+            {
+                long cursor=c.Cursor, now;
+                var rows=new System.Collections.Generic.List<BoardSession.Observation>();
+                var journal=new ModernRunJournal();
+                int drained=0;
+                uint? prior=null;
+                for (int n=0;n<200;n++)
+                {
+                    c.Simulate(v=>v.Advance(40));
+                    c.ReadSince(ref cursor,rows,out now);
+                    Assert(rows.Count==8,"USB burst must retain all eight 5 ms frames");
+                    foreach(var row in rows)
+                    {
+                        var sample=row.Sample;
+                        Assert(!prior.HasValue || sample.TickMs-prior.Value==5,"5 ms board clock");
+                        prior=sample.TickMs;
+                        journal.Publish(ModernRunJournal.ToSample(sample,sample.TickMs*.001,0,0,-1,0),false,true);
+                    }
+                    drained+=journal.Drain().Count;
+                }
+                Assert(drained==1600 && journal.Drain()==null && c.Failure==null,"scope drain without loss");
+                Console.WriteLine("PASS 1600 consecutive 5 ms samples through 40 ms bursts and scope drain");
+            }
             VirtualBrakeSlew();
+            using(var c=H723Connection.OpenVirtual(5,true))
+            {
+                var prm=c.ReadParams();
+                prm.MotorLimitMilliA=450000;
+                prm.DacLimitMilliV=750;
+                c.ApplyParams(prm,false);
+                var lease=new BoardActivityCoordinator().Acquire(c);
+                var scan=new BrakeCalibrationRunner();
+                try
+                {
+                    scan.Scan(lease,new System.Collections.Generic.Dictionary<string,object>{
+                        {"currentA",410},{"speedRpm",550},{"maxMv",700},{"stepMv",100},
+                        {"maxTorqueNm",10},{"settleMs",100},{"sampleMs",150}},new ModernRunJournal());
+                    Assert(scan.Snapshot().Points.Length>0,"board-bounded high current / low voltage scan");
+                }
+                finally {lease.Complete();}
+                var owner=c.BeginRun();
+                c.Send(owner,new H723Setpoint{Mode=H723Mode.Speed,SpeedRpm=1,CurrentA=2,BrakeNm=1});
+                for(int i=0;i<60;i++) c.Send(owner,new H723Setpoint{Mode=H723Mode.Speed,SpeedRpm=1,CurrentA=2,BrakeNm=1});
+                Assert(c.Latest.Value.LowSlip,"low slip indication negotiated");
+                var window=new AutoLoadController(1,100);
+                window.Observe(c.Latest.Value,.3,false);
+                Assert(window.Diagnosis().Contains("欠滑移"),"low slip diagnosis");
+                c.StopAndConfirm(owner);
+            }
             Trajectories();
 
         }
@@ -101,10 +150,15 @@ namespace MotorWorkbench
                 Assert(connection.Latest.Value.DacCommandMilliV == 0 && connection.Latest.Value.MotorCurrentMilliA == 0,
                     "Rest clears OUT1 without waiting for the slew time");
 
+                connection.IdleBetweenProtocols(owner);
                 connection.SendDebug(owner, 20, 1, 5);
+                connection.ConfirmManualMode(owner,true);
                 connection.Simulate(board => board.Advance(60));
                 Assert(connection.Latest.Value.Stage == BoardStage.DebugOpen && connection.Latest.Value.DacCommandMilliV == 3,
                     "open-loop debug uses the same fractional slew");
+                connection.IdleBetweenProtocols(owner);
+                connection.Send(owner,command);
+                connection.ConfirmManualMode(owner,false);
                 connection.Stop();
                 connection.ConfirmIdle();
             }

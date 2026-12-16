@@ -92,7 +92,7 @@ namespace MotorWorkbench
             {
                 now += period;
                 if (livePeriod > 0 && !Active) LiveCycle(); else Cycle();
-                if (now % 20 == 0) Publish(false);
+                if (livePeriod > 0 || now % 20 == 0) Publish(false);
             }
         }
 
@@ -397,9 +397,10 @@ namespace MotorWorkbench
             sample.AngleMilliDegrees = (int)Math.Round(liveAngle);
             sample.HasDriveTemp = driveTelemetry && motorSeen && MotorFeedbackEnabled;
             sample.DriveCentiC = DriveTemperature;
+            sample.LowSlip = lowSlipActive && Stage==BoardStage.LiveTrack;
             sample.MotorCurrentMilliA = InjectedCurrentMilliA ?? liveCurrent;
             sample.BusCurrentMilliA = Math.Abs(sample.MotorCurrentMilliA) / 2;
-            Send(new BoardTelemetry { BootId = BootId, RunId = RunId, IsPosition = livePeriod != 0,
+            Send(new BoardTelemetry { BootId = BootId, RunId = RunId, IsPosition = livePeriod != 0, HasBrakeStatus = brakeStatusTelemetry,
                 Samples = new[] { sample } }.Encode(publishSequence++, alarm));
         }
 

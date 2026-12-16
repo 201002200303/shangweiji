@@ -258,11 +258,11 @@ namespace MotorWorkbench
         {
             var b = lease.Board;
             var token = lease.Token;
-            double maxTorqueNm = Range(Request.Dbl(req, "maxTorqueNm", 2.8), 0.2, 500.0, "maxTorqueNm");
-            double currentA = Range(Request.Dbl(req, "currentA", 1.0), 0.2, 400.0, "currentA");
-            double speedRpm = Range(Request.Dbl(req, "speedRpm", 20.0), 1.0, 300.0, "speedRpm");
-            int maxMv = (int)Range(Request.Int(req, "maxMv", 6000), 1000, 10000, "maxMv");
-            int stepMv = (int)Range(Request.Int(req, "stepMv", 500), 200, 2000, "stepMv");
+            double maxTorqueNm = Range(Request.Dbl(req, "maxTorqueNm", 2.8), .001, int.MaxValue/1000d, "maxTorqueNm");
+            double currentA = Range(Request.Dbl(req, "currentA", 1.0), DriveEncoding.LimitStepA, DriveEncoding.SpeedLimitA, "currentA");
+            double speedRpm = Range(Request.Dbl(req, "speedRpm", 20.0), .001, DriveEncoding.MaxRpm, "speedRpm");
+            int maxMv = (int)Range(Request.Int(req, "maxMv", 6000), 1, ushort.MaxValue, "maxMv");
+            int stepMv = (int)Range(Request.Int(req, "stepMv", 500), 1, ushort.MaxValue, "stepMv");
             var window=new ScanWindow(req);
             bool bidirectional = Request.Bool(req, "bidirectional", false);
             var boardLimits = b.ReadParams();
@@ -361,9 +361,9 @@ namespace MotorWorkbench
         public object Verify(BoardActivityCoordinator.Lease lease, Dictionary<string, object> req)
         {
             var b = lease.Board;
-            double targetNm = Range(Request.Dbl(req, "targetNm", 1.5), 0.2, 500.0, "targetNm");
-            double currentA = Range(Request.Dbl(req, "currentA", 1.0), 0.2, 400.0, "currentA");
-            double speedRpm = Range(Request.Dbl(req, "speedRpm", 20.0), 1.0, 300.0, "speedRpm");
+            double targetNm = Range(Request.Dbl(req, "targetNm", 1.5), .001, int.MaxValue/1000d, "targetNm");
+            double currentA = Range(Request.Dbl(req, "currentA", 1.0), DriveEncoding.LimitStepA, DriveEncoding.SpeedLimitA, "currentA");
+            double speedRpm = Range(Request.Dbl(req, "speedRpm", 20.0), .001, DriveEncoding.MaxRpm, "speedRpm");
             var settings = b.ReadParams();
             CheckSensor(req,settings);
             double boardLimitA = settings.MotorLimitMilliA / 1000.0;
@@ -374,7 +374,7 @@ namespace MotorWorkbench
             var targets = new List<double>();
             if (Request.Bool(req,"threeLoads",false))
             {
-                double low=Range(Request.Dbl(req,"lowNm",0),.2,targetNm,"lowNm");
+                double low=Range(Request.Dbl(req,"lowNm",0),.001,targetNm,"lowNm");
                 double mid=Range(Request.Dbl(req,"middleNm",0),low,targetNm,"middleNm");
                 if (!(low<mid && mid<targetNm)) throw new ArgumentException("请按低、中、高顺序输入三个不同目标。");
                 targets.Add(low); targets.Add(mid);

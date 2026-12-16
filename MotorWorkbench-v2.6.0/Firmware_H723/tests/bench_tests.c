@@ -1739,6 +1739,9 @@ static void stream_regression(void)
         assert(f.mv && f.ma && f.speed < 0);
         held_heartbeat = f.board.last_heartbeat;
         held_mv = f.mv;
+        mwb_put_u32(live.payload + MWB_LIVE_CURRENT, f.board.v2.motor_limit_ma + 1);
+        feed(&f, &live);
+        assert(f.last.message == MWB_NACK && f.board.motor_ma == 2000 && f.board.last_heartbeat == held_heartbeat);
         mwb_put_i32(live.payload + MWB_LIVE_SPEED, 30000);
         mwb_put_u32(live.payload + MWB_LIVE_CURRENT, 6553600);
         feed(&f, &live);
@@ -1747,6 +1750,34 @@ static void stream_regression(void)
         live.payload[MWB_LIVE_MODE] = MWB_LIVE_IDLE;
         feed(&f,&live);
         assert(!f.mv && !f.ma && !f.speed && f.board.stage == MWB_IDLE);
+        stream_point(&f, MWB_STREAM_SPEED, 0, 1000, 1000, 0, 0, 2000);
+        live.payload[MWB_LIVE_MODE] = MWB_LIVE_DEBUG;
+        mwb_put_u32(live.payload + MWB_LIVE_CURRENT, 1000);
+        feed(&f, &live);
+        assert(f.last.message == MWB_NACK && f.board.live_mode == MWB_LIVE_STREAM);
+        mwb_frame query = {0};
+        query.message = MWB_GET_FEATURES;
+        query.length = 1;
+        query.payload[0] = MWB_REQUEST_BRAKE_STATUS;
+        feed(&f, &query);
+        assert(mwb_get_u32(f.last.payload + MWB_FEATURES_BITS) & MWB_FEATURE_BRAKE_STATUS);
+        step(&f, 1000, 0);
+        assert(mwb_payload_length_valid(&f.last) && f.last.payload[f.last.length-1] == MWB_BRAKE_LOW_SLIP && !f.mv);
+        step(&f, 2000, 0);
+        assert(!f.last.payload[f.last.length-1]);
+        control(&f, MWB_ESTOP, 0);
+        live.payload[MWB_LIVE_MODE] = MWB_LIVE_IDLE;
+        feed(&f, &live);
+        assert(f.board.stage == MWB_FAULT_LATCHED && f.board.fault == MWB_EMERGENCY_STOP && !f.mv && !f.ma);
+        control(&f, MWB_CLEAR_FAULT, 0);
+        assert(f.board.stage == MWB_IDLE);
+        uint16_t seq = f.board.publish_seq;
+        for (int i=0; i<2000; ++i) {
+            step(&f, 0, 0);
+            assert(f.last.seq == seq++ && mwb_payload_length_valid(&f.last));
+            assert(mwb_get_u32(f.last.payload + MWB_BATCH_HEADER + MWB_SAMPLE_TICK) == f.now);
+        }
+        puts("PASS: 2000 consecutive 5 ms frames, low slip status, protocol exclusion, ESTOP latch and reset");
         puts("PASS: legacy debug rejects an overflowing current limit and Idle resets OUT1 and current immediately");
     }
     {
