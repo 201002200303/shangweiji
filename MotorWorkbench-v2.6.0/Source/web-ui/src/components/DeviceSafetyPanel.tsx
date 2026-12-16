@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {CommitSettings, StartupDefaults} from './BoardSettings';
+import {workspace} from '../utils/workspace';
 import { NumericInput } from './NumericInput';
 import { api,req } from '../api';
 import { AppState, BoardParams, SafetyParamsPatch } from '../types';
@@ -11,7 +13,7 @@ interface Props {
   paramsError: string;
   savingSafety: boolean;
   onRefreshParams: () => void;
-  onSaveSafety: (patch: SafetyParamsPatch) => void;
+  onSaveSafety: CommitSettings;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
@@ -37,11 +39,13 @@ type SafetyValues = Record<typeof SAFETY_FIELDS[number]['key'] | 'protectMask' |
 export const DeviceSafetyPanel: React.FC<Props> = ({
   state, params, paramsLoading, paramsError, savingSafety, onRefreshParams, onSaveSafety, onToast
 }) => {
-  const [port,setPort]=useState(""),[mode,setMode]=useState(1);
+  const [port,setPort]=useState(()=>workspace.get<string>('auxPort','')),[mode,setMode]=useState(()=>workspace.get<number>('auxMode',1));
+  useEffect(()=>{workspace.set('auxPort',port);workspace.set('auxMode',mode)},[port,mode]);
   const aux=state.auxEncoder, channels=state.channels;
   useEffect(()=>{const poll=()=>req("/api/monitor").catch(()=>{});poll();const t=setInterval(poll,1500);return ()=>clearInterval(t)},[]);
   const act=(action:string)=>req("/api/aux-encoder/"+action,{method:"POST",body:JSON.stringify({port,vescMode:mode})}).catch(e=>onToast(e.message,true));
-  const [debugTab, setDebugTab] = useState<'jog' | 'position' | 'effort' | 'continuous'>('jog');
+  const [debugTab, setDebugTab] = useState<'jog' | 'position' | 'effort' | 'continuous'>(()=>workspace.get('debugTab','jog'));
+  useEffect(()=>workspace.set('debugTab',debugTab),[debugTab]);
   const [jogRpm, setJogRpm] = useState<number>(15);
   const [jogCurrentA, setJogCurrentA] = useState<number>(2.0);
   const [jogBrakeV, setJogBrakeV] = useState<number>(0);
@@ -629,11 +633,12 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-[13.5px] font-semibold">硬件安全联锁与保护阈值</h3>
-              <p className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>保存后写入 STM32H723 内部 Flash 持久生效</p>
+              <p className="text-[11.5px] mt-0.5" style={{ color: 'var(--muted)' }}>临时应用到 RAM，重启后恢复上电默认值</p>
             </div>
+            {hasChanges&&<button className="studio-btn px-2 py-1" disabled={safetyLocked} onClick={()=>setEdits(undefined)}>恢复读值</button>}
             <button onClick={() => onSaveSafety(patch)} disabled={safetyLocked || !hasChanges}
               className="h-[32px] px-4 studio-btn-primary text-xs flex items-center gap-1.5">
-              <Check className="w-3.5 h-3.5" /> {savingSafety ? '正在写入…' : '写入板卡 Flash'}
+              <Check className="w-3.5 h-3.5" /> {savingSafety ? '正在写入…' : '临时应用保护设置'}
             </button>
           </div>
 
@@ -692,7 +697,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
             <div>
               <span className="font-medium">DYN-200 扭矩方向</span>
               <span className="ml-2 text-[11px]" style={{ color: 'var(--muted)' }}>
-                选择后点击写入板卡 Flash 生效。堵转前核对正电流对应正扭矩。
+                点击临时应用后生效。堵转前核对正电流对应正扭矩。
               </span>
             </div>
             <div className="inline-flex rounded-md p-0.5 hairline" style={{ background: 'var(--surface-2)' }}>
@@ -719,6 +724,7 @@ export const DeviceSafetyPanel: React.FC<Props> = ({
             </div>
           </div>
         </div>
+        <StartupDefaults params={params} busy={safetyLocked} commit={onSaveSafety} edited={hasChanges}/>
       </div>
     </div>
   );

@@ -233,7 +233,12 @@ namespace MotorWorkbench
                 preset.Name = preset.Name.Trim();
                 preset.UpdatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
                 int idx = list.FindIndex(p => string.Equals(p.Name, preset.Name, StringComparison.OrdinalIgnoreCase));
-                if (idx >= 0) list[idx] = preset.Clone();
+                if (idx >= 0) {
+                    var previous=list[idx];
+                    list[idx]=preset.Clone();
+                    Validate(list,preset.Name);
+                    PlanRevisions.Archive(previous);
+                }
                 else list.Insert(0, preset.Clone());
                 SaveAllLocked(list,preset.Name);
                 return list;
@@ -245,7 +250,8 @@ namespace MotorWorkbench
             lock (Gate)
             {
                 var list = LoadAll();
-                list.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+                var previous=list.SingleOrDefault(p=>string.Equals(p.Name,name,StringComparison.OrdinalIgnoreCase));
+                if(previous!=null) { PlanRevisions.Archive(previous); list.Remove(previous); }
                 string selected=Selected();
                 SaveAllLocked(list,string.Equals(name,selected,StringComparison.OrdinalIgnoreCase)?"":selected);
                 return list;

@@ -13,9 +13,25 @@ namespace MotorWorkbench
         public string sensorName="",brakeName="",moduleName="",gearboxName="";
         public double? sensorRangeNm=null,brakeRatedNm=null,customKtNmPerA=null;
 
-        internal string Identity(){return JointModuleProfile.Json.Serialize(this);}
-        internal bool SameFixture(Transmission other){return other!=null && Identity()==other.Identity();}
+        // Only public instance fields describe the mounting. A serializer may enumerate them
+        // in a different order after reading XML/JSON or warming the reflection cache.
+        static readonly System.Reflection.FieldInfo[] fixtureFields=typeof(Transmission)
+            .GetFields(System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public)
+            .OrderBy(field=>field.Name,StringComparer.Ordinal).ToArray();
+
+        internal string Identity()
+        {
+            var values=new System.Collections.Generic.SortedDictionary<string,object>(StringComparer.Ordinal);
+            foreach(var field in fixtureFields) values.Add(field.Name,field.GetValue(this));
+            return JointModuleProfile.Json.Serialize(values);
+        }
+
+        internal bool SameFixture(Transmission other)
+        {
+            return other!=null && fixtureFields.All(field=>object.Equals(field.GetValue(this),field.GetValue(other)));
+        }
         internal double? calibratedKtNmPerA;
+        internal string presetName;
         internal void SetCalibration(CalibrationFit fit){
             // Simulation results are evidence for the virtual fixture only.
             calibratedKtNmPerA=fit==null||fit.@virtual ? null : fit.ktNmPerA;
@@ -28,6 +44,7 @@ namespace MotorWorkbench
         internal JointModuleProfile motor,dut;
         internal sealed class Imported
         {
+            public string presetName=null;
             public JointModuleProfile jointModule=null;
             public ImportedTransmission transmission=null;
         }
@@ -37,6 +54,7 @@ namespace MotorWorkbench
             if (string.IsNullOrWhiteSpace(moduleId)) moduleId="custom";
             motor=frozen==null?modules.SingleOrDefault(p=>p.id==moduleId):frozen.jointModule;
             if (motor==null) motor=new JointModuleProfile{id="custom",model=moduleId,dataSource="未收录型号"};
+            if(motor.kind=="gearbox") throw new ArgumentException("动力端请选择关节模组。");
             if (motor.id=="custom") {
                 motor.gearRatio=customRatio;
                 motor.ratedTorqueNm=customRated;
@@ -70,7 +88,10 @@ namespace MotorWorkbench
             integral=target.HasValue?Math.Max(.35*target.Value,1.5)*ff:null;
             slew=target.HasValue?Math.Max(24*target.Value/period,2)*ff:null;
             string loads=rated.HasValue?string.Join(",",new[]{.1,.2,.3}.Select(x=>(rated.Value*x).ToString("G8",System.Globalization.CultureInfo.InvariantCulture))):null;
-            return new {jointModule=motor,context=this,transmission=new {mode,dut,externalRatio=ratio,efficiency=eta,torqueSensorLocation,
+            string origin = calibrated.HasValue ? "装夹实测" :
+                !effectiveKt.HasValue ? "缺少依据" :
+                motor.measuredKtNmPerA.HasValue ? (motor.id=="custom"?"手填模组值":"型号实测") : "产品标称";
+            return new {jointModule=motor,context=this,fixtureKey=Identity(),presetName=frozen==null?presetName:frozen.presetName,transmission=new {origin,gain,mode,dut,externalRatio=ratio,efficiency=eta,torqueSensorLocation,
                 effectiveRatedTorqueNm,totalRatio,outputFactor,effectiveKt,calibratedKtNmPerA=calibrated,nominalFF,ratedReference,suggestedMotorAngleScale,period,fraction},
                 suggested=new {rated,loads,peak=target,scale=suggestedMotorAngleScale,ff,kp,ki,integral,slew}};
         }

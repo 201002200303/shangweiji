@@ -26,8 +26,8 @@ export function currentCheck(state: AppState, params: BoardParams | null, draft:
     result.feedforwardKey === ffKey(params.feedforward) && result.feedforwardKey === ffKey(draft));
 }
 
-// One request, one persisted parameter set. Sensor settings are explicitly applied in step 1.
-export function flashPatch(preset: BenchPreset) {
+// Build a RAM proposal. Persistence is a separate device operation.
+export function presetPatch(preset: BenchPreset) {
   return {
     feedforward: preset.feedforward,
     motorLimitMa: Math.round(preset.maxCurrentA * 1000),

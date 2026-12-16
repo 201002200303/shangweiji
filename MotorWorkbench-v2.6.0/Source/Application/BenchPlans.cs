@@ -29,9 +29,9 @@ namespace MotorWorkbench
             if (p==null) throw new ArgumentException("未找到台架方案 · "+name);
             return p;
         }
-        internal void Edit(Transmission t)
+        internal void Edit(Transmission t,bool newFixture=false)
         {
-            if(Current.SameFixture(t)) return;
+            if(!newFixture && Current.SameFixture(t)) return;
             t.SetCalibration(null);
             t.Save();
             WorkbenchPresets.Select("");

@@ -1,12 +1,12 @@
 {
   "name": "motor-workbench-ui",
-  "version": "2.6.1",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "test": "node --test tests/thermalFit.test.mjs tests/bench.test.mjs",
-    "build": "vite build && node -e \"require('node:fs').copyFileSync('dist/index.html', '../ui.html')\""
+    "build": "vite build && node -e \"const fs=require('node:fs'),file='dist/index.html'; fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace(/\\r\\n/g,'\\n')); fs.copyFileSync(file,'../ui.html')\""
   },
   "dependencies": {
     "lucide-react": "^0.460.0",

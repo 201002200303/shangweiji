@@ -2,6 +2,8 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Bench,resolve,label} from './Bench';
 import {AppState, CHANNELS, Sample} from '../types';
 import {req} from '../api';
+import {workspace} from '../utils/workspace';
+import {mergeSuggestions,rememberTrial,repeatKey,type ReusableTrial} from '../utils/trialDraft';
 import {thermalSuggestions} from '../utils/bench';
 import {defaultScopePrefs, ScopePrefs, UPlotOscilloscope} from './UPlotOscilloscope';
 import {currentThermalFitSamples, fitThermalChannels, thermalFitPhase, type ThermalFitPhase, type ThermalFitPrediction} from '../utils/thermalFit';
@@ -64,6 +66,8 @@ function reading(value: number | null | undefined, digits: number, unit: string)
 
 type Props = {
   revision: number;
+  fixtureKey:string;
+  refreshBoard:()=>void;
   state: AppState;
   samples: Sample[];
   dark: boolean;
@@ -71,7 +75,7 @@ type Props = {
   stop: () => void;
 };
 
-export function ExperimentLibrary({revision,state,samples,dark,visible,stop}:Props) {
+export function ExperimentLibrary({revision,state,samples,dark,visible,stop,fixtureKey,refreshBoard}:Props) {
   const [list,setList]=useState<Definition[]>([]);
   const [folder,setFolder]=useState('');
   const [pkg,setPkg]=useState<Definition>();
@@ -99,7 +103,7 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop}:Pro
   const active=state.running||state.debugging||state.calibrating;
   const checkRequest=useRef(0);
   const edited=()=>{checkRequest.current++;setReview(undefined);setError('');};
-  const drafts=useRef<Record<string,{values:Record<string,string>,bench?:Bench,source:string,revision?:number}>>({});
+  const drafts=useRef<Record<string,{values:Record<string,string>,bench?:Bench,source:string,manual:string[],revision?:number}>>({});
   const [importedAt,setImportedAt]=useState<number>();
   const [historyUrl,setHistoryUrl]=useState<string>();
   useEffect(()=>{
@@ -111,6 +115,37 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop}:Pro
   const [bench,bind]=useState<Bench>();
   const thermal=pkg?.operation==='thermal-equilibrium';
   const rotary=thermal && values.workMode==='rotary';
+  const [manual,protect]=useState<string[]>([]);
+  const [undo,offerUndo]=useState<{values:Record<string,string>;bench?:Bench;source:string;manual:string[];revision?:number}>();
+  const [pending,record]=useState<{key:string;plan:ReusableTrial}>();
+  const [recent,remember]=useState(0);
+  const canReuse=!!pkg&&pkg.id!=='stiffness'&&!!fixtureKey;
+  const mode=thermal?values.workMode+'/'+values.mode:'';
+  const repeat=repeatKey(pkg?.digest||'',state.activePreset,fixtureKey,mode,simulate?'demo':state.transport);
+  const last=useMemo(()=>workspace.get<Partial<ReusableTrial>>(repeat,{}),[repeat,recent]);
+  useEffect(()=>{
+    if(!pending||state.runId!==pending.plan.runId||state.running)return;
+    if(state.completedTrialId===pending.plan.runId && !state.lastError&&state.hasReport&&state.stopResult==='Confirmed'){
+      workspace.set(pending.key,pending.plan);
+      remember(n=>n+1);
+      record(undefined);
+    }
+  },[state.runId,state.completedTrialId,state.running,state.hasReport,state.lastError,state.stopResult,pending]);
+  const rememberBeforeEdit=()=>offerUndo({values,bench,source,manual,revision:importedAt});
+  const prepareRepeat=()=>{
+    if(!canReuse||!last.values||!last.runId)return;
+    rememberBeforeEdit();edited();setHistory(undefined);
+    setValues({...last.values});protect(last.manual||[]);bind(last.bench);
+    setImportedAt(last.bench?revision:undefined);
+    setSource('复测草稿 · '+last.timestamp+' · 核对本次样品和运行参数');
+    setView('scope');setParametersOpen(true);
+    refreshBoard();
+  };
+  const undoChanges=()=>{
+    if(!undo)return;
+    edited();setValues(undo.values);protect(undo.manual);bind(undo.bench);setSource(undo.source);
+    setImportedAt(undo.revision);offerUndo(undefined);
+  };
   const targetMode=thermal && values.mode==='target-temp';
   const thermalSamples = thermal && pkg.name === state.runGroupName && state.historyCount > 0 ? samples : noThermalSamples;
   const lastThermalSample = thermalSamples[thermalSamples.length - 1];
@@ -163,18 +198,22 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop}:Pro
   };
   const suggest=async(keep=false)=>{
     if(!pkg)return;
+    const generation=checkRequest.current;
     const b=await resolve({period:Number(values.period||120),fraction:pkg.ratedFraction||1,...(keep?{context:bench?.context,frozen:bench,peak:Number(values.peak??Number(values.rated)*Number(pkg.ratedFraction))}:{})});
-    const next={...values};
+    if(generation!==checkRequest.current)return;
     const suggested=thermal?thermalSuggestions(b,rotary):b.suggested;
-    for(const [key,n] of Object.entries(suggested))if(n!=null&&key in next&&(!keep||['kp','ki','ff','integral','slew'].includes(key)))next[key]=typeof n==="string"?n:String(Number(n.toPrecision(10)));
+    const {next,filled,kept,missing}=mergeSuggestions(values,suggested,canReuse?manual:[],keep);
+    if(canReuse)rememberBeforeEdit();
     if(!keep)setImportedAt(revision);
-    const missing=Object.entries(suggested).some(([key,n])=>n==null&&key in next);
-    edited();bind(b);setValues(next);setSource(missing?'装夹信息不全 · 无法估算的参数保留原值':'已按装夹填入');
+    edited();bind(b);setValues(next);
+    const status=missing.length?'装夹信息不全 · 无法估算的参数保留原值':'已按装夹填入';
+    setSource(canReuse?status+' · 更新 '+filled.length+' 项，保留 '+kept.length+' 项手填':status);
   };
   const choose=(d:Definition)=>{
-    if(pkg)drafts.current[pkg.digest]={values,bench,source,revision:importedAt};
+    if(pkg)drafts.current[pkg.digest]={values,bench,source,manual,revision:importedAt};
     const old=drafts.current[d.digest];
     const next=old?.values??Object.fromEntries(d.parameters.map(([key,,,v])=>[key,String(v)]));
+    protect(old?.manual||[]);offerUndo(undefined);
     setPkg(d);bind(old?.bench);setImportedAt(old?.revision);setValues(next);
     if(d.id!==pkg?.id || d.digest!==pkg?.digest) updateScopePrefs(packageScopePrefs(d.scope,d.operation==='thermal-equilibrium'&&next.workMode==='rotary'));
     setHistory(undefined);setSource(old?.source??defaultSource);edited();
@@ -230,7 +269,10 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop}:Pro
     setView('scope');
     setFitDisplay({});
     setReview(undefined);
-    await post('start',{...payload,checkOnly});
+    const started=await post<{runId:string}>('start',{...payload,checkOnly});
+    if(canReuse&&!checkOnly&&(!bench||revision===importedAt)){
+      record({key:repeat,plan:rememberTrial(values,bench,manual,started.runId)});
+    }
   });
   const sections=pkg?.sections??[];
   const savedKeys=sections.filter(s=>s.save).flatMap(s=>s.keys);
@@ -239,7 +281,10 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop}:Pro
     const data=await post<{values:Record<string,string>}>('setup',{digest:pkg!.digest,values:save?selected:undefined});
     if(!savedKeys.every(k=>typeof data.values[k]==='string'))throw Error('本机还没有这版试验包的台架设置。');
     edited();
-    if (!save) { bind(undefined); setImportedAt(undefined); }
+    if (!save) {
+      if(canReuse){rememberBeforeEdit();protect(prev=>Array.from(new Set([...prev,...savedKeys])))}
+      bind(undefined);setImportedAt(undefined);
+    }
     setValues({...values,...Object.fromEntries(savedKeys.map(k=>[k,data.values[k]]))});
     setSource(save?'已保存到本机':'已载入参数 · 装夹待重新导入');
   });
@@ -248,6 +293,10 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop}:Pro
     rotary&&s.keys.includes('slewAps')?'通信超时 {age} ms':s.summary);
   const runText=summary(rotary?'恒速 {speedRpm} rpm · 线圈 {coilTripC}°C / MOS {mosTripC}°C 中止':pkg?.runText||'');
   const editField=(key:string,value:string)=>{
+    if(canReuse){
+      offerUndo(undefined);
+      protect(prev=>value.trim()?Array.from(new Set([...prev,key])):prev.filter(k=>k!==key));
+    }
     edited();setSource('已手动修改');setValues({...values,[key]:value});
     if(thermal&&key==='workMode'&&value!==values.workMode) updateScopePrefs(packageScopePrefs(pkg?.scope,value==='rotary'));
   };
@@ -329,7 +378,17 @@ export function ExperimentLibrary({revision,state,samples,dark,visible,stop}:Pro
             <h3 className="font-semibold">{pkg.name}</h3>
             <p className="text-xs leading-5" style={{color:'var(--muted)'}}>{pkg.description}</p>
             <button className={button} disabled={unavailable} onClick={()=>perform(()=>suggest())}>按当前装夹填入建议值</button>
-            <p className="text-xs" style={{color:'var(--muted)'}}>{source}{bench&&source==='已按装夹填入'?' · '+label(bench):''}</p>
+            {canReuse&&<div className="flex flex-wrap gap-2">
+              {last.runId&&<button disabled={unavailable} className={button} title={last.timestamp} onClick={prepareRepeat}>准备复测</button>}
+              {undo&&<button disabled={unavailable} className={button} onClick={undoChanges}>撤销填入</button>}
+              {!!manual.length&&<button disabled={unavailable} className={button} onClick={()=>{protect([]);offerUndo(undefined);setSource('已解除手填保留，再次填入时可覆盖')}}>允许更新手填项</button>}
+            </div>}
+            <p className="text-xs" style={{color:'var(--muted)'}}>{source}{bench&&source.startsWith('已按装夹填入')?' · '+label(bench):''}</p>
+            {canReuse&&bench&&<details className="text-xs leading-5" style={{color:'var(--muted)'}}>
+              <summary className="cursor-pointer">装夹来源 · {bench.presetName||'草稿'} · {bench.transmission.origin}</summary>
+              {label(bench)}　传感器端 {bench.transmission.effectiveKt??'未知'} N·m/A
+              <p>手填保留　{pkg.parameters.filter(([key])=>manual.includes(key)).map(([,title])=>title).join('、')||'无'}</p>
+            </details>}
             {bench&&importedAt!==revision&&<p className="text-xs text-orange-500">台架方案已更改。这份试验草稿保留旧参数，可重新填入建议值。</p>}
             {bench&&!thermal&&values.ff!=null&&
               <button className={button} disabled={unavailable} onClick={()=>perform(()=>suggest(true))}>按草稿峰值与周期重算增益</button>}

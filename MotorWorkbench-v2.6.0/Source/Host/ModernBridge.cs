@@ -142,12 +142,22 @@ namespace MotorWorkbench
                     return;
                 }
                 else if(path=="/api/modules"&&ctx.Request.HttpMethod=="GET")result=new {ok=true,modules=JointModuleProfile.Load()};
+                else if(path=="/api/modules"&&ctx.Request.HttpMethod=="POST")result=workbench.ImportProducts(ReadBody(ctx));
+                else if(path=="/api/revisions"&&ctx.Request.HttpMethod=="GET")result=new {ok=true,revisions=PlanRevisions.List()};
+                else if(path=="/api/revisions"&&ctx.Request.HttpMethod=="POST")result=workbench.RestorePreset(ReadBody(ctx));
                 else if(path=="/api/bench"&&ctx.Request.HttpMethod=="GET")result=workbench.Bench(null);
                 else if(path=="/api/bench"&&ctx.Request.HttpMethod=="POST")result=workbench.Bench(ReadBody(ctx));
                 else if(path=="/api/monitor" && ctx.Request.HttpMethod=="GET"){workbench.Monitor();result=new {ok=true};}
                 else if(path.StartsWith("/api/aux-encoder/") && ctx.Request.HttpMethod=="POST")result=workbench.Auxiliary(path.Substring("/api/aux-encoder/".Length),ReadBody(ctx));
                 else if (path == "/api/state" && ctx.Request.HttpMethod == "GET")
                     result = workbench.Snapshot();
+                else if (path=="/api/workspace" && ctx.Request.HttpMethod=="GET")
+                    result=new {ok=true,values=ModernUiPreferences.Read("workspace-v1.json")};
+                else if (path=="/api/workspace" && ctx.Request.HttpMethod=="POST")
+                {
+                    ModernUiPreferences.Write(ReadBody(ctx),"workspace-v1.json");
+                    result=new {ok=true};
+                }
                 else if (path == "/api/prefs" && ctx.Request.HttpMethod == "GET")
                     result = new { ok = true, prefs = ModernUiPreferences.Read() };
                 else if (path == "/api/prefs" && ctx.Request.HttpMethod == "POST")

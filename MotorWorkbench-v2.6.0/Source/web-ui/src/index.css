@@ -208,3 +208,23 @@ html, body, #root {
   .workbench-toolbar .devices { flex-wrap: wrap; }
 }
 .bench-panel input[type="checkbox"] { vertical-align: middle; }
+.work-panel {
+  position: fixed;
+  top: var(--toolbar-height);
+  right: 8px;
+  z-index: 70;
+  max-height: calc(100vh - var(--toolbar-height) - 12px);
+  width: min(440px, 96vw);
+  overflow: auto;
+  white-space: normal;
+  padding: 18px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.65;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  box-shadow: 0 14px 40px #152a4826;
+}
+.work-panel td {vertical-align:top;}
+@media(max-width:1380px) { .workbench-toolbar nav svg { display:none } }

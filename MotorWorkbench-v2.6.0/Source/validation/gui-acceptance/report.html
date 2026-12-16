@@ -1,20 +1,22 @@
-﻿<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MotorWorkbench v2.6.1 GUI 验收报告</title>
+﻿<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MotorWorkbench v2.7.0 GUI 验收报告</title>
 <style>body{font-family:'Microsoft YaHei UI',sans-serif;background:#0f172a;color:#e2e8f0;padding:28px;max-width:1100px;margin:0 auto}
 .badge{display:inline-block;padding:4px 12px;border-radius:99px;font-weight:700}.pass{background:#10b981;color:#fff}.fail{background:#ef4444;color:#fff}
 li{margin:6px 0}img{max-width:100%;border-radius:10px;border:1px solid #334155;margin:10px 0 24px}</style></head><body>
-<h1>MotorWorkbench v2.6.1 · 桌面 GUI 自动化验收报告</h1>
-<p><span class='badge pass'>ALL PASS</span> · 2026-12-15 20:28:04</p>
+<h1>MotorWorkbench v2.7.0 · 桌面 GUI 自动化验收报告</h1>
+<p><span class='badge pass'>ALL PASS</span> · 2026-12-16 15:58:58</p>
 <ul>
-<li>PASS: T1 桌面窗口启动、WebView2 渲染、版本 v2.6.1 一致性、布局和示波器配置持久化</li>
+<li>PASS: T1 桌面窗口启动、WebView2 渲染、版本 v2.7.0 一致性、布局和示波器配置持久化</li>
 <li>PASS: T2 虚拟 H723 v2.4.3 连接握手（200 Hz 阻尼抖振堵转闭环）</li>
-<li>PASS: T3 DYN-200 调零 + 2.5 秒闭环自检（目标 1.5 N&#183;m，实测均值 1.507 N&#183;m，误差 &#177;0.007 N&#183;m）</li>
-<li>PASS: T4 组合按时长循环（1.0→2.5 N&#183;m）+ 实时示波器 + CSV/HTML 导出（129 帧）</li>
+<li>PASS: T3 DYN-200 调零 + 2.5 秒闭环自检（目标 1.5 N&#183;m，实测均值 1.504 N&#183;m，误差 &#177;0.004 N&#183;m）</li>
+<li>PASS: T4 组合按时长循环（1.0→2.5 N&#183;m）+ 实时示波器 + CSV/HTML 导出（130 帧）</li>
 <li>PASS: T5 转动带载固定电压 (OUT1=5.00 V) + 正弦电流正反转 (-0.80A ~ +0.80A)</li>
-<li>PASS: T6 虚拟板堵转闭环（抱死 6.0 V，终点 1.941 N&#183;m，最低电流 0.000 A 无反转）</li>
-<li>PASS: T7 自动定载与正弦电流（0.936 s 锁压 0.275 V，DYN-200 峰值 -1.512 至 +1.514 N&#183;m，离线演练复用、重新寻压与超时保护）</li>
+<li>PASS: T6 虚拟板堵转闭环（抱死 6.0 V，终点 1.957 N&#183;m，最低电流 0.000 A 无反转）</li>
+<li>PASS: T7 自动定载与正弦电流（0.925 s 锁压 0.276 V，DYN-200 峰值 -1.518 至 +1.518 N&#183;m，离线演练复用、重新寻压与超时保护）</li>
 <li>PASS: T8 WebView2 数字输入（Backspace 清空无回弹、重输 5、失焦归零与正下限、负数小数和 Enter 落定）</li>
+<li>PASS: 产品预览、规格登记和草稿带入，取消不改台架</li>
 <li>PASS: 台架方案 &#183; 主页选择、新建空表、实测斜率、另存、删除及板卡隔离</li>
-<li>PASS: 顶栏 Flash 单次提交前馈表和两项上限，虚拟标识及读回一致</li>
+<li>PASS: 台架历史恢复、步骤记忆和运行设置撤销</li>
+<li>PASS: 方案临时应用与设备页显式整套保存分离，虚拟标识及读回一致</li>
 <li>PASS: T9 五通道、直连及串联前馈、保存新扫描且板卡未变，电流、电压、标定点越界拒绝且读回不变，保护参数读回门控、只提交改动字段、旧连接和旧 BOOT_ID 拦截、标定参数写回</li>
 <li>PASS: T10 预览与执行共用编排结果，未知重复策略拒绝启动，Rest 归零，单周期双视角与全局循环校验通过</li>
 <li>PASS: T11 停止等待板卡确认，停止后立即重启，急停返回真实确认</li>
@@ -23,6 +25,7 @@ li{margin:6px 0}img{max-width:100%;border-radius:10px;border:1px solid #334155;m
 <li>PASS: 试验库四包默认波形、独立手调与恢复、参数收起展开和全屏</li>
 <li>PASS: T13 日常三项输入、接线设置保存与恢复，演练免填串口</li>
 <li>PASS: T14 双向刚度演练切换实时波形，完成后自动显示分析报告</li>
+<li>PASS: 准备复测清空样品号、手填值优先、可撤销且不启动</li>
 <li>PASS: 外部脚本十圈报告、显式导入、按草稿重算及跨包保留</li>
 <li>PASS: 热平衡实时遥测 &#183; 驱动 MOS、温升斜率、NTC 默认关闭、运行中和停机后拟合、取消后恢复时间轴</li>
 <li>PASS: 堵转热平衡模式 A &#183; 试验包、额定参数建议、可编辑设置、恒流闭环、停止确认和报告导出</li>
@@ -36,11 +39,13 @@ li{margin:6px 0}img{max-width:100%;border-radius:10px;border:1px solid #334155;m
 <h3>自动定载 · 恒速寻压与 DYN-200 反馈</h3><img src='03_auto_load.png'/>
 <h3>锁压执行 · 正弦电流正反转与扭矩参考</h3><img src='04_locked_sine_current.png'/>
 <h3>数字输入 · Backspace 删除最后一位后保持空白</h3><img src='05_numeric_input_clear.png'/>
+<h3>产品库 · 关节模组与独立齿轮箱</h3><img src='32_catalog.png'/>
 <h3>五路测量通道 · 虚拟板</h3><img src='12_channels.png'/>
 <h3>串联模组与传感器端换算</h3><img src='13_fixture.png'/>
 <h3>设备保护 · 读回失败时禁止写入</h3><img src='06_safety_readback_gate.png'/>
 <h3>本次扫描、本机存档和板卡实读</h3><img src='14_calibration.png'/>
 <h3>新建空白台架 · 不继承曲线</h3><img src='31_blank_bench.png'/>
+<h3>上电默认值 · 零偏、曲线、保护及协议参数复核</h3><img src='33_defaults.png'/>
 <h3>试验示波台 · 限值预检</h3><img src='07_limits.png'/>
 <h3>日常试验 · 三项输入与保护摘要</h3><img src='10_routine.png'/>
 <h3>试验库 · 参数双栏与手动波形设置</h3><img src='19_experiment_scope_override.png'/>

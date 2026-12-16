@@ -5,9 +5,11 @@ MotorWorkbench 开发交接
 
 MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Windows 上位机，用于双通道试验编排、自动化磁粉制动器标定、实时波形监测、工程调试与实验报告导出。
 
-当前本地交付版本为 v2.6.1（2026-12-15），程序集及文件版本 2.6.1.0。Windows 10/11 x64、.NET Framework 4.8、WebView2。虚拟板握手为 v2.4.3，随包 H723 源码记录为 v2.4.4，实机版本以握手为准。2026-11-30 同名测试版另存 Archive/legacy-v2.2.0。
+当前本地交付版本为 v2.7.0（2026-12-16），程序集及文件版本 2.7.0.0。Windows 10/11 x64、.NET Framework 4.8、WebView2。虚拟板握手为 v2.4.3，随包 H723 源码记录为 v2.4.4，实机版本以握手为准。2026-11-30 同名测试版另存 Archive/legacy-v2.2.0。
 
 2 功能清单
+
+- 产品目录、型号实测与台架标定按用途区分。登记和导入仅写本机，保留旧 XML 与 JSON。支持历史版本恢复、操作记忆及 F1 帮助。
 
 新版入口包括限制与预检、试验库、双向刚度、低扭矩背隙和恒速扫点。操作与架构以 Source/docs/platform.md 为准。
 
@@ -26,7 +28,7 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 - 鼠标交互：预览图与实时示波器统一支持滚轮以光标为中心缩放、左键框选放大、右键拖拽平移与双击复位，实时来数不破坏手动缩放状态。
 
 2.3 标定向导、设备安全调试与实验报告
-- 3 步标定向导保留调零、自动扫点、2.5 秒自检与保存。正反向分别拟合反馈电流和扭矩，显示电流跨度、斜率与覆盖。选定本机方案不会改变板卡。板卡曲线、相电流和 OUT1 上限可经确认一起写入，传感器参数单独提交。
+- 3 步标定向导保留调零、自动扫点、2.5 秒自检与保存。正反向分别拟合反馈电流和扭矩，显示电流跨度、斜率与覆盖。选定本机方案不会改变板卡。顶栏临时应用曲线，勾选后同时应用相电流和 OUT1 上限。上电默认值只在设备页整套核对提交。
 - 设备安全与工程调试台：保留保护参数回读门控、差量提交与 `bootId`/`connectionId` 校验；顶部新增 6 卡片实时遥测条；调试台支持 4 种模式——「长按点动」（鼠标按下正转/反转持续输出、150 ms 心跳保活、松开即停且后端 450 ms 死人开关看门狗兜底）、「微步定位」（±相对角度）、「恒流/抱闸」与「持续输出」（调试电流上限放宽至 400 A），并集成 DYN-200 一键清零与安全急停确认。
 - CSV 与矢量 HTML 实验报告：一键导出带时间戳防缓存的 CSV（完整逐点数据）与独立 HTML 报告（内嵌扭矩/转速电流/OUT1温升三张自适应双轴矢量 SVG 波形图、6 项 KPI 总览与分段统计表；剔除 AutoLoad 寻压阶段误差干扰并准确区分锁压正反转）。
 
@@ -38,6 +40,8 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 当前开发稿的试验库采用全宽双栏。左侧可收起参数，右侧可查看实时波形和分析报告。开始试验时切到波形，新报告生成后切到报告，运行中也可手动切换。波形复用试验示波台的 uPlot 组件，试验库内可独立调节通道、分轨和时窗，也可恢复当前包的默认配置。
 
 3 实现原理
+
+产品和历史由 Application/ProductCatalog、PlanRevisions 通过 BenchDatabase 访问系统 SQLite。ModernDeviceSettings 按连接、启动号与完整配置摘要核对，单一桌面提交入口负责临时应用、撤销和默认值复核。
 
 点动按下编号与连接身份配对，心跳仅续期，旧释放和乱序请求忽略。重新连接或主控重启后旧自检失效。标定页提供三位小数快捷设置，板卡读回值单独显示。装夹快照由试验启动时冻结，重新载入本机参数后需显式导入装夹。报告和导出按 runId 取数，测角来源 angle_source 随 CSV 保存，缺少来源的历史数据复算时标记未确认。热平衡按通道分段绘制，温度变化不足时暂缓预测。
 
@@ -53,7 +57,9 @@ MotorWorkbench 是 ENCOS 单轴关节模组与磁粉制动器测功台架的 Win
 
 4 文件清单
 
-Application/BenchPlans.cs 负责切换和归属，WorkbenchPresets.cs 兼容旧 XML。Runtime/BrakeCalibrationRunner.cs 采集并建立制动器表，Control/CalibrationFit.cs 估计电流斜率。验收证据见 docs/验收报告-v2.6.1.md、validation/gui-acceptance/report.html。
+Application/ProfileBackup.cs 保存升级前配置，ProductCatalog.cs、BenchDatabase.cs、PlanRevisions.cs 分别管理产品、存储与台架历史。界面入口为 ProductLibrary、BoardSettings、PlanHistory、HelpPanel，操作偏好和复测逻辑见 web-ui/src/utils/workspace.ts 与 trialDraft.ts。
+
+Application/BenchPlans.cs 负责切换和归属，WorkbenchPresets.cs 兼容旧 XML。Runtime/BrakeCalibrationRunner.cs 采集并建立制动器表，Control/CalibrationFit.cs 估计电流斜率。验收证据见 docs/验收报告-v2.7.0.md、validation/gui-acceptance/report.html。
 
 Profiles/joint-modules.json 提供默认库。Planning/JointModuleProfile.cs 合并本机同 ID 覆盖项，Transmission.cs 统一换算。web-ui/src/components/Bench.tsx 编辑装夹。Devices/Vesc 管辅助帧，ChannelReading 统计最近一秒有效更新。详见 docs/control-audit-v2.2.0.md。
 
@@ -63,6 +69,7 @@ v2.1.0 入口补充：Application/SessionEnvelope.cs、AnalysisHost/ExternalScri
 
 5 开发日志
 
+- 2026-12-16，v2.7.0。新增产品库、台架历史恢复与参数记忆。日常应用写 RAM，上电默认值集中在设备页。开发与验收见 docs/验收报告-v2.7.0.md。
 - 2026-12-16，补充架构设计与控制逻辑审阅稿。以 v2.6.1 为核对基线，分列现行算法、拟议架构及待评审问题。本次仅更新文档。
 - 2026-12-15，v2.6.1。修复点动归属、板卡重启、自检和读回一致性、台架方案损坏覆盖、装夹与试验报告关联、温度缺测与平温预测、测角来源。打包核对桌面验收版本、结果与构建输入。
 
@@ -94,11 +101,11 @@ v2.1.0 入口补充：Application/SessionEnvelope.cs、AnalysisHost/ExternalScri
 - 2026-12-03，v1.1.1（大扭矩/大行程台架正弦堵转寻峰与相电流上限修复）。移除「正弦堵转」双向寻峰超时限制与低速硬顶（原 `3.5 °/s` 与 `15 s` 超时导致 `±280 N·m / ±60°` 负寻峰被截断），升级为在线局部刚度自适应控速 + 实测非线性 `θ(τ)` 双向查找表插值 + 60° 停滞真打滑与电流饱和保护 + 按行程自适应回中与峰顶微调；修复大电流标定自检触发 `UnsafePlan` 问题，标定向导新增板卡 Flash 相电流上限实时提示与一键提高写入 Flash 按钮，全站扭矩/电流上限放宽至 `500 N·m / 400 A`，切换台架预设时自动同步提高 `motor_limit_ma`。
 - 2026-12-02，v1.1.0（功能升级与全模式控制重构）。新增「正弦堵转」双侧物理角刚度前馈闭环模式（实机 COM13 ±20 N·m 0.1–0.5 Hz 与 60 s 连续 18 周期烤机全过）；升级「堵转」固件 200 Hz 扭矩->20 kHz 位置级联伺服；修复「转动带载」多圈相对位置锚点及大台架磁粉制动器 PID 归一化与自动定载低速死锁问题；首页新增 Flash 策略状态条与一键切策略标签页；「设备与安全」新增 4 模式工程调试台；修复长时高频计划预览欠采样混叠 Bug（≥24 点/周期）。
 - 2026-12-01，v1.0.0（正式版）。正式交付里程碑版本：补齐滚轮缩放/框选/平移交互、计划预览双图/单图切换、参数独立勾选与峰谷水平虚线标线、实时示波器全局 Y/局部 Y 切换与最新值水平虚线读数游标、高审美矢量 SVG HTML 报告及时间戳防缓存。
-- 2026-11-10 至 2026-12-01，v0.2.0-beta 至 v2.4.0-beta。历史研发测试迭代（详见 `README_2_版本记录_v2.6.1.txt` 附录）。
+- 2026-11-10 至 2026-12-01，v0.2.0-beta 至 v2.4.0-beta。历史研发测试迭代（详见 `README_2_版本记录_v2.7.0.txt` 附录）。
 
 6 接手须知
 
-从软件目录进入 Source/docs/。先读《架构设计与接手指南.md》了解目标、职责、回滚及工单，再按《控制逻辑与算例审阅.md》中的章节编号核对现行公式、分支和源码。拟议功能尚未实施，评审结论记在对应章节。现行调用链见 platform.md，自动化接口见软件目录的 Automation/README.md。
+从软件目录进入 Source/docs/。先读《架构设计与接手指南.md》了解目标、职责、回滚及工单，再按《控制逻辑与算例审阅.md》中的章节编号核对现行公式、分支和源码。两份审阅稿保留 v2.6.1 基线。实现进度、回滚和验收见 docs/验收报告-v2.7.0.md。现行调用链见 platform.md，自动化接口见软件目录的 Automation/README.md。
 
 - 仓库根目录先读 `AGENTS.md` 与当前版本的三份 README（`README_*_v<主>.<次>.<修订>.txt`）。
 - 常用命令（PowerShell）：
@@ -106,7 +113,7 @@ v2.1.0 入口补充：Application/SessionEnvelope.cs、AnalysisHost/ExternalScri
   - 上位机构建：`powershell -ExecutionPolicy Bypass -File Source/build.ps1 -OutputDirectory D:\MotorWorkbench`
   - 桌面 GUI 验收：`powershell -ExecutionPolicy Bypass -File Source/gui-verify.ps1`（产物在 `Source/validation/gui-acceptance/report.html`）
   - 版本校验与打包：`powershell -ExecutionPolicy Bypass -File Source/package.ps1`
-- 硬件联机要点：V1 控制口为 USB1 原生 CDC（本机实测 COM13），握手使用 GET_CAPS / GET_FEATURES；CAN1 接 CN1，扭矩传感器接 CN5，制动器模拟给定用 U11。连接大电机/大制动器台架首次运行时，可在标定向导或「设备与安全」中将板卡 Flash「相电流上限 (A)」设至电机安全工作电流并写入 Flash。
+- 硬件联机要点：V1 控制口为 USB1 原生 CDC（本机实测 COM13），握手使用 GET_CAPS / GET_FEATURES；CAN1 接 CN1，扭矩传感器接 CN5，制动器模拟给定用 U11。连接大电机/大制动器台架首次运行时，先核对相电流上限和实际装夹。台架管理、设备与安全、顶栏对照均临时应用到 RAM。持久化仅在设备页核对整套运行值后执行。
 
 7 已知限制与待办
 

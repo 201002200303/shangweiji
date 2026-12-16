@@ -8,6 +8,7 @@ namespace MotorWorkbench
 {
     internal sealed class JointModuleProfile
     {
+        public string kind="module";
         public string id="",model="",dataSource="",measuredSource;
         public double? gearRatio=null;
         public double? ratedTorqueNm,peakTorqueNm=null,ratedCurrentA=null,peakCurrentA=null,ktNmPerA=null,measuredKtNmPerA;
@@ -24,22 +25,19 @@ namespace MotorWorkbench
         }
         static JointModuleProfile[] External(){return File.Exists(FileName)?Json.Deserialize<JointModuleProfile[]>(File.ReadAllText(FileName)):new JointModuleProfile[0];}
         internal void Validate(){
-            if(string.IsNullOrWhiteSpace(id)||string.IsNullOrWhiteSpace(model)||string.IsNullOrWhiteSpace(dataSource)||
+            if((kind!="module" && kind!="gearbox")||string.IsNullOrWhiteSpace(id)||string.IsNullOrWhiteSpace(model)||string.IsNullOrWhiteSpace(dataSource)||
                (id!="custom"&&!gearRatio.HasValue)||new[]{gearRatio,ratedTorqueNm,peakTorqueNm,ratedCurrentA,peakCurrentA,ktNmPerA,measuredKtNmPerA}.Any(x=>x.HasValue&&(!(x>0)||double.IsInfinity(x.Value))))
                 throw new ArgumentException("模组标识、来源或正值参数无效 · "+id);
         }
-        internal static JointModuleProfile[] Load(){
+        internal static JointModuleProfile[] Load(){return ProductCatalog.List();}
+        internal static Dictionary<string,JointModuleProfile> Legacy(){
             var all=new Dictionary<string,JointModuleProfile>();
             using(var r=new StreamReader(typeof(JointModuleProfile).Assembly.GetManifestResourceStream("MotorWorkbench.Modules.json")))
                 foreach(var p in Json.Deserialize<JointModuleProfile[]>(r.ReadToEnd()).Concat(External())){
                     p.Validate();all[p.id]=p;
                 }
-            return all.Values.ToArray();
+            return all;
         }
-        internal static void Measure(string id,double? value){
-            var p=Load().Single(x=>x.id==id);
-            p.measuredKtNmPerA=value;p.measuredSource=value.HasValue?"工程师实测 "+DateTimeOffset.Now.ToString("o"):null;
-            p.Validate();Save(FileName,External().Where(x=>x.id!=id).Concat(new[]{p}).ToArray());
-        }
+        internal static void Measure(string id,double? value){ProductCatalog.Measure(id,value);}
     }
 }

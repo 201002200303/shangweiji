@@ -37,7 +37,18 @@ namespace MotorWorkbench
 
         public static void Write(Dictionary<string, object> prefs,string file="ui-prefs.json")
         {
-            lock (gate) File.WriteAllText(FilePath(file), json.Serialize(prefs), Encoding.UTF8);
+            lock (gate)
+            {
+                string path=FilePath(file);
+                string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+                try
+                {
+                    File.WriteAllText(temp,json.Serialize(prefs),Encoding.UTF8);
+                    if(File.Exists(path)) File.Replace(temp,path,null);
+                    else File.Move(temp,path);
+                }
+                finally { if(File.Exists(temp)) File.Delete(temp); }
+            }
         }
     }
 }

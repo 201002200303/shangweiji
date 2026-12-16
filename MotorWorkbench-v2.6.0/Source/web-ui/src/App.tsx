@@ -1,22 +1,26 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, subscribeStream } from './api';
 import {
-  AppState, BenchPreset, BoardIdentity, BoardParams, defaultGlobalPlan, GlobalPlanConfig, SafetyParamsPatch, Sample,
+  AppState, BenchPreset, BoardIdentity, BoardParams, defaultGlobalPlan, GlobalPlanConfig, Sample,
   TRIAL_TEMPLATES, TrialGroup
 } from './types';
 import { TrialWorkspace } from './components/TrialWorkspace';
-import {BenchButton} from './components/Bench';
-import {describeCurve, ffKey, flashError, flashPatch} from './utils/bench';
+import {BenchButton,label,resolve} from './components/Bench';
+import {ffKey, flashError} from './utils/bench';
+import {workspace} from './utils/workspace';
+import {CommitSettings, RunningSettings} from './components/BoardSettings';
+import {ProductLibrary} from './components/ProductLibrary';
+import {HelpPanel} from './components/HelpPanel';
 import { ExperimentLibrary } from './components/ExperimentLibrary';
 import { defaultScopePrefs, ScopePrefs, StreamInterrupted } from './components/UPlotOscilloscope';
 import { CalibrationWizard } from './components/CalibrationWizard';
 import { DeviceSafetyPanel } from './components/DeviceSafetyPanel';
-import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw, Cpu } from 'lucide-react';
+import { Activity, Compass, Shield, OctagonAlert, Sun, Moon, RefreshCw, Database, Settings2 } from 'lucide-react';
 
-type TabKey = 'trial' | 'calibration' | 'device' | 'experiments';
+type TabKey = 'trial' | 'calibration' | 'device' | 'experiments' | 'products';
 
 const INITIAL_STATE: AppState = {
-  version: '2.6.1',
+  version: '2.7.0',
   url: '',
   connected: false,
   bootId: null,
@@ -77,7 +81,22 @@ function withTransition(fn: () => void) {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<TabKey>('trial');
+  const [revision, setRevision] = useState(0);
+  const [tab,setTab]=useState<TabKey>(()=> {
+    const key=workspace.get<string>('tab','trial');
+    return ['trial','experiments','device','calibration','products'].includes(key)?key as TabKey:'trial';
+  });
+  const preferenceError=React.useSyncExternalStore(workspace.subscribe,workspace.error);
+  const [help,setHelp]=useState(false);
+  const [selection,pick]=useState<{id:string;kind:string}>();
+  const [fixtureKey,setFixtureKey]=useState('');
+  const [fixtureName,setFixtureName]=useState('');
+  useEffect(()=>{
+    let current=true;
+    resolve().then(b=>{if(current){setFixtureKey(b.fixtureKey);setFixtureName(label(b))}})
+      .catch(()=>{if(current){setFixtureKey('');setFixtureName('')}});
+    return ()=>{current=false};
+  },[revision]);
   const [limitReport, setLimitReport] = useState<{errors:string[]; details:string[]}|null>(null);
   const [inputNotice, setInputNotice] = useState('');
   useEffect(() => {
@@ -105,7 +124,7 @@ export default function App() {
   const [samples, setSamples] = useState<Sample[]>([]);
   const [presets, setPresets] = useState<BenchPreset[]>([]);
   const [paramsLookup, setParamsLookup] = useState<ParamsLookup | null>(null);
-  const [savingSafetyFor, setSavingSafetyFor] = useState<BoardIdentity | null>(null);
+  const changesPending = useRef(false);
   const [selectedTarget, setSelectedTarget] = useState<string>('h723-virtual');
   const [groups, setGroupsState] = useState<TrialGroup[]>(() => TRIAL_TEMPLATES[0].groups());
   const [globalPlan, setGlobalPlan] = useState<GlobalPlanConfig>(() => defaultGlobalPlan());
@@ -113,15 +132,14 @@ export default function App() {
   const [undoStack, setUndoStack] = useState<TrialGroup[][]>([]);
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
   const [connecting, setConnecting] = useState<boolean>(false);
-  const [flashOpen, setFlashOpen] = useState(false);
+  const [panelOpen,setPanelOpen]=useState(false);
   const [presetBusy, setPresetBusy] = useState(false);
-  const [revision, setRevision] = useState(0);
+
   const [streamBroken, setStreamBroken] = useState(false);
-  const [clearTable, setClearTable] = useState(false);
+
   const activePreset = presets.find(p => p.name === state.activePreset);
   const occupied = state.running || state.calibrating || state.debugging;
-  const [flashBusy, setFlashBusy] = useState(false);
-  const [flashMsg, setFlashMsg] = useState('');
+  const [applying,setApplying]=useState(false);
   const limitRequest = useRef(0);
 
   const board = useMemo<BoardIdentity | null>(() => (
@@ -195,11 +213,15 @@ export default function App() {
     } catch (e:any) { showToast(e.message,true); }
   }, [showToast]);
 
-  useEffect(() => {
-    setFlashOpen(false);
-    setFlashMsg('');
-    setClearTable(false);
-  }, [activePreset, board]);
+  useEffect(()=>{setPanelOpen(false)},[activePreset,board]);
+  useEffect(()=>{
+    const key=(e:KeyboardEvent)=>{
+      if(e.key==='F1'){e.preventDefault();setPanelOpen(false);setHelp(v=>!v)}
+      if(e.key==='Escape'){setHelp(false);setPanelOpen(false)}
+    };
+    window.addEventListener('keydown',key);
+    return ()=>window.removeEventListener('keydown',key);
+  },[]);
 
   const selectPreset = async (name: string) => {
     setPresetBusy(true);
@@ -211,7 +233,7 @@ export default function App() {
     finally { setPresetBusy(false); }
   };
   const displayState=streamBroken?{...state,latest:null}:state;
-  const flashPreset = activePreset;
+
   useLayoutEffect(()=>{
     limitRequest.current++;
     setLimitReport(null);
@@ -253,27 +275,33 @@ export default function App() {
   useEffect(()=>{if(completedScan)void refreshParams()},[completedScan,refreshParams]);
   useEffect(()=>{if(!state.running&&!state.calibrating&&!state.debugging&&currentLookup?.error?.includes("板卡活动进行中"))void refreshParams()},[state.running,state.calibrating,state.debugging,currentLookup?.error,refreshParams]);
 
-  const saveSafety = async (patch: SafetyParamsPatch) => {
-    if (!board || !params || board !== boardRef.current || savingSafetyFor === board) return;
-    setSavingSafetyFor(board);
-    try {
-      await api.writeParams(board, patch);
-      if (board === boardRef.current) {
-        await refreshParams();
-        if (board === boardRef.current) showToast('安全参数已写入 Flash 并校验通过');
-      }
-    } catch (error) {
-      if (board === boardRef.current) showToast(flashError(error), true);
-    } finally {
-      setSavingSafetyFor((current) => current === board ? null : current);
-    }
+  const commit:CommitSettings=async(patch,operation='apply')=>{
+    if(!board||!params||board!==boardRef.current||changesPending.current||occupied)return false;
+    changesPending.current=true;
+    setApplying(true);
+    readRequest.current?.abort();
+    try{
+      const saved=await api.commitSettings(board,params.digest,patch,operation);
+      if(board!==boardRef.current)return false;
+      if(saved.bootId!==board.bootId||saved.connectionId!==board.connectionId)throw Error('板卡连接已变化');
+      readRequest.current?.abort();
+      setParamsLookup({board,params:saved.params,loading:false,error:''});
+      showToast(operation==='defaults'?'上电默认值已提交 · 运行值已核对，待重启复核':
+        operation==='restore'?'已撤销上次应用 · 运行值已核对':'临时应用成功 · RAM 已核对');
+      return true;
+    }catch(e){
+      if(board===boardRef.current){showToast(flashError(e),true);await refreshParams()}
+      return false;
+    }finally{changesPending.current=false;setApplying(false)}
   };
 
   useEffect(() => {
     api.getState().then((s) => {
       setState(s);
-      if (s.ports.length > 0 && !s.connected) {
-        setSelectedTarget(s.ports.includes('COM13') ? 'COM13' : s.ports[0]);
+      if(!s.connected){
+        const wanted=workspace.get<string>('target','');
+        setSelectedTarget(wanted==='h723-virtual'||s.ports.includes(wanted)?wanted:
+          s.ports.includes('COM13')?'COM13':s.ports[0]||'h723-virtual');
       }
     }).catch(() => { });
     api.getPrefs().then((r) => {
@@ -349,23 +377,7 @@ export default function App() {
     } catch (e: any) { showToast(e.message, true); }
   };
 
-  const handleWritePresetToFlash = async () => {
-    if (!flashPreset || !board || !params || flashBusy || (!flashPreset.feedforward.length&&!clearTable)) return;
-    setFlashBusy(true);
-    setFlashMsg('');
-    try {
-      await api.writeParams(board,flashPatch(flashPreset));
-      if (board !== boardRef.current) return;
-      setFlashMsg('已写入并核对运行参数 · '+flashPreset.name);
-      showToast('已将「'+flashPreset.name+'」写入板卡 Flash');
-    } catch (e: any) {
-      if (board === boardRef.current) setFlashMsg(flashError(e));
-    } finally {
-      if (board === boardRef.current) await refreshParams();
-      setFlashBusy(false);
-      setClearTable(false);
-    }
-  };
+
 
   const inspectLimits = async (onlyChecked:boolean) => {
     const requestId=++limitRequest.current;
@@ -391,7 +403,9 @@ export default function App() {
   };
 
   const switchTab = (next: TabKey) => {
-    setFlashOpen(false);
+    setPanelOpen(false);
+    setHelp(false);
+    workspace.set('tab',next);
     if (next === tab) return;
     withTransition(() => setTab(next));
   };
@@ -424,7 +438,8 @@ export default function App() {
             {[
               { id: 'trial', label: '试验示波台', icon: Activity },
               { id: 'experiments', label: '试验库', icon: Compass },
-              { id: 'calibration', label: '标定向导', icon: Compass },
+              { id: 'calibration', label: '台架管理', icon: Settings2 },
+              { id: 'products', label: '产品库', icon: Database },
               { id: 'device', label: '设备与安全', icon: Shield }
             ].map((item) => {
               const Icon = item.icon;
@@ -456,20 +471,21 @@ export default function App() {
           <label className="flex items-center gap-1.5">
             <span className="text-[11px]">台架方案</span>
             <select aria-label="台架方案" className="studio-input h-[28px] w-[145px] min-[1450px]:w-[180px] px-1.5" title={activePreset?.name||'当前装夹草稿'}
-              disabled={presetBusy||flashBusy||occupied} value={activePreset?.name||''}
+              disabled={presetBusy||applying||occupied} value={activePreset?.name||''}
               onChange={e=>{if(e.target.selectedOptions[0].dataset.manage)switchTab('calibration');else void selectPreset(e.target.value)}}>
               {!activePreset&&<option value="" disabled>未保存的装夹</option>}
               {presets.map(p=><option value={p.name} key={p.name}>{p.name}</option>)}
               <option data-manage="1" value="">管理方案 / 新建…</option>
             </select>
           </label>
-          <BenchButton revision={revision} busy={occupied||flashBusy||presetBusy} onSaved={()=>{void refreshPresets();showToast('装夹已保存 · 如有变更，原方案保留，请在标定向导另存新方案')}} onError={showToast}/>
+          <BenchButton revision={revision} busy={occupied||applying||presetBusy} selection={selection}
+            onOpen={()=>{setPanelOpen(false);setHelp(false)}} onSaved={fresh=>{if(fresh){workspace.set('calStep',1);switchTab('calibration')}void refreshPresets();showToast('装夹已保存 · 原方案保留，板卡未改动')}} onError={showToast}/>
           <div className="flex items-center gap-1.5 h-[28px] px-2 rounded-md hairline" style={{ background: 'var(--surface-2)' }}>
             <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${state.connected ? 'bg-emerald-500' : 'bg-zinc-500'}`} />
             <select
               value={state.connected ? (state.transport === 'h723-virtual' ? 'h723-virtual' : state.port) : selectedTarget}
               disabled={state.connected}
-              onChange={(e) => setSelectedTarget(e.target.value)}
+              onChange={e=>{setSelectedTarget(e.target.value);workspace.set('target',e.target.value)}}
               className="max-w-[130px] bg-transparent tabular text-[11.5px] outline-none cursor-pointer disabled:opacity-75"
               style={{ color: 'var(--ink)' }}
             >
@@ -478,59 +494,9 @@ export default function App() {
                 <option key={p} value={p} style={{ background: 'var(--chrome)', color: 'var(--ink)' }}>{p} · 实机 H723</option>
               ))}
             </select>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => { setFlashOpen((v) => !v); setFlashMsg(''); setClearTable(false); }}
-                className="h-[24px] px-2 rounded hairline text-[11px] font-medium flex items-center gap-1 whitespace-nowrap"
-                style={{ background: 'var(--surface)', color: 'var(--ink)' }}
-                data-params-ready={Boolean(params)}
-                title="核对板卡运行参数，或将当前台架方案写入 Flash"
-              >
-                <Cpu className="w-3 h-3 shrink-0" />
-                <span>Flash</span>
-              </button>
-              {flashOpen && (
-                <div className="fixed right-2 z-50 w-[390px] max-w-[96vw] overflow-auto p-3 rounded-lg hairline shadow-xl text-xs space-y-2.5 whitespace-normal"
-                  style={{top:'var(--toolbar-height)',maxHeight:'calc(100vh - var(--toolbar-height))',background:'var(--surface)'}}>
-                  <div className="flex items-center justify-between font-semibold">
-                    <span>运行参数与 Flash 写入</span>
-                    <button onClick={()=>setFlashOpen(false)} className="studio-btn px-2 py-1">关闭</button>
-                  </div>
-                  <p>本机方案 · {flashPreset?.name || '未保存'}</p>
-                  {params ? <>
-                    <table className="w-full text-left tabular-nums leading-6">
-                      <thead><tr><th>写入项</th><th>当前运行</th><th>将写入</th></tr></thead>
-                      <tbody>
-                        <tr><td>相电流上限</td><td>{params.motorLimitMa/1000} A</td><td>{flashPreset?flashPatch(flashPreset).motorLimitMa/1000+' A':'—'}</td></tr>
-                        <tr><td>OUT1 上限</td><td>{params.dacLimitMv? params.dacLimitMv/1000+' V':'沿用量程'}</td><td>{flashPreset?(flashPreset.dacLimitMv?flashPreset.dacLimitMv/1000+' V':'沿用量程'):'—'}</td></tr>
-                        <tr><td>前馈表</td><td>{describeCurve(params.feedforward)}</td><td>{flashPreset?describeCurve(flashPreset.feedforward):'—'}</td></tr>
-                      </tbody>
-                    </table>
-                    <p>OUT1 量程 {params.dacRangeMv/1000} V · 运行表为当前读值，无法单独读回 Flash 副本。</p>
-                    {flashPreset?.calFit?.virtual&&<p className="text-amber-600">此方案来自虚拟台架，曲线只用于演练。</p>}
-                    {flashPreset&&<details>
-                      <summary className="cursor-pointer">{ffKey(params.feedforward)===ffKey(flashPreset.feedforward)?'曲线一致':'曲线不同'} · 对照各点（V / N·m）</summary>
-                      <div className="grid grid-cols-2 gap-2 mt-2 tabular">
-                        {[params.feedforward,flashPreset.feedforward].map((ff,i)=><div key={i}>{i?'将写入':'当前运行'}{ff.map(p=><p key={p.mv}>{p.mv/1000} / {p.torqueMnm/1000}</p>)}</div>)}
-                      </div>
-                    </details>}
-                    {flashPreset && flashPreset.feedforward.length===0 && <label className="flex gap-2 text-amber-600">
-                      <input type="checkbox" checked={clearTable} onChange={e=>setClearTable(e.target.checked)}/>
-                      此方案为空表，我确认清空板卡曲线并写入以上两项上限
-                    </label>}
-                    <p style={{color:'var(--muted)'}}>其余参数保留板卡运行值。传感器小数位及方向在标定向导单独核对。</p>
-                  </> : <p>{currentLookup?.error||(board?'正在读取板卡参数…':'请先连接板卡。')}</p>}
-                  <div className="flex gap-2">
-                    <button disabled={!board||!params||occupied||flashBusy||!flashPreset||(!flashPreset.feedforward.length&&!clearTable)}
-                      className="studio-btn-primary px-3 py-1.5" onClick={handleWritePresetToFlash}>{flashBusy?'写入中…':'写入板卡 Flash'}</button>
-                    <button className="studio-btn px-2" onClick={()=>switchTab('calibration')}>去标定</button>
-                    <button disabled={!board||occupied||flashBusy} className="studio-btn px-2" onClick={refreshParams}>重新读回</button>
-                  </div>
-                  {flashMsg&&<p role="status" className={flashMsg.startsWith('已写入')?'text-emerald-500':'text-orange-500'}>{flashMsg}</p>}
-                </div>
-              )}
-            </div>
+            <RunningSettings params={params} preset={activePreset} busy={occupied||applying||!board}
+              commit={commit} refresh={refreshParams} error={currentLookup?.error} open={panelOpen}
+              show={open=>{setHelp(false);setPanelOpen(open)}}/>
             {!state.connected && (
               <button onClick={handleRefreshPorts} className="p-0.5 opacity-60 hover:opacity-100" title="刷新串口">
                 <RefreshCw className="w-3 h-3" />
@@ -548,6 +514,8 @@ export default function App() {
 
         </div>
         <div className="flex items-center gap-1.5">
+          <button title="帮助 (F1)" aria-label="帮助" onClick={()=>{setPanelOpen(false);setHelp(!help)}} className="studio-btn h-7 w-7 font-semibold">?</button>
+          {help&&<HelpPanel topic={tab} close={()=>setHelp(false)}/>}
           <button
             onClick={toggleDark}
             className="h-[28px] w-[28px] studio-btn flex items-center justify-center"
@@ -596,7 +564,7 @@ export default function App() {
       <StreamInterrupted.Provider value={streamBroken}>
       <main className="flex-1 min-h-0 overflow-hidden">
         <div className={tab === 'experiments' ? 'h-full' : 'hidden'}>
-          <ExperimentLibrary revision={revision} state={displayState} samples={samples} dark={dark} visible={tab === 'experiments'} stop={handleStopRun}/>
+          <ExperimentLibrary fixtureKey={fixtureKey} refreshBoard={refreshParams} revision={revision} state={displayState} samples={samples} dark={dark} visible={tab === 'experiments'} stop={handleStopRun}/>
         </div>
         {tab === 'trial' && (
           <TrialWorkspace
@@ -618,8 +586,11 @@ export default function App() {
             onClearLimitReport={() => {limitRequest.current++;setLimitReport(null)}}
           />
         )}
+        {tab==='products'&&<ProductLibrary disabled={occupied||applying||presetBusy}
+          select={p=>{switchTab('calibration');pick(p)}} refresh={refreshPresets}/>}
         {tab === 'calibration' && (
-          <CalibrationWizard key={revision}
+          <CalibrationWizard key={revision+'|'+fixtureKey} commit={commit} applying={applying}
+            fixtureKey={fixtureKey} fixtureName={fixtureName}
             state={displayState}
             presets={presets}
             params={params}
@@ -635,9 +606,9 @@ export default function App() {
             params={params}
             paramsLoading={board !== null && (currentLookup?.loading ?? true)}
             paramsError={currentLookup?.error ?? ''}
-            savingSafety={board !== null && savingSafetyFor === board}
+            savingSafety={applying}
             onRefreshParams={refreshParams}
-            onSaveSafety={saveSafety}
+            onSaveSafety={commit}
             onToast={showToast}
           />
         )}
@@ -646,6 +617,7 @@ export default function App() {
 
       <footer className="h-[24px] shrink-0 px-3.5 hairline-t flex items-center justify-between text-[11px]" style={{ background: 'var(--chrome)', color: 'var(--muted)' }}>
         <div className="flex items-center gap-3 truncate">
+          {preferenceError&&<button className="text-orange-500" onClick={workspace.retry}>{preferenceError} · 重试</button>}
           <span style={{ color: 'var(--ink-2)' }} className="truncate">{state.status}</span>
           {state.running && (
             <span className="tabular text-emerald-500 truncate">

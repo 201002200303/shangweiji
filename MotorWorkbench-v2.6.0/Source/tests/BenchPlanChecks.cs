@@ -146,7 +146,9 @@ namespace MotorWorkbench
             Check(b.setup.calFit==null && b.Feedforward.Length==0 && b.setup.context.externalRatio==30,"empty B inherited table");
             plans.Select("A");
             plans=new BenchPlans();
-            Check(plans.Name=="A" && plans.Current.SameFixture(a) && !plans.Current.calibratedKtNmPerA.HasValue,"startup and simulation isolation");
+            Check(plans.Name=="A" && plans.Current.SameFixture(a) && !plans.Current.calibratedKtNmPerA.HasValue,
+                "startup and simulation isolation · "+plans.LoadError+" selected="+plans.Name+
+                " fixture="+plans.Current.Identity()+" expected="+a.Identity()+" K="+plans.Current.calibratedKtNmPerA);
             plans.Delete("B");Check(plans.Name=="A","deleting other plan");
             plans.Delete("A");Check(plans.Name=="","delete active plan");
             var fit=new CalibrationFit{ktNmPerA=67.5};

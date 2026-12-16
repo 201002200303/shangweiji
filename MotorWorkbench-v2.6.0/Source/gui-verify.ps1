@@ -8,7 +8,7 @@ $buildDirectory = Join-Path $env:MWB_TEST_DATA 'build'
 & (Join-Path $PSScriptRoot 'build.ps1') -OutputDirectory $buildDirectory -GuiAcceptance
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$exePath = Join-Path $buildDirectory 'MotorWorkbench-v2.6.1.exe'
+$exePath = Join-Path $buildDirectory 'MotorWorkbench-v2.7.0.exe'
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
 # 2. Compile GuiRunner.exe (real desktop window + HTTP/API + Screenshot acceptance)

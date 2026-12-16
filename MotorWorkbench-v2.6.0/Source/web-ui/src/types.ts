@@ -109,6 +109,7 @@ export interface AppState extends StopOutcome {
   analysisStatus?: string;
   hasReport?: boolean;
   runId?: string;
+  completedTrialId?: string;
   latest: Sample | null;
   runElapsedS: number;
   runTotalS: number;
@@ -162,6 +163,19 @@ export interface BenchPreset {
 }
 
 export interface BoardParams {
+  digest: string;
+  undo?: BoardParams | null;
+  dynBaud: number;
+  dynStopBits: number;
+  dynPollMs: number;
+  canId: number;
+  canReplyType: number;
+  type1SpeedRangeMradS: number;
+  type1PhaseRangeMilliA: number;
+  dacSlewMvPerS: number;
+  dacBiasMv: number;
+  motorMaxAgeMs: number;
+  torqueMaxAgeMs: number;
   loadedFromFlash: boolean;
   k2StopPressed: boolean;
   dynAddress: number;

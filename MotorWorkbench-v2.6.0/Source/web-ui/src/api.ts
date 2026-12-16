@@ -35,9 +35,11 @@ export const api = {
   phaseRange: () => req<{ ok: boolean; minA: number; maxA: number; ageMs: number }>('/api/phase-range', { method: 'POST', body: '{}' }),
   getParams: (signal?: AbortSignal) =>
     req<BoardIdentity & { ok: boolean; params: BoardParams }>('/api/params', { signal }),
-  writeParams: (board: BoardIdentity, patch: SafetyParamsPatch | {feedforward:BoardParams["feedforward"]} | { dynDecimals?: number; dynSign?: number }) =>
-    req<{ ok: boolean; params: BoardParams }>('/api/params', {
-      method: 'POST', body: JSON.stringify({ ...patch, ...board, persist: true })
+  commitSettings: (board: BoardIdentity, expectedDigest: string, changes: SafetyParamsPatch & Partial<Pick<BoardParams,'feedforward'|'dynDecimals'>>,
+      operation: 'apply' | 'restore' | 'defaults') =>
+    req<BoardIdentity & { ok: boolean; params: BoardParams }>('/api/params', {
+      method: 'POST', body: JSON.stringify({ ...(operation==='apply'?changes:{}), ...board, expectedDigest,
+        ...(operation==='restore'?{restore:true}:{}), ...(operation==='defaults'?{saveDefaults:true}:{}), persist:operation==='defaults' })
     }),
   setDebug: (
     active: boolean,

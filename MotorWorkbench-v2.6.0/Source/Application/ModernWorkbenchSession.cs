@@ -28,6 +28,7 @@ namespace MotorWorkbench
         string transport = "none", portName = "";
         readonly BenchPlans plans=new BenchPlans();
         string activePreset { get { return plans.Name; } }
+        string completedTrialId="";
         string status = "就绪 · 请选择串口或虚拟 H723 板卡连接", lastError = "";
         BoardStopResult lastStop = BoardStopResult.NotStarted;
         string motionBlock = "";
@@ -56,6 +57,8 @@ namespace MotorWorkbench
         {
             this.url = url;
             if (plans.LoadError!=null) lastError=plans.LoadError;
+            try { ProfileBackup.Capture(); }
+            catch (Exception error) { lastError+=" 升级前配置快照未完成 · "+error.Message; }
             telemetryThread = new Thread(PollTelemetry) { IsBackground = true, Name = "MWB-Telemetry" };
             telemetryThread.Start();
         }
@@ -66,20 +69,49 @@ namespace MotorWorkbench
             catch { return new string[0]; }
         }
 
+        internal object ImportProducts(Dictionary<string,object> request)
+        {
+            lock(gate)
+            {
+                if (activity!=Activity.None) throw new InvalidOperationException("活动进行中，请结束后更新产品库。");
+                return ProductCatalog.Import(request);
+            }
+        }
+        internal object RestorePreset(Dictionary<string,object> request)
+        {
+            lock(gate)
+            {
+                if (activity!=Activity.None) throw new InvalidOperationException("活动进行中，请结束后恢复方案。");
+                var old=PlanRevisions.Load(Request.Str(request,"revision",""));
+                old.Name=Request.Str(request,"name","").Trim();
+                if(WorkbenchPresets.LoadAll().Any(p=>string.Equals(p.Name,old.Name,StringComparison.OrdinalIgnoreCase)))
+                    throw new ArgumentException("请使用新的方案名称，原方案将保留。");
+                if(old.setup.context!=null) old.setup.context.Resolve(120,1,null);
+                WorkbenchPresets.SaveOrUpdate(old);
+                plans.Select(old.Name);
+                calibration=new BrakeCalibrationRunner();
+                return new {ok=true,activePreset};
+            }
+        }
+
         internal object Bench(Dictionary<string,object> req){
             lock(gate){
+                if(req!=null && (Request.Bool(req,"save",false)||Request.Bool(req,"measure",false)) && activity!=Activity.None)
+                    throw new InvalidOperationException("活动进行中，请结束后修改装夹。");
                 var t=plans.Current;
                 if(req!=null&&req.ContainsKey("context"))t=JointModuleProfile.Json.ConvertToType<Transmission>(req["context"]);
                 if(req!=null&&Request.Bool(req,"measure",false)){
                     var value=req["measured"];
                     JointModuleProfile.Measure(Request.Str(req,"measureId",t.moduleId),value==null?(double?)null:Convert.ToDouble(value));
                 }
-                if (t.SameFixture(plans.Current)) t.calibratedKtNmPerA=plans.Current.calibratedKtNmPerA;
+                bool same=t.SameFixture(plans.Current) && (req==null||!Request.Bool(req,"newFixture",false));
+                t.calibratedKtNmPerA=same?plans.Current.calibratedKtNmPerA:null;
+                t.presetName=same?plans.Name:"";
                 var result=t.Resolve(req==null?120:Request.Dbl(req,"period",120),req==null?1:Request.Dbl(req,"fraction",1),
                     req!=null&&req.ContainsKey("peak")?(double?)Request.Dbl(req,"peak",0):null,
                     req!=null&&req.ContainsKey("frozen")?JointModuleProfile.Json.ConvertToType<Transmission.Imported>(req["frozen"]):null);
-                if(req!=null&&Request.Bool(req,"save",false) && !t.SameFixture(plans.Current)){
-                    plans.Edit(t);
+                if(req!=null&&Request.Bool(req,"save",false) && (Request.Bool(req,"newFixture",false)||!t.SameFixture(plans.Current))){
+                    plans.Edit(t,Request.Bool(req,"newFixture",false));
                     calibration=new BrakeCalibrationRunner();
                 }
                 return new {ok=true,bench=result,auxEncoder=aux==null?null:aux.View()};
@@ -116,7 +148,7 @@ namespace MotorWorkbench
                 bool running = activity == Activity.Trial;
                 return new
                 {
-                    ok = true, envelope, version = "2.6.1", url, connected, transport, port = portName, ports,
+                    ok = true, envelope, version = "2.7.0", url, connected, transport, port = portName, ports,
                     connectionId = !connected ? (long?)null : connectionId,
                     bootId = !connected ? (uint?)null : board.Features.BootId,
                     firmware = board == null ? "" : board.Features.Version,
@@ -128,7 +160,7 @@ namespace MotorWorkbench
                     calibrating = activity == Activity.Calibration, debugging = activity == Activity.Debug,
                     debugSpeedRpm=manual.Speed, debugCurrentA=manual.Current, debugDacMv=(int)manual.Voltage,
                     status = failure ?? (running && lastStop.State != BoardStopState.Unconfirmed ? p.Message : status),
-                    runId, lastError = failure ?? lastError, motionBlock, archivePath = trial == null ? "" : trial.Folder, latest = Journal.Latest, historyCount = Journal.Count,
+                    runId, completedTrialId, lastError = failure ?? lastError, motionBlock, archivePath = trial == null ? "" : trial.Folder, latest = Journal.Latest, historyCount = Journal.Count,
                     stopResult = lastStop.State.ToString(), stopConfirmed = lastStop.Confirmed, stopMessage = lastStop.Message,
                     runElapsedS = Math.Round(p.ElapsedS, 2), runTotalS = Math.Round(p.TotalS, 2),
                     runStepIndex = p.StepIndex, runRound = p.Round, globalRound = p.GlobalRound, groupRound = p.GroupRound, runGroupName = p.GroupName, runStepName = p.StepName,
@@ -375,11 +407,11 @@ namespace MotorWorkbench
             {
                 var saved = deviceSettings.Write(b, id, req, () => {
                     lock(gate) {
-                        if(req.ContainsKey("dynSign")||req.ContainsKey("dynDecimals")) calibration=new BrakeCalibrationRunner();
+                        if(req.ContainsKey("dynSign")||req.ContainsKey("dynDecimals")||Request.Bool(req,"restore",false)) calibration=new BrakeCalibrationRunner();
                         else calibration.InvalidateVerification();
                     }
                 });
-                lock (gate) status = Request.Bool(req, "persist", true) ? "设备参数已写入 Flash 并校验通过" : "设备参数已应用到 RAM";
+                lock (gate) status = Request.Bool(req, "persist", false) ? "上电默认值已提交 · 运行值已核对" : "临时应用 · 运行值已核对";
                 return saved;
             });
         }
@@ -611,13 +643,19 @@ namespace MotorWorkbench
                 var lease=Start(Activity.Trial,"试验准备中",run.Preview);
                 string id=runId;
                 trial=run;
-                Journal.Begin(activePreset,run.Preview ? "离线演练 · 虚拟 H723" : portName,id);
+                string sourcePlan=run.Bench!=null && run.Bench.ContainsKey("presetName")
+                    ? Request.Str(run.Bench,"presetName","") : activePreset;
+                Journal.Begin(sourcePlan,run.Preview ? "离线演练 · 虚拟 H723" : portName,id);
                 Task.Run(()=>RunWorker(lease,()=>{
                     if (fixture!=null) lease.Board.Simulate(fixture);
                     return run.Run(lease,Journal,id);
                 },
                     "试验已停止","试验异常停止",run.Release,
-                    (stop,message,error)=>run.Finish(stop,message,error,lease.Token)));
+                    (stop,message,error)=>{
+                        run.Finish(stop,message,error,lease.Token);
+                        if(stop.Confirmed && error==null && !lease.Token.IsCancellationRequested && run.Report.Length!=0)
+                            lock(gate) completedTrialId=id;
+                    }));
                 return new {ok=true,runId=id,totalS=Math.Round(run.Snapshot().TotalS,2)};
             }
         }

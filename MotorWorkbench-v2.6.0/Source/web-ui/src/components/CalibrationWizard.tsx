@@ -1,12 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { NumericInput } from './NumericInput';
 import uPlot from 'uplot';
+import {workspace} from '../utils/workspace';
+import {CommitSettings} from './BoardSettings';
+import {PlanHistory} from './PlanHistory';
 import { api } from '../api';
 import { AppState, BenchPreset, BoardParams, CurveSource } from '../types';
 import { CheckCircle2, Play, Square, Save, ChevronDown, ChevronUp } from 'lucide-react';
 
 interface Props {
   state: AppState;
+  fixtureKey:string;
+  fixtureName:string;
+  commit:CommitSettings;
+  applying:boolean;
   presets: BenchPreset[];
   params: BoardParams | null;
   dark: boolean;
@@ -15,48 +22,52 @@ interface Props {
   onToast: (msg: string, isError?: boolean) => void;
 }
 
-import { currentCheck, describeCurve, flashError, freshName, selectedCurve } from '../utils/bench';
+import { currentCheck, describeCurve, ffKey, freshName, selectedCurve } from '../utils/bench';
 
 export const CalibrationWizard: React.FC<Props> = ({
-  state, presets, params, dark, onRefreshPresets, onRefreshParams, onToast
+  state, presets, params, dark, fixtureKey, fixtureName, commit, applying, onRefreshPresets, onRefreshParams, onToast
 }) => {
   const local = presets.find(p => p.name === state.activePreset);
   const [action, setAction] = useState<'new'|'copy'|'delete'>();
   const [newName, setNewName] = useState('');
   const [saving, setSaving] = useState(false);
-  const [step, setStep] = useState<1 | 2 | 3>(state.calibrating?2:1);
+  const memoryKey='cal:'+JSON.stringify([local?.name||'',fixtureKey]);
+  const [previous]=useState(()=>workspace.get<Record<string,any>>(memoryKey,{}));
+  const recalled=previous.version===(local?.updatedAt||'')?previous:{};
+  const [step, setStep] = useState<1 | 2 | 3>(state.calibrating?2:workspace.get('calStep',1));
   const [zeroDone, setZeroDone] = useState(false);
   const [dynDecimals, setDynDecimals] = useState(params?.dynDecimals ?? local?.dynDecimals ?? 3);
   const [dynSign, setDynSign] = useState(params?.dynSign ?? local?.dynSign ?? 1);
-  const [maxTorqueNm, setMaxTorqueNm] = useState(local?.maxTorqueNm ?? 2.8);
-  const [currentA, setCurrentA] = useState(local?.maxCurrentA ?? 1);
-  const [showAdvanced, setShowAdvanced] = useState<boolean>(false);
-  const [speedRpm, setSpeedRpm] = useState(local?.speedRpm ?? 20);
-  const [maxMv, setMaxMv] = useState(local?.maxMv ?? 6000);
-  const [stepMv, setStepMv] = useState(local?.stepMv ?? 500);
-  const [bidirectional, setBidirectional] = useState(local?.bidirectional ?? false);
+  const [maxTorqueNm,setMaxTorqueNm]=useState<number>(recalled.maxTorqueNm??local?.maxTorqueNm??2.8);
+  const [currentA,setCurrentA]=useState<number>(recalled.currentA??local?.maxCurrentA??1);
+  const [showAdvanced,setShowAdvanced]=useState<boolean>(workspace.get('calAdvanced',false));
+  const [speedRpm,setSpeedRpm]=useState<number>(recalled.speedRpm??local?.speedRpm??20);
+  const [maxMv,setMaxMv]=useState<number>(recalled.maxMv??local?.maxMv??6000);
+  const [stepMv,setStepMv]=useState<number>(recalled.stepMv??local?.stepMv??500);
+  const [bidirectional,setBidirectional]=useState<boolean>(recalled.bidirectional??local?.bidirectional??false);
   const presetName = local?.name || freshName(presets, '台架方案');
   const [presetNote, setPresetNote] = useState(local?.note ?? '');
   const [verifying, setVerifying] = useState<boolean>(false);
-  const [verifyTargetNm, setVerifyTargetNm] = useState(local?.verifyTargetNm ?? 1.5);
-  const [raisingLimit, setRaisingLimit] = useState<boolean>(false);
+  const [verifyTargetNm,setVerifyTargetNm]=useState<number>(recalled.verifyTargetNm??local?.verifyTargetNm??1.5);
+  useEffect(()=>{
+    workspace.set('calStep',step);
+    workspace.set('calAdvanced',showAdvanced);
+  },[step,showAdvanced]);
+  useEffect(()=>{
+    if(fixtureKey)workspace.set(memoryKey,{version:local?.updatedAt||'',maxTorqueNm,currentA,speedRpm,maxMv,stepMv,bidirectional,verifyTargetNm});
+  },[memoryKey,fixtureKey,local?.updatedAt,maxTorqueNm,currentA,speedRpm,maxMv,stepMv,bidirectional,verifyTargetNm]);
+  const restoreInputs=()=>{
+    setMaxTorqueNm(local?.maxTorqueNm??2.8);setCurrentA(local?.maxCurrentA??1);
+    setSpeedRpm(local?.speedRpm??20);setMaxMv(local?.maxMv??6000);setStepMv(local?.stepMv??500);
+    setBidirectional(local?.bidirectional??false);setVerifyTargetNm(local?.verifyTargetNm??1.5);
+  };
 
   const boardLimitA = params ? params.motorLimitMa / 1000 : null;
   const exceedsBoardLimit = boardLimitA !== null && currentA > boardLimitA + 1e-6;
 
-  const handleRaiseBoardLimit = async () => {
-    if (!state.connected || !params || state.bootId == null || state.connectionId == null) return;
-    setRaisingLimit(true);
-    try {
-      const targetA = Math.round(currentA*1000)/1000;
-      await api.writeParams({ bootId: state.bootId, connectionId: state.connectionId }, { motorLimitMa: Math.round(targetA * 1000) });
-      onRefreshParams();
-      onToast(`板卡 Flash 相电流上限已提高至 ${targetA} A`);
-    } catch (e: any) { onRefreshParams();onToast(flashError(e), true); }
-    finally { setRaisingLimit(false); }
-  };
+  const handleRaiseBoardLimit=()=>commit({motorLimitMa:Math.round(currentA*1000)});
 
-  const busy=state.running||state.calibrating||state.debugging||saving;
+  const busy=state.running||state.calibrating||state.debugging||saving||applying;
   const chartRef = useRef<HTMLDivElement>(null);
 
   useEffect(()=>{sensorEdited.current=false;setZeroDone(false)},[state.connectionId,state.bootId]);
@@ -110,7 +121,7 @@ export const CalibrationWizard: React.FC<Props> = ({
     const u = new uPlot(
       {
         width: Math.max(240, el.clientWidth),
-        height: Math.max(200, el.clientHeight - 28),
+        height: Math.max(185, el.clientHeight - 42),
         scales: { x: { time: false }, y: { auto: true } },
         axes: [
           { stroke: axisStroke, grid: { stroke: gridStroke, dash: [2, 3] }, label: 'OUT1 励磁电压 (V)', font: '10.5px "JetBrains Mono", Consolas, monospace' },
@@ -132,7 +143,7 @@ export const CalibrationWizard: React.FC<Props> = ({
       el
     );
     const ro = new ResizeObserver(() => {
-      if (chartRef.current) u.setSize({ width: Math.max(240, chartRef.current.clientWidth), height: Math.max(200, chartRef.current.clientHeight - 28) });
+      if (chartRef.current) u.setSize({ width: Math.max(240, chartRef.current.clientWidth), height: Math.max(185, chartRef.current.clientHeight - 42) });
     });
     ro.observe(el);
     return () => { ro.disconnect(); u.destroy(); };
@@ -141,13 +152,8 @@ export const CalibrationWizard: React.FC<Props> = ({
   const handleApplyDecimals = (dec:number) => {sensorEdited.current=true;setDynDecimals(dec);setZeroDone(false)};
   const handleApplySign = (sign:1|-1) => {sensorEdited.current=true;setDynSign(sign);setZeroDone(false)};
   const verifyCurrentMatch = !sensorChanged && currentCheck(state,params,draft,verifyTargetNm,currentA,speedRpm);
-  const flash=async (settings:boolean)=>{
-    if(!params||state.bootId==null||state.connectionId==null)return;
-    try{
-      await api.writeParams({bootId:state.bootId,connectionId:state.connectionId},settings?{dynDecimals,dynSign}:{feedforward:draft!});
-      if (settings) sensorEdited.current=false;
-      onRefreshParams();onToast(settings?`DYN-200 小数位已设为 ${dynDecimals} 位并写入 Flash，方向 ${dynSign}`:`已将「${sourceLabel}」(${draft?.length||0} 点) 写入 Flash 并回读校验`);
-    }catch(e:any){onRefreshParams();onToast(flashError(e),true)}
+  const applySensor=async()=>{
+    if(await commit({dynDecimals,dynSign}))sensorEdited.current=false;
   };
   const handleZero = async () => {
     try {
@@ -233,11 +239,13 @@ export const CalibrationWizard: React.FC<Props> = ({
         <button disabled={busy} className="studio-btn px-2 py-1" onClick={()=>{setAction('new');setNewName(freshName(presets,'台架方案'))}}>新建</button>
         <button disabled={busy} className="studio-btn px-2 py-1" onClick={()=>{setAction('copy');setNewName(freshName(presets,presetName+' 副本'))}}>另存为</button>
         <button disabled={!local||busy} className="studio-btn px-2 py-1" onClick={()=>setAction('delete')}>删除</button>
-        <span className="ml-auto" style={{color:'var(--muted)'}}>顶栏选用方案，装夹和标定一起载入。保存不写板。</span>
+        <PlanHistory presets={presets} disabled={busy} refresh={onRefreshPresets} notify={onToast}/>
+        <button className="studio-btn px-2 py-1" disabled={busy} onClick={restoreInputs}>{local?'恢复方案设置':'恢复默认设置'}</button>
+        <span className="ml-auto truncate" style={{color:'var(--muted)'}}>{fixtureName}</span>
       </div>
       {action&&<div className="flex items-center flex-wrap gap-2 px-4 py-2 hairline-b text-xs" style={{background:'var(--elevated)'}}>
         {action==='delete'?<>
-          <span>从本机删除「{local?.name}」及其标定数据？</span>
+          <span>删除「{local?.name}」？可从历史版本恢复。</span>
           <button disabled={busy} className="bg-red-600 px-2 py-1 text-white rounded" onClick={remove}>确认删除</button>
         </>:<>
           <span>{action==='new'?'使用当前装夹和设置，清空曲线和实测值':'另存当前装夹、参数和'+sourceLabel}</span>
@@ -327,7 +335,7 @@ export const CalibrationWizard: React.FC<Props> = ({
                 </div>
               </div>
 
-              <button className="studio-btn" disabled={!params||state.running||state.calibrating} onClick={()=>flash(true)}>将小数位与方向写入板卡 Flash</button><p>板卡实读 · {params?params.dynDecimals+" 位，方向 "+params.dynSign:"未读取"}</p><div className="flex gap-2 pt-2">
+              <button className="studio-btn" disabled={!params||busy||!sensorChanged} onClick={applySensor}>临时应用小数位与方向</button><p>板卡实读 · {params?params.dynDecimals+" 位，方向 "+params.dynSign:"未读取"}</p><div className="flex gap-2 pt-2">
                 <button onClick={handleZero} disabled={!params || sensorChanged || !state.connected || state.running || state.calibrating || state.debugging} className="flex-1 h-[34px] studio-btn-primary text-xs">
                   执行 DYN-200 调零
                 </button>
@@ -371,11 +379,11 @@ export const CalibrationWizard: React.FC<Props> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={raisingLimit || state.running || state.calibrating || state.debugging}
+                    disabled={applying || state.running || state.calibrating || state.debugging}
                     onClick={handleRaiseBoardLimit}
                     className="px-2.5 h-[26px] rounded bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold disabled:opacity-40"
                   >
-                    {raisingLimit ? '正在写入 Flash…' : `一键提高板卡上限至 ${Math.round(currentA*1000)/1000} A 并写入 Flash`}
+                    {applying ? '应用中…' : `临时提高上限至 ${Math.round(currentA*1000)/1000} A`}
                   </button>
                 </div>
               )}
@@ -450,7 +458,7 @@ export const CalibrationWizard: React.FC<Props> = ({
               <div>
                 <h3 className="text-[14px] font-semibold">核对运行表与保存方案</h3>
                 <p className="text-[12px] mt-1 leading-relaxed" style={{ color: 'var(--muted)' }}>
-                  自检使用板卡运行表，至少 10 帧独立样本，平均绝对误差不超过 0.05 N·m 或目标的 4%（取较大值）。
+                  自检只验证当前运行表。切换保存来源不会改变板卡。
                 </p>
               </div>
 
@@ -468,16 +476,17 @@ export const CalibrationWizard: React.FC<Props> = ({
                     </div>
                     <button
                       type="button"
-                      disabled={raisingLimit || state.running || state.calibrating || state.debugging}
+                      disabled={applying || state.running || state.calibrating || state.debugging}
                       onClick={handleRaiseBoardLimit}
                       className="px-2.5 h-[24px] rounded bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold disabled:opacity-40"
                     >
-                      {raisingLimit ? '正在写入 Flash…' : `提高板卡上限至 ${Math.round(currentA*1000)/1000} A 并写入 Flash`}
+                      {applying ? '应用中…' : `临时提高上限至 ${Math.round(currentA*1000)/1000} A`}
                     </button>
                   </div>
                 )}
-                <p>运行表 · {describeCurve(params?.feedforward)} · {speedRpm} rpm · 限流 {currentA} A</p>
-                <button onClick={handleVerify} disabled={!params || sensorChanged || !state.connected || verifying || state.running || state.calibrating || state.debugging}
+                <p>自检用板卡运行表 · {describeCurve(params?.feedforward)} · {speedRpm} rpm · 限流 {currentA} A</p>
+                {params&&draft&&ffKey(draft)!==ffKey(params.feedforward)&&<p className="text-orange-500">运行表与所选曲线不同。要自检所选曲线，请先临时应用。</p>}
+                <button onClick={handleVerify} disabled={!params||sensorChanged||!state.connected||verifying||busy}
                   className="w-full h-[32px] studio-btn text-xs font-medium">
                   {verifying ? '正在执行 2.5 秒闭环自检…' : '运行 2.5 秒闭环精度自检'}
                 </button>
@@ -507,8 +516,8 @@ export const CalibrationWizard: React.FC<Props> = ({
                 <p>将保存 {sourceLabel} · {describeCurve(draft)}，含当前装夹和扫描参数。</p>
                 {effectiveSource==='board'&&local?.calFit&&<p className="text-orange-500">板卡运行表不含实测 N·m/A，覆盖保存将替换原有拟合结果。可另存为新方案。</p>}
                 <div className="flex gap-2">
-                  <button className="studio-btn flex-1" disabled={!state.connected||busy} onClick={() => { onRefreshParams(); setSelectedSource('board'); }}>从板卡读取</button>
-                  <button className="studio-btn flex-1" disabled={!params || sensorChanged || !draft?.length || busy} onClick={() => flash(false)}>只写曲线到 Flash（{sourceLabel} · {draft?.length || 0} 点）</button>
+                  <button className="studio-btn flex-1 py-2" disabled={!state.connected||busy} onClick={onRefreshParams}>刷新板卡读值</button>
+                  <button className="studio-btn flex-1 py-2" disabled={!params||sensorChanged||!draft?.length||busy} onClick={()=>commit({feedforward:draft})}>临时应用曲线</button>
                 </div>
                 <button disabled={busy} onClick={()=>handleSavePreset("save")} className="w-full h-[34px] studio-btn-primary text-xs flex items-center justify-center gap-1.5">
                   <Save className="w-3.5 h-3.5" /> 保存到本机（{sourceLabel}，不改板卡）
@@ -522,21 +531,23 @@ export const CalibrationWizard: React.FC<Props> = ({
         <section className="flex-1 min-w-0 flex flex-col overflow-y-auto" style={{ background: 'var(--scope-bg)' }} data-curve-source={effectiveSource}>
           <div className="shrink-0 hairline-b px-4 py-3 text-xs space-y-1.5" style={{background:'var(--surface-2)'}}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="font-medium">当前来源 · {sourceLabel}</span>
+              <span className="font-medium">保存来源 · {sourceLabel}</span>
               <strong data-kt-result>{fit?.virtual?'虚拟台架':'传感器端'} · {fitLabel}</strong>
               <span>曲线覆盖 · {describeCurve(draft)}</span>
+              {params&&draft&&<span className={ffKey(params.feedforward)===ffKey(draft)?'text-emerald-500':'text-amber-600'}>{ffKey(params.feedforward)===ffKey(draft)?'与板卡一致':'与板卡不同'}</span>}
               {fit?.virtual&&<span className="text-amber-600">仿真值不用于实测建议，曲线只用于演练</span>}
             </div>
-            {(fit?.virtual||state.transport==='h723-virtual')&&<p style={{color:'var(--muted)'}}>虚拟扫点按 10 V 满量程模拟制动器。资料缺失时仿真采用 10 N·m/A、5.5 N·m/V，不写入实机装夹参数。</p>}
+            {params&&<p className="tabular-nums" style={{color:'var(--muted)'}}>板卡运行 · {describeCurve(params.feedforward)}　相电流上限 {params.motorLimitMa/1000} A　零偏 {params.dynZeroMilliNm} mN·m</p>}
             {local && params && (local.dynDecimals!==params.dynDecimals || local.dynSign!==params.dynSign) &&
               <p className="text-orange-500">本机方案为 {local.dynDecimals} 位、方向 {local.dynSign}。板卡实读为 {params.dynDecimals} 位、方向 {params.dynSign}。</p>}
             {sensorChanged&&<p className="text-orange-500">草稿与板卡不一致。请在第 1 步选择“采用板卡读值”，或将草稿写入板卡后再调零、扫描和自检。</p>}
-            {fit&&<div className="leading-5 tabular-nums" style={{color:'var(--ink-2)'}}>
+            {fit&&<details className="leading-5 tabular-nums" style={{color:'var(--ink-2)'}}>
+              <summary className="cursor-pointer">拟合详情与电流分辨率</summary>
               {[fit.forward,fit.reverse].map((f,i)=>f&&<p key={i}>{i?'反向':'正向'} · {Number(f.ktNmPerA.toFixed(3))} N·m/A · 空载拟合 {f.idleA.toFixed(3)} A · R² {f.r2.toFixed(3)} · {f.points} 点 · 至 {Number(f.maxNm.toFixed(3))} N·m</p>)}
               <p>{fit.reason}</p>
               {fit.ktNmPerA!=null&&<p>直接电流指令每 0.01 A 约对应 {Number((fit.ktNmPerA*.01).toFixed(3))} N·m。小扭矩波形可能受指令分辨率影响。</p>}
               {fit.conditions&&<p>{fit.conditions}</p>}
-            </div>}
+            </details>}
             {effectiveSource==='scan'&&!fit?.conditions&&state.calStopReason&&<p>{state.calStopReason}</p>}
             {effectiveSource==='local'&&!draft?.length&&<p>此方案没有曲线。可先核对装夹，再自动扫点。</p>}
             {effectiveSource==='board'&&<p>显示板卡运行参数，Flash 持久化副本无法单独读回。板卡表不含装夹辨识值。</p>}
@@ -563,7 +574,7 @@ export const CalibrationWizard: React.FC<Props> = ({
                 </span>
               )}
             </div>
-            <div ref={chartRef} className="flex-1 w-full min-h-0 p-2">
+            <div ref={chartRef} className="flex-1 min-w-0 min-h-0 mx-3 mt-2 overflow-hidden">
               {!activeCurve.length&&<p className="h-full grid place-items-center text-xs" style={{color:'var(--muted)'}}>暂无曲线</p>}
             </div>
           </div>

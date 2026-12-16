@@ -8,7 +8,7 @@ async function load(name) {
   const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}});
   return import('data:text/javascript;base64,'+Buffer.from(compiled.outputText).toString('base64'));
 }
-const {selectedCurve,flashPatch,currentCheck,ffKey,flashError,freshName,thermalSuggestions}=await load('utils/bench');
+const {selectedCurve,presetPatch,currentCheck,ffKey,flashError,freshName,thermalSuggestions}=await load('utils/bench');
 const {makeStep,makeGroup}=await load('types');
 const {scopeData,lastMeasuredIndex}=await load('utils/scopeData');
 const curve=[{mv:0,torqueMnm:0},{mv:3200,torqueMnm:1140}];
@@ -23,15 +23,33 @@ test('an empty local template never borrows the last scan or the running table',
   assert.equal(selectedCurve('local',state,board,undefined),undefined);
   assert.deepEqual(selectedCurve('empty',state,board,{feedforward:curve}),[]);
 });
+const {mergeSuggestions,repeatKey,rememberTrial}=await load('utils/trialDraft');
+test('explicit values survive import while blanks, unknowns and gain-only updates remain distinct',()=>{
+  const values={ff:'2',currentA:'1',maxCurrentA:'',ki:'4'};
+  const r=mergeSuggestions(values,{ff:1,currentA:null,maxCurrentA:7,ki:1.7},['ff','maxCurrentA']);
+  assert.deepEqual(r.next,{ff:'2',currentA:'1',maxCurrentA:'7',ki:'1.7'});
+  assert.deepEqual(r.kept,['ff']);
+  assert.deepEqual(r.missing,['currentA']);
+  assert.deepEqual(mergeSuggestions(values,{currentA:9,ff:0.1},[],true).next,{...values,ff:'0.1'});
+});
+test('repeat isolates hardware, mode, package, profile and simulation; specimen is never reused',()=>{
+  const scope=['version','bench','fixture','rotary','demo'];
+  scope.forEach((_,i)=>assert.notEqual(repeatKey(...scope),repeatKey(...scope.map((v,k)=>i===k?v+'2':v))));
+  const before={sample:'sample 1',period:'6'};
+  const repeat=rememberTrial(before,undefined,['period','sample'],'01');
+  assert.deepEqual(repeat.values,{sample:'',period:'6'});
+  assert.deepEqual(repeat.manual,['period']);
+  assert.equal(before.sample,'sample 1');
+});
 test('each source is independent and an empty board stays empty',()=>{
   assert.equal(selectedCurve('scan',state,board),scan);
   assert.equal(selectedCurve('board',state,board),curve);
   assert.equal(selectedCurve('board',state,null,{feedforward:curve}),undefined);
   assert.deepEqual(selectedCurve('board',state,{feedforward:[]},{feedforward:curve}),[]);
 });
-test('one Flash patch sends the selected table and both limits, preserving other parameters',()=>{
+test('one RAM proposal contains the selected table and both limits, preserving other parameters',()=>{
   const preset={feedforward:curve,maxCurrentA:7.25,dacLimitMv:5000,dynSign:-1,kpX100:100};
-  assert.deepEqual(flashPatch(preset),{feedforward:curve,motorLimitMa:7250,dacLimitMv:5000});
+  assert.deepEqual(presetPatch(preset),{feedforward:curve,motorLimitMa:7250,dacLimitMv:5000});
 });
 test('missing acknowledgements are not reported as success or rejection',()=>{
   assert.match(flashError(new Error('超时')),/未确认/);
