@@ -16,6 +16,7 @@ res = b.stall(peak=6, period=7, duration=14, lock_v=2.5)       # 直接跑实机
 print(res["stopResult"], res["torqueRmsErrNm"], res["archivePath"])
 ```
 
+- **先确认意图再开机**：收到试验需求后先用 ≤3 行确认模式、关键参数和限流/保护，等实验者确认后直接跑实机。
 - 桌面端自动负责 5 ms 通信、实时示波、硬件急停与自动归档（`%LocalAppData%\MotorWorkbench\Runs\`）。
 - 平时直接写短 Python 跑完分析画图即可，**不要擅自跑虚拟演练，也不要擅自打包成试验包**。
 - 命令行一行模式同样可用：`python Automation/mwb.py info | zero | verify | calibrate | openloop | stall | estop`。
