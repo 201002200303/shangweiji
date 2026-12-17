@@ -23,12 +23,12 @@ function Add-File([string]$name,[string]$file) {
 function Add-Tree([string]$prefix, [string]$directory) {
     $directory = (Resolve-Path -LiteralPath $directory).Path
     foreach ($item in (Get-ChildItem -LiteralPath $directory -Recurse -File -Force)) {
-        if ($item.FullName -match '[\\/]__pycache__[\\/]') { continue }
+        if ($item.FullName -match '[\\/](__pycache__|\.build[^\\/]*)[\\/]') { continue }
         Add-File ($prefix+'/'+$item.FullName.Substring($directory.Length+1)) $item.FullName
     }
 }
 $docs = 'README_1_开发_v3.0.0.txt','README_2_版本记录_v3.0.0.txt','README_3_版本清单_v3.0.0.txt'
-foreach ($name in $docs + @('BUILD.txt','README.md','使用说明.md')) {
+foreach ($name in $docs + @('BUILD.txt','README.md','AGENT_START_HERE.md','使用说明.md')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $root $name) -Force
     Add-File $name (Join-Path $root $name)
 }
@@ -43,7 +43,7 @@ Add-File 'AGENTS.md' (Join-Path $root 'AGENTS.md')
 if ((Get-FileHash "$root/AGENTS.md").Hash -ne (Get-FileHash "$PSScriptRoot/AGENTS.md").Hash) {throw 'Source/AGENTS.md differs from root'}
 foreach ($item in (Get-ChildItem -LiteralPath $PSScriptRoot -File -Force)) {
     if ($item.Name -match '^(SHA256SUMS|README_[123]_.*_v\d|last-trial\.)' -or $item.Extension -in '.exe','.zip','.sha256') { continue }
-    if ($item.Extension -notin ".cs",".ps1",".manifest" -and $item.Name -notin "ui.html","AGENTS.md","README.md","BUILD.txt","使用说明.md") { continue }
+    if ($item.Extension -notin ".cs",".ps1",".manifest" -and $item.Name -notin "ui.html","AGENTS.md","README.md","AGENT_START_HERE.md","BUILD.txt","使用说明.md") { continue }
     Add-File ("Source/"+$item.Name) $item.FullName
 }
 . (Join-Path $PSScriptRoot 'sources.ps1')
@@ -58,9 +58,15 @@ foreach ($dir in 'Profiles','Automation','Experiments','docs','board','tests','g
     foreach ($match in [regex]::Matches([IO.File]::ReadAllText("$PSScriptRoot/$evidence/report.html"), '[a-zA-Z0-9_-]+\.png') | Sort-Object Value -Unique) {
         Add-File "Source/$evidence/$($match.Value)" "$PSScriptRoot/$evidence/$($match.Value)"
     }
+    foreach ($html in '16_thermal_fixed.html','17_thermal_target.html','29_thermal_rotary_fixed.html','30_thermal_rotary_target.html') {
+        Add-File "Source/$evidence/$html" "$PSScriptRoot/$evidence/$html"
+    }
     foreach ($csv in 'acceptance_run.csv','acceptance_auto_load.csv') {
         Add-File "Source/$evidence/$csv" "$PSScriptRoot/$evidence/$csv"
     }
+}
+foreach ($required in 'mwb.py','encos-bench/SKILL.md','AGENT_PROMPT.md','README.md','replay.ps1') {
+    if (!(Test-Path -LiteralPath "$PSScriptRoot/Automation/$required" -PathType Leaf)) { throw "Missing Automation/$required" }
 }
 Add-Tree 'Automation' "$PSScriptRoot/Automation"
 Add-File 'Source/web-ui/dist/index.html' "$PSScriptRoot/ui.html"
@@ -79,12 +85,8 @@ New-Item -ItemType Directory -Force (Join-Path $root 'licenses') | Out-Null
 Copy-Item -LiteralPath "$PSScriptRoot/$notice" -Destination "$root/$notice" -Force
 Add-File $notice "$PSScriptRoot/$notice"
 Add-File "Source/$notice" "$PSScriptRoot/$notice"
-foreach ($name in @('README_1_开发.txt','README_2_版本记录.txt','README_3_版本清单.txt','README.md','CMakeLists.txt')) {
-    Add-File "Firmware_H723/$name" (Join-Path $root "Firmware_H723/$name")
-}
-foreach ($dir in 'h723','include','src','tests','tools','validation/V1-v2.4.3','validation/V2-v2.4.3') {
-    Add-Tree "Firmware_H723/$dir" "$root/Firmware_H723/$dir"
-}
+# Include all firmware sources, board tools and the validation snapshots shipped with this tree.
+Add-Tree 'Firmware_H723' "$root/Firmware_H723"
 $utf8 = [Text.UTF8Encoding]::new($false)
 $path = Join-Path $root $zipName
 $temp = $path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'

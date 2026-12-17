@@ -23,8 +23,8 @@ export const scanFields:OptionField[]=[
 ];
 export const verificationFields:OptionField[]=[
   ...stopFields,...brakeWindow,['sampleMs','采样 ms','默认 1000',1],['minSamples','最少样本','默认 10',1],
-  ['speedTolerancePct','转速容差 %','默认 10'],['toleranceNm','绝对容差 N·m','默认 0.05'],
-  ['tolerancePct','相对容差 %','默认 4'],['timeoutS','每档超时 s','默认 15']
+  ['speedTolerancePct','转速容差 %','默认 20'],['toleranceNm','绝对容差 N·m','默认 0.5'],
+  ['tolerancePct','相对容差 %','默认 10'],['timeoutS','每档超时 s','默认 15']
 ];
 export const axisFields:OptionField[]=[
   ...stopFields,['settleMs','判稳 ms','默认 500'],['sampleMs','采样 ms','默认 300'],

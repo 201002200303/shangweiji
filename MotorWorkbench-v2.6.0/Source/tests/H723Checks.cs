@@ -115,7 +115,7 @@ namespace MotorWorkbench
                 Assert(c.Latest.Value.LowSlip,"low slip indication negotiated");
                 var window=new AutoLoadController(1,100);
                 window.Observe(c.Latest.Value,.3,false);
-                Assert(window.Diagnosis().Contains("欠滑移"),"low slip diagnosis");
+                Assert(window.Diagnosis().Contains("欠滑移") && window.Diagnosis().Contains("实测峰值"),"low slip diagnosis");
                 c.StopAndConfirm(owner);
             }
             Trajectories();

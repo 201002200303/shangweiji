@@ -60,16 +60,15 @@ export function BrakeOptions({step,change}:Props) {
   if(step.brakeMode==='lock_nm')return <>
     <label className="flex items-center gap-2 text-xs">
       <input type="checkbox" checked={!!step.waitForOut1} onChange={e=>change({waitForOut1:e.target.checked})}/>
-      锁压及复用时等待 OUT1 回采稳定
+      锁压后等待制动器电压稳定再播波
     </label>
-    <p className="text-xs">最低转速默认关闭。实测低于 1.5 rpm 时，板卡禁止继续加压。</p>
     <AdvancedFields fields={lockFields} values={step} change={change}/>
   </>;
   if(step.brakeMode!=='direct_v'||step.brakeShape!=='const')return null;
   return <>
     <label className="flex items-center gap-2 text-xs">
       <input type="checkbox" checked={!!step.waitForOut1} onChange={e=>change({waitForOut1:e.target.checked})}/>
-      OUT1 回采稳定后播波
+      等待制动器电压稳定后播波
     </label>
     {step.waitForOut1&&<AdvancedFields fields={out1Fields} values={step} change={change}/>}
   </>;

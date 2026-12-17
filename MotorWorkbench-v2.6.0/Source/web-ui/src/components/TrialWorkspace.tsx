@@ -105,33 +105,39 @@ const Field: React.FC<{ label: string; unit?: string; children: React.ReactNode 
   </label>
 );
 
-// Edits made before switching modes belong to that mode's existing draft.
 function MotorProtocolFields({step,change}:{step:TrialStep;change:(patch:Partial<TrialStep>)=>void}) {
-  type Key='motorSpeedLimitRpm'|'mitKp'|'mitKd';
-  const input=(mode:'position'|'mit',key:Key,title:string)=>{
-    const active=step.motorMode===mode;
-    const slot=step.motorSlots?.[mode];
-    const speed=key==='motorSpeedLimitRpm';
-    const value=(!active?slot?.[key]:undefined)??step[key]??(speed?60:key==='mitKp'?10:0.5);
-    const edit=(n:number)=>change(active?{[key]:n}:{
-      [key]:n,motorSlots:{...step.motorSlots,[mode]:{...slot,[key]:n}}
-    });
-    return <Field label={title} unit={speed?'rpm':undefined}>
-      <NumericInput min={speed ? 0.1 : 0} max={speed?3276.7:undefined} step={speed?1:.1} value={value}
-        onChange={edit} className="studio-input p-1.5 w-full"/>
-    </Field>;
-  };
-  return <>
+  const showSpeed = step.motorMode === 'position';
+  const showDuty = step.motorMode !== 'rest' && step.motorShape === 'pulse';
+  const showMit = step.motorMode === 'mit';
+  if (!showSpeed && !showDuty && !showMit) return null;
+  return (
     <div className="grid grid-cols-2 gap-2">
-      {input('position','motorSpeedLimitRpm','位置 · 期望速度')}
-      <Field label="脉冲 · 高电平占空比" unit="%">
-        <NumericInput min={0} max={100} step={1} value={(step.motorDuty??0.5)*100}
-          onChange={n=>change({motorDuty:n/100})} className="studio-input p-1.5 w-full"/>
-      </Field>
-      {input('mit','mitKp','MIT Kp')}{input('mit','mitKd','MIT Kd')}
+      {showSpeed && (
+        <Field label="期望速度" unit="rpm">
+          <NumericInput min={0.1} max={3276.7} step={1} value={step.motorSpeedLimitRpm ?? 60}
+            onChange={n => change({ motorSpeedLimitRpm: n })} className="studio-input p-1.5 w-full" />
+        </Field>
+      )}
+      {showDuty && (
+        <Field label="高电平占空比" unit="%">
+          <NumericInput min={0} max={100} step={1} value={(step.motorDuty ?? 0.5) * 100}
+            onChange={n => change({ motorDuty: n / 100 })} className="studio-input p-1.5 w-full" />
+        </Field>
+      )}
+      {showMit && (
+        <>
+          <Field label="MIT Kp">
+            <NumericInput min={0} step={0.1} value={step.mitKp ?? 10}
+              onChange={n => change({ mitKp: n })} className="studio-input p-1.5 w-full" />
+          </Field>
+          <Field label="MIT Kd">
+            <NumericInput min={0} step={0.1} value={step.mitKd ?? 0.5}
+              onChange={n => change({ mitKd: n })} className="studio-input p-1.5 w-full" />
+          </Field>
+        </>
+      )}
     </div>
-    {step.motorMode==='mit'&&<p className="text-[11px] text-[var(--muted)]">MIT 帧无相电流限幅字段。</p>}
-  </>;
+  );
 }
 
 type Selection = { kind: 'group'; groupId: string } | { kind: 'step'; groupId: string; stepId: string };

@@ -1,0 +1,69 @@
+PASS v3 settle independence, axis identification, simulation isolation and 41 bidirectional virtual current loops, worst endpoint relative error 4.866%
+PASS virtual Kt=0.65 Nm/A, +/-0.65 Nm, worst endpoint relative error 0.308%
+PASS virtual Kt=1.4 Nm/A, +/-1.4 Nm, worst endpoint relative error 0.286%
+PASS virtual Kt=10 Nm/A, +/-10 Nm, worst endpoint relative error 0.240%
+PASS virtual Kt=50 Nm/A, +/-50 Nm, worst endpoint relative error 0.240%
+PASS virtual Kt=90 Nm/A, +/-90 Nm, worst endpoint relative error 0.277%
+Scheduler 60 x 5 ms wall time 300.00 ms
+PASS optional limits, fixture gain, PI timestamp, open-loop / fixed / auto handoff, sine current and report
+PASS 40 ENCOS models and 28 mounting variants, reference fields independent
+PASS transmission, auxiliary replay, local calibration isolation and 11-point compression
+PASS virtual H723: 32 bidirectional speed fixtures (2/5 ms, direct and geared), idle current, saturation, normalized PID, unload, first fault, STOP/ESTOP/clear and RAM/Flash
+PASS jog ownership, release-before-press, reboot clears verification
+PASS blank series gearbox scan + save + restart, and zero current span rejection
+PASS 20 bidirectional full wizard scans, 20 resolved fixtures worst K error 1.360%, plus partial coverage, snapshot, persistence, freshness, report gaps
+PASS 7 sensor setups from 1 to 500 Nm, decimals 0..6, zero, scan, program and verify
+PASS 80 zero / sweep / save / reload / program / verify / bidirectional control sequences
+AUDIT rms=0.014145 abs=0.136636 integral=0.698595 contactDeg=0.000000 trim=0.029473
+PASS: board protocol C/C# vectors, payload fields, split/joined streams, CRC, length and sequence wrap
+PASS: virtual board dual-stable timing, unload, sequence deduplication, watchdog, stale feedback, fault latch and reboot
+PASS H723 USB frames: 5 ms, mode mask 0x7F, E0 1C [-30000,30000] mA; calibration +9/-9 plateaus, 11 FF points, 16.5 Nm=3000 mV
+PASS H723 virtual Flash reboot; 12000 commands / 60 s, measured 16.500 -> -10.000 Nm; K2/Idle/watchdog 600 ms zero, overshoot accepted, current=-2.250 A
+PASS 1600 consecutive 5 ms samples through 40 ms bursts and scope drain
+PASS virtual H723 OUT1: 5 ms fractional slew, active mode handoff, Rest zero and debug ramp
+PASS virtual position 4s/5ms: RMS 1.778 deg, peak command step 1.414 deg
+PASS virtual position 5s/5ms: RMS 1.422 deg, peak command step 1.131 deg
+PASS virtual position 6s/5ms: RMS 1.184 deg, peak command step 0.942 deg
+PASS MIT at 5 ms, Kp=501 rejected
+PASS virtual position 4s/2ms: RMS 2.377 deg, peak command step 0.565 deg
+PASS virtual position 5s/2ms: RMS 1.901 deg, peak command step 0.452 deg
+PASS virtual position 6s/2ms: RMS 1.584 deg, peak command step 0.377 deg
+PASS MIT at 2 ms, Kp=501 rejected
+PASS board activity: emergency Idle confirmation, cancellation waits for lease, immediate restart, K2, calibration hold and disconnect honesty
+PASS search reuse, measured-only peaks, feedback ages and wrap, return trip, rotary thermal stop during starting and tracking
+PASS independent sine mapping and load stability reset
+PASS compiled trial plans: strict repeat and numeric input, Rest release, preview setpoint parity, repeat limits and board preflight
+PASS raw archive, replay, damaged tail, flange CRC, split packets and wrap
+PASS signed stiffness fits, formal cycle selection and spread
+PASS experiment scope presets, serialized catalog, legacy and future manifests
+PASS jitter reset / sustained stop, travel, DAC tolerance, saturated capture, revoke
+PASS virtual stiffness, confirmed stop and report
+PASS backlash script:analyze.py failure=
+PASS virtual load-sweep, confirmed stop and report
+PASS virtual regression-6e4b305b38db436784005c5cddc98962, confirmed stop and report
+PASS regression-6e4b305b38db436784005c5cddc98962 script:analyze.py failure=
+PASS regression-6e4b305b38db436784005c5cddc98962 script:analyze.py failure=intentional failure
+PASS regression-6e4b305b38db436784005c5cddc98962 script:analyze.py failure=超时
+PASS regression-6e4b305b38db436784005c5cddc98962 script:analyze.py failure=Win32Exception
+PASS regression-6e4b305b38db436784005c5cddc98962 none failure=
+PASS thermal fixed-current observation window and confirmation hold
+PASS thermal derating, rate, speed and angle slip, stale/frozen feedback and all NTC roles
+PASS thermal dual temperature trips, mode A stability and mode B MOS-limited verification
+PASS thermal MOS-first threshold and dual-temperature verification
+PASS thermal 54°C hot start (peak 80.47°C, SeekCurrent 620 s), fast-heating 60°C handoff (min 5.19 A, peak 59.34°C)
+PASS thermal stall 79°C quantized plateau locks 7.19 A after 221 s and verifies for 1801 s
+PASS thermal rotary 79°C quantized plateau locks 7.19 N·m after 221 s and verifies for 1801 s
+PASS thermal CAN saturation and board temperature conflict preflight
+PASS thermal optional DYN-200 feedback, valid-only torque window, CSV and metrics
+PASS thermal manual cancellation, confirmed Idle, CSV, metrics and published HTML report
+PASS virtual fixed-current equilibrium with 0.5°C ENCOS quantization
+PASS virtual target-temperature preheat, predictive PI and open-loop verification
+PASS virtual target-temperature run constrained by MOS
+PASS virtual fixed-current overtemperature, confirmed stop, heat-up time, metrics and report
+PASS virtual rotary heat balance: reverse no-load, forward closed-loop load and 50 rpm verification at 11.252 Nm / 5.001 A
+PASS stopped thermal rehearsal (stall + fixed-current) confirms Idle and publishes CSV, metrics and HTML
+PASS stopped thermal rehearsal (stall + target-temp) confirms Idle and publishes CSV, metrics and HTML
+PASS stopped thermal rehearsal (rotary + fixed-current) confirms Idle and publishes CSV, metrics and HTML
+PASS stopped thermal rehearsal (rotary + target-temp) confirms Idle and publishes CSV, metrics and HTML
+PASS catalog preview, atomic import, independent K, revisions, RAM undo, stale write, explicit defaults
+PASS regression artifacts C:\WINDOWS\TEMP\motorworkbench-check-3fa184d2e0174e82af309a3dab6c8895

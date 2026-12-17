@@ -1,4 +1,3 @@
-import {useState} from 'react';
 import {ChevronDown, Layers3} from 'lucide-react';
 import {describeCurve, ffKey, presetPatch} from '../utils/bench';
 import {label} from './Bench';
@@ -16,10 +15,10 @@ type Props = {
 export function SchemePopover({session, wizard, select, open, show}:Props) {
   const {preset, params, state, loading, error} = session;
   const patch = preset && presetPatch(preset);
+  const hasCurve = !!patch?.feedforward.length;
   const sameCurve = !!params && !!patch && ffKey(params.feedforward)===ffKey(patch.feedforward);
-  const sameLimits = !!params && !!patch && params.motorLimitMa===patch.motorLimitMa && params.dacLimitMv===patch.dacLimitMv;
-  const status = !preset?'未选定方案':!state.connected?'未连接板卡':loading?'读取中':!params?'RAM 未核对':
-    !sameCurve?'待同步板卡':!sameLimits?'上限待核对':!preset.feedforward.length?'未标定':'已就绪';
+  const status = !preset?'未选定方案':!state.connected?'未连接台架':loading?'读取中':!params?'台架未核对':
+    !hasCurve?'未标定':!sameCurve?'待载入台架':'已就绪';
   const title = preset ? preset.name+' · '+status : status;
   return <>
     <button className="scheme-pill" aria-expanded={open} onClick={()=>show(!open)} title={title} data-params-ready={!!params}>
@@ -47,41 +46,30 @@ export function SchemePopover({session, wizard, select, open, show}:Props) {
         </button>)}
         {!session.presets.length&&<p>暂无历史方案</p>}
       </div>
-      <div className="mw-row hairline-t pt-3"><h2>板卡 RAM</h2><strong>{status}</strong></div>
-      {!params&&<p>{error||(loading?'正在读取板卡…':'连接后可核对运行值。')}</p>}
-      {params&&!preset&&<p>运行表 {describeCurve(params.feedforward)} · 相电流上限 {num(params.motorLimitMa/1000)} A</p>}
-      {params&&preset&&patch&&<RamComparison key={preset.name+params.digest} session={session}
-        sameCurve={sameCurve} sameLimits={sameLimits}/>}
+      <div className="mw-row hairline-t pt-3"><h2>磁粉制动器标定曲线</h2><strong>{status}</strong></div>
+      {!params&&<p>{error||(loading?'正在读取台架…':'连接台架后可查看和载入曲线。')}</p>}
+      {params&&!preset&&<p>台架当前曲线：{describeCurve(params.feedforward)}</p>}
+      {params&&preset&&patch&&<CurveSync session={session} sameCurve={sameCurve} hasCurve={hasCurve}/>}
       <div className="flex flex-wrap gap-2">
-        <button disabled={!state.connected||session.busy||loading} className="studio-btn px-3 py-1.5" onClick={session.refreshBoard}>重新读取</button>
-        {params?.undo&&<button disabled={session.busy} className="studio-btn px-3" onClick={()=>session.commit({},'restore')}>撤销上次应用</button>}
+        <button disabled={!state.connected||session.busy||loading} className="studio-btn px-3 py-1.5" onClick={session.refreshBoard}>刷新读取</button>
+        {params?.undo&&<button disabled={session.busy} className="studio-btn px-3" onClick={()=>session.commit({},'restore')}>撤销上次载入</button>}
       </div>
     </aside>}
   </>;
 }
 
-function RamComparison({session,sameCurve,sameLimits}:{session:Session;sameCurve:boolean;sameLimits:boolean}) {
+function CurveSync({session,sameCurve,hasCurve}:{session:Session;sameCurve:boolean;hasCurve:boolean}) {
   const preset=session.preset!, params=session.params!, patch=presetPatch(preset);
-  const [limits,include]=useState(false);
-  const [clear,allowClear]=useState(false);
-  const empty=!patch.feedforward.length&&!sameCurve;
-  const volts=(v:number)=>v?v/1000+' V':'沿用量程';
   const points=(ff:typeof patch.feedforward)=>ff.map(p=>p.mv/1000+' V / '+p.torqueMnm/1000+' N·m').join('，')||'空表';
   return <>
-    <table className="mw-diff"><thead><tr><th>同步项</th><th>方案</th><th>RAM</th></tr></thead>
-      <tbody>
-        <tr><td>制动曲线</td><td>{describeCurve(patch.feedforward)}</td><td>{describeCurve(params.feedforward)}</td></tr>
-        <tr><td>相电流上限</td><td>{patch.motorLimitMa/1000} A</td><td>{params.motorLimitMa/1000} A</td></tr>
-        <tr><td>OUT1 上限</td><td>{volts(patch.dacLimitMv)}</td><td>{volts(params.dacLimitMv)}</td></tr>
-      </tbody></table>
-    <details><summary>逐点对照</summary><p>方案　{points(patch.feedforward)}</p><p>RAM　{points(params.feedforward)}</p></details>
     {preset.calFit?.virtual&&<p className="mw-advice">虚拟标定结果，仅供演练。</p>}
-    {sameCurve&&sameLimits?<p>制动曲线和两项上限与 RAM 一致。</p>:<>
-      {!sameLimits&&<label><input type="checkbox" checked={limits} onChange={e=>include(e.target.checked)}/> 应用方案中的相电流和 OUT1 上限</label>}
-      {empty&&<label><input type="checkbox" checked={clear} onChange={e=>allowClear(e.target.checked)}/> 确认用空表清除板卡运行曲线</label>}
-      <p>{sameCurve?'仅上限尚未同步。':'同步将替换制动曲线。'}本次通电生效，不写 Flash。</p>
-      <button className="studio-btn px-3 py-2 sync-action" disabled={session.busy||(empty&&!clear)||(sameCurve&&!limits)}
-        onClick={()=>session.commit(limits?patch:{feedforward:patch.feedforward})}>同步到板卡 RAM</button>
-    </>}
+    {!hasCurve?<p>该方案尚未标定制动器曲线，台架保持原有曲线不变。</p>:
+      sameCurve?<p className="ready-text">✓ 已载入台架并生效（{describeCurve(params.feedforward)}）。</p>:<>
+        <p>方案曲线（{describeCurve(patch.feedforward)}）尚未覆盖到台架（当前 {describeCurve(params.feedforward)}）。</p>
+        <button className="studio-btn-primary px-3 py-2 sync-action" disabled={session.busy}
+          onClick={()=>session.commit({feedforward:patch.feedforward})}>载入此方案曲线到台架</button>
+      </>}
+    <p className="text-[11px]" style={{color:'var(--muted)'}}>仅同步制动器曲线（本次通电有效），安全限流与保护统一以「设备与管理」为准。</p>
+    <details><summary>逐点对照</summary><p>本方案　{points(patch.feedforward)}</p><p>台架当前　{points(params.feedforward)}</p></details>
   </>;
 }

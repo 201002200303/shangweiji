@@ -1,30 +1,64 @@
 ---
 name: encos-bench
-description: 使用本地 MotorWorkbench 试验库核对因克斯关节模组台架、预检配方、演练、测堵转或恒速带载热平衡、复算双向刚度和读取扫点结果。也用于扩展 MotorWorkbench 试验包。
+description: 连接并操控本地 MotorWorkbench v3.0.0 联合测功台架（H723 + ENCOS 关节模组 + 磁粉制动器 + DYN-200）。用于初始化核对、读取能力与装夹、编排开环/闭环/堵转试验、运行标准试验包、采集外部传感器并分析自动归档日志，以及将验证通过的新实验固化为即插即用标准试验包。
 ---
 
-# 因克斯台架
+# ENCOS 测功台架 Agent 操作规范（MotorWorkbench v3.0.0）
 
-先读取 status 与 packages。以当前连接、包版本和 digest 为准。在试验库的「高级工具（历史复算 · 自动化授权 · 目录）」中查看本机地址。没有 MCP 时用同目录上一级 mwb.py 的 CLI。不要打开第二个设备控制进程。
+## 1. 初始化与连接（启动必做）
 
-从包的 parameters 逐项构造 values，四列依次为键、名称、单位、样例值。计划包含 id、digest、values、simulate、checkOnly。先 review。样例值不能充当实机设置。simulate 工具强制离线。拒绝时向工程师列出请求、有效范围、来源与可调整位置。
+1. **获取本机服务端口**：在已打开的 MotorWorkbench 桌面端「标准试验库 → Agent 自动化 → 授权与接入」查看本机地址 `http://127.0.0.1:<PORT>`（重启软件后端口会变，勿启动第二个占串口的实例）。
+2. **接入方式二选一**：
+   - **MCP（推荐）**：stdio 模式，命令 `python`，参数 `<路径>/Automation/mwb.py --port <PORT> mcp`。
+   - **CLI / 原生 HTTP**：`python Automation/mwb.py --port <PORT> <cmd>`，或直接调用 `http://127.0.0.1:<PORT>/api/*`（JSON）。
+3. **初始化四步核对（顺序执行）**：
+   - `capabilities`（`GET /api/capabilities`）：读取软件全部支持的模式、协议范围、可选参数字段与能力清单。
+   - `status`（`GET /api/state`）：确认 `connected`、`port`、`firmware`、`periodMs`（5 ms）、`connectionId`、`bootId`、`latest` 遥测及 `envelope` 授权状态。
+   - `bench`（`GET /api/bench`）与 `modules`（`GET /api/modules`）：读取当前装夹（模组、串联减速箱、传感器位置、有效 `Kt`、历史标定）。
+   - `GET /api/params`：读取当前板卡 RAM 实测保护上限（`motorLimitMa`、`dacLimitMv`、`tripNm`、`protectMask`）。
 
-connect 指定已获工程师许可的设备，virtual 用于虚拟板。status 检查 envelope 和到期时间。start 的 plan 必须原样携带本次预检的 connectionId 和 bootId，换板后重新核对和授权。start 在当前连接执行，忽略 simulate 字段。包络内可复测和调参。checkOnly 为真时只跑低载。不得自行扩大授权。超时先查状态，stop 使用本次 runId，核对 stopResult 和现场停机状态。
+> **安全边界原则**：设备安全保护统一以「设备与管理」中的板卡配置为准。外部 Agent 授权支持**不设额外写死软件上限**（留空即按板卡保护运行）；所有启动请求必须原样携带当前 `connectionId` 与 `bootId`，换板或断连后须重新核对。
 
-背隙包输入 rated，正式峰值为 3%，默认十圈。单端测量假设输出锁死。原始扭矩用于过矩中止。读取 analysisStatus、archivePath 和 result.json，核对丢帧、抖动及停机。analyze 复算历史刚度 CSV。脚本包自动出图，失败查看 analysis-error.txt。演练数据不能用于验收。
+---
 
-`thermal-equilibrium` 通过 `workMode` 选择堵转（`stall`，默认）或恒速转动带载（`rotary`）。堵转按 `volts` 抱死后控相电流。转动按带符号的非零 `speedRpm` 控速，`rotaryCurrentLimitA` 限制相电流，制动器按扭矩闭环加载。模式 A（`fixed-current`）在堵转使用 `currentA`，在转动使用 `loadTorqueNm`，0 N·m 为空载。模式 B（`target-temp`）在转动使用 `startTorqueNm` 与 `maxTorqueNm`，在堵转使用 `startCurrentA` 与 `maxCurrentA`。预检核对板卡速度模式、相电流与扭矩阈值。转动自动停用堵转打滑判断，示波器自动增加电机转速。
+## 2. 四类常用操作接口
 
-模式 B 共用快速预热、预测刹车与控温寻优、开环恒流或恒载复核。线圈或 MOS 任一路距目标不超过「提前切入控温温差」`approachMarginC`（默认 12 °C）时立即进入寻优。以额定给定为切换起点，按未来 15 s 的双温预测值取最紧约束，温差死区 ±0.5 °C，减流或减载时比例作用为 2 倍，积分更快回退。主导温度稳定在目标 ±0.5 °C 内、双温斜率达标且输出波动不超过 1.5% 时，锁定稳定给定并做恒流或恒载复核。报告标明主导温度。转动模式 B 报告最大持续转动扭矩及对应实测相电流。MOS 控温目标默认 90 °C，保护温度默认 93 °C。旧固件缺少 MOS 读数时按线圈运行。ENCOS CAN 线圈温度在 102.5 °C 饱和，线圈目标最高 100 °C，保护温度最高 101.5 °C。
+### A. 标准试验库（即插即用试验包）
+- 列出试验包：`packages`（`GET /api/experiments`），返回每个包的 `id`、`digest`、`parameters`（键、名、单位、样例值）。
+- 执行顺序：按 `parameters` 构造 `values` → `review` 预检 → 需要离线演练用 `simulate` → 实机运行用 `start`（携带 `connectionId`、`bootId`）→ 轮询 `status` 等待 `running=false` → 核对 `stopResult`、`archivePath` 与报告（`GET /api/experiments/report?runId=<runId>`）。
+- 刚度试验（`stiffness`）、低扭矩背隙（`backlash`）、热平衡（`thermal-equilibrium`，`workMode`: `stall`/`rotary`）、恒速扫点（`load-sweep`）均走此统一入口。
 
-其余热平衡设置在「热平衡判定」「台架与室温」「安全保护」和「高级整定（一般不用改）」四组中。板载 NTC 默认为「仅记录」，设为「监测外部测点」时才显示保护温度。实时波形的「板载 NTC」通道可按需勾选。
+### B. 自由编排（开环 / 变负载闭环 / 堵转正弦）
+通过 `POST /api/run/start` 下发 `{ groups, globalRepeatPolicy, previewOnly: false, connectionId, bootId, fixtureKey }`，核对当前连接授权和板卡保护，显式填写对应模式的必需参数，勿绕过托管授权：
+- **纯开环（制动关闭）**：`mode: "dual"`, `brakeMode: "off"`, `motorMode: "current" | "position" | "speed"`, `motorShape: "const" | "ramp" | "sine" | "triangle" | "pulse"`。位置模式显式传 `motorSpeedLimitRpm`（0.1–3276.7）；方波显式传 `motorDuty`（0–1）。
+- **固定制动电压 + 开环波形**：`brakeMode: "direct_v"`, `brakeShape: "const"`, `brakeStart: <V>`, 可选 `waitForOut1: true`（等待制动器电压回采稳定后再播波形）。
+- **自动定压 + 开环波形**：`brakeMode: "lock_nm"`, `brakeStart: <目标N·m>`, `lockSpeedRpm`, `lockCurrentA`, 可选 `waitForOut1: true`。
+- **变负载带载转动实时闭环**：`brakeMode: "closed_nm"`, `brakeShape: "const" | "ramp" | "sine"`, 电机保持转动，制动器连续闭环跟随。
+- **堵转 / 正弦堵转**：`mode: "stall" | "sine_stall"`, `stallServo: "auto" | "current" | "position"`（推荐 `auto` 或 `current`，按装夹 `Kt` 物理归一化）, `sensitivity: "smooth" | "balanced" | "fast"`。滑移中止（`slipRpm`、`slipDeg`）与过矩中止（`tripNm`）默认关闭（`0` 或不传即禁用），按需显式开启。
 
-运行中或停机后可点「拟合预测」。模式 B 切入预测刹车与控温寻优时自动开启，随当前拟合段的新样本节流刷新。温度轨分别外推线圈与驱动 MOS，并显示两路预测平衡温度、预计达标时间和目标温度参考线。自动刷新保留手动缩放。本次运行点「取消拟合」后，可用「拟合预测」重新开启。顶部以 °C/h 显示线圈窗口斜率，数值与 K/h 等价。实测达标由控制器判定。
+### C. 装夹、调零、标定与验证
+- 归零：`POST /api/zero-torque`（空载静止下执行）。
+- 智能稳态验证：`POST /api/calibrate/verify`（默认判稳与判准分离，容差 `max(0.5 N·m, 10%)`，均可显式传入覆盖）。
+- 自动扫点标定：`POST /api/calibrate/start`（`stopCurrentRatio: 0` 关闭电流早停）。
+- 双向 Kt / 动态刚度辨识：`POST /api/calibrate/verify` 传 `identify: "motor" | "dynamic"`、`fixtureKey`、`slip: 0`。
 
-Read-only tools `modules` and `bench` return module specifications and the current fixture, sensor-side recommendations and auxiliary channel. Import explicitly. Check units and effective limits before running.
+### D. 停机、急停与自动归档日志
+- 正常停机：`POST /api/run/stop`；紧急停机：`POST /api/estop`（固件级真实锁存 `FaultLatched`，确认机械安全后 `POST /api/clear-fault` 复位）。
+- **日志自动保存**：每次运行自动归档至 `%LocalAppData%\MotorWorkbench\Runs\<UTC时间戳>-<runId>\`（对应 `status.archivePath`），包含：
+  - `manifest.json`（装夹、固件、冻结计划快照）
+  - `events.jsonl`（全量 5 ms 遥测与原始帧，可用 `Automation/replay.ps1` 解码为 CSV）
+  - `result.json`（停机确认、丢帧与抖动统计）
+  - 实时历史点也可通过 `GET /api/history` 直接拉取。
 
-## 扩展新试验包规范
+---
 
-- 新建试验包时，建议在 `manifest.json` 中提供可选的 `scope`。`layout` 可取 `triple`、`dual` 或 `single`，`windowS` 用秒表示，`0` 是全部。为 `channels` 挑选与试验最相关的几路。14 路标准通道为 `targetTorque`、`torque`、`speed`、`phaseA`、`angle`、`motorCmd`、`outCmdV`、`outMeasV`、`busV`、`busA`、`busW`、`motorC`、`mosC`、`ntcC`。
-- 未写 `scope` 的包使用默认波形配置，未知通道会静默忽略。试验人员可以调整波形，再用「恢复包默认通道」还原。
-- 参数名称、摘要和帮助提示用工程师平时说的话写清楚。可选的扭矩传感器或外接 NTC 缺失时，允许试验按原流程运行，缺测值留空。仅在动作确实依赖相应反馈时检查它。
+## 3. 文档驱动新实验与“即插即用”固化标准
+
+当工程师提供一份**新实验文档**（以及可选的**外部传感器串口**）时，按以下 4 步完成：
+1. **读懂需求与初始化**：先查 `capabilities` / `status` / `bench` / `GET /api/params`，确认当前装夹、有效 `Kt` 和板卡保护上限。
+2. **外部传感器同步采集**：如工程师指定了外部串口传感器，Agent 用独立 Python 线程按统一单调时钟时间戳同步采样，并在开始试验前/后与 MotorWorkbench `archivePath` 内的 5 ms 遥测按时间轴对齐。
+3. **试跑与分析**：优先先离线 `simulate` 或小工况验证，再执行正式试验；基于自动归档的 `archivePath` 数据完成计算与出图，向工程师汇报实测指标与停机证据。
+4. **固化为标准试验包（即插即用）**：当流程验证成熟后，参照 `Source/Experiments/`，在运行目录 `%LocalAppData%\MotorWorkbench\Experiments\<唯一id>\` 下创建：
+   - `manifest.json`（`schema: 1`，定义 `id`、`version`、`name`、`description`、`parameters`、`stages`、`recipe`、`operation: "plan"`、`analysis: "script:analyze.py"` 以及可选 `scope: { layout, windowS, channels }`）；
+   - `analyze.py`（接收 `--csv`、`--meta`、`--out`，输出含非空 `summary` 的 `metrics.json` 及分析报告）。
+   - 保存后在界面点击「刷新试验包目录」，无需重编上位机即立刻上架供普通工程师一键复用。

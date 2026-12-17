@@ -121,7 +121,7 @@ function CalibrationSteps({session,bench,dark,step,go,exit}:Omit<Props,'mode'>&{
     <div className="mw-cards">{cards.map(([id,title,status])=>
       <button key={id} aria-pressed={kind===id} onClick={()=>select(id)} disabled={busy}><b>{title}</b><span>{status}</span></button>)}</div>
     {!params&&<p className="mw-advice">{session.error||'连接板卡后可校准。'}</p>}
-    {kind==='brake'?<BrakeCalibration session={{...session,busy}} data={data} dark={dark} run={run}/>:
+    {kind==='brake'?<BrakeCalibration session={{...session,busy}} bench={bench} data={data} dark={dark} run={run}/>:
       <AxisIdentification session={{...session,busy}} kind={kind} records={records} run={run}/>}
     <div className="setup-actions">
       <button disabled={busy} onClick={()=>go(1)}>← 上一步</button>

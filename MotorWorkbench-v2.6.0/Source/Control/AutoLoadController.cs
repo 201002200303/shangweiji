@@ -71,7 +71,9 @@ namespace MotorWorkbench
         internal string Diagnosis()
         {
             string diagnostics;
-            if (lowSlip) diagnostics=LowSlipReason;
+            if (lowSlip) diagnostics=LowSlipReason + (hasTorqueFeedback
+                ? string.Format("目标 {0:F3} N·m，实测峰值 {1:F3} N·m。",target,peakTorqueNm)
+                : "未收到新鲜的 DYN-200 扭矩反馈。");
             else if (!hasTorqueFeedback) diagnostics = "未收到新鲜的 DYN-200 扭矩反馈，请检查测功仪接线和通信。";
             else if (!hasSpeedFeedback) diagnostics = "未收到新鲜的电机转速反馈，请检查电机连接。";
             else if (peakSpeedRpm < minRpm)
