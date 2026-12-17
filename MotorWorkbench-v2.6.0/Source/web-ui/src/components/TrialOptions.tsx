@@ -19,10 +19,11 @@ const lockFields:OptionField[]=[
   ['lockTimeoutS','寻压超时 s','默认 5'],...out1Fields
 ];
 
-export function StallOptions({step,change,kt}:Props & {kt?:number|null}) {
+export function StallOptions({step,change,kt,txMode,totalRatio}:Props & {kt?:number|null;txMode?:string;totalRatio?:number|null}) {
   const path=step.stallServo??'auto';
-  const current=path!=='position';
-  const sinePosition=step.mode==='sine_stall' && path!=='current';
+  const resolved=stallPath(step,kt,txMode,totalRatio);
+  const current=resolved==='current';
+  const sinePosition=step.mode==='sine_stall' && resolved==='position';
   return <>
     <div className="grid grid-cols-2 gap-2 text-xs">
       <label>控制路径
@@ -39,7 +40,7 @@ export function StallOptions({step,change,kt}:Props & {kt?:number|null}) {
         </select>
       </label>
     </div>
-    <p className="text-xs">生效策略 · {stallPath(step,kt)==='current'?'电流主导':step.mode==='sine_stall'?'正弦位置寻峰':'位置级联'}
+    <p className="text-xs">生效策略 · {resolved==='current'?'电流主导':step.mode==='sine_stall'?'正弦位置寻峰':'位置级联'}
       {' · 滑移中止 '}{step.slipRpm?step.slipRpm+' rpm':'转速关闭'} / {step.slipDeg?step.slipDeg+'°':'角度关闭'}</p>
     <AdvancedFields fields={stopFields} values={step} change={change}>
       {current&&<>

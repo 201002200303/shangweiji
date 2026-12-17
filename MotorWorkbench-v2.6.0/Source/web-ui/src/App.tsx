@@ -2,12 +2,13 @@ import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'rea
 import {api,subscribeStream} from './api';
 import type {AppState,BenchPreset,BoardIdentity,BoardParams,Sample} from './types';
 import {resolve,type Bench} from './components/Bench';
-import {flashError} from './utils/bench';
+import {flashError, ffKey} from './utils/bench';
 import {workspace} from './utils/workspace';
 import type {CommitSettings} from './components/BoardSettings';
 import {ExperimentLibrary} from './components/ExperimentLibrary';
 import {defaultScopePrefs,ScopePrefs,StreamInterrupted} from './components/UPlotOscilloscope';
 import {SessionAlerts,SessionFooter} from './components/SessionStatus';
+import {RunArchiveBar} from './components/RunArchiveBar';
 import {TopNav} from './components/TopNav';
 import {TrialSession} from './components/TrialSession';
 import {SetupWizard} from './components/SetupWizard';
@@ -187,7 +188,13 @@ export default function App() {
     try {
       const result = await api.applyPreset(name);
       await refreshPresets();
-      showToast(result.preset.context ? '已载入方案和对应草稿 · 板卡未改动' : '已载入旧版方案 · 不含装夹，保留当前装夹，板卡未改动');
+      const ff = result.preset.feedforward;
+      if (ff?.length && board && params && ffKey(params.feedforward) !== ffKey(ff)) {
+        const synced = await commit({ feedforward: ff });
+        showToast(synced ? `已切换至「${name}」并同步制动曲线至台架` : `已切换至「${name}」，制动曲线同步未确认`, !synced);
+      } else {
+        showToast(result.preset.context ? `已切换至「${name}」` : `已载入旧版方案「${name}」（保留当前装夹）`);
+      }
     } catch(e:any) { showToast(e.message,true); }
     finally { setPresetBusy(false); }
   };
@@ -341,6 +348,15 @@ export default function App() {
     } catch (e: any) { showToast(e.message, true); }
   };
 
+  const handleClearFault = async () => {
+    try {
+      const result = await api.clearFault();
+      setState(result);
+      await refreshParams();
+      showToast('故障已清除，台架恢复待机');
+    } catch (e: any) { showToast(e.message, true); }
+  };
+
   const handleStopRun = async () => {
     try {
       const result = await api.stopRun();
@@ -375,11 +391,13 @@ export default function App() {
       <TopNav session={session} tab={tab} deviceTab={deviceTab} wizard={!!wizardMode} navigate={navigate}
         selectPreset={selectPreset} target={selectedTarget} setTarget={port=>{setSelectedTarget(port);workspace.set('target',port)}}
         connecting={connecting} connect={handleConnectToggle} ports={handleRefreshPorts}
-        dark={dark} toggleDark={toggleDark} stop={stop} estop={handleEstop}/>
+        dark={dark} toggleDark={toggleDark} stop={stop} estop={handleEstop} clearFault={handleClearFault}/>
       {benchError&&<p role="alert" className="mw-advice px-4 text-xs">
         {benchError} <button className="underline" onClick={()=>refreshPresets().catch(()=>{})}>重新载入装夹</button>
       </p>}
       <SessionAlerts state={state} streamBroken={streamBroken} inputNotice={inputNotice} setInputNotice={setInputNotice}/>
+      <RunArchiveBar state={state} sampleCount={samples.length} notify={showToast}
+        onPathChanged={(nextPath)=>setState(prev=>({...prev, archivePath: nextPath}))}/>
       <StreamInterrupted.Provider value={streamBroken}>
         <main className="flex-1 min-h-0 overflow-hidden">
           <div className={libraryVisible?'h-full':'hidden'}>
@@ -394,7 +412,7 @@ export default function App() {
               reference={reference?.board===board?reference:undefined}/>}
         </main>
       </StreamInterrupted.Provider>
-      <SessionFooter state={state} count={samples.length}/>
+      <SessionFooter state={state} count={samples.length} notify={showToast}/>
       {toast && (
         <div
           className="fixed bottom-8 right-4 z-50 px-3.5 py-2 rounded-lg text-xs font-medium shadow-lg hairline backdrop-blur-md"

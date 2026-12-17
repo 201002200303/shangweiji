@@ -74,12 +74,14 @@ namespace MotorWorkbench
             dut=direct?motor:string.IsNullOrEmpty(dutId)?null:frozen==null?modules.SingleOrDefault(p=>p.id==dutId):frozen.transmission.dut;
             double? ratio=direct?1:dut==null?externalRatio:dut.gearRatio;
             double? eta=direct?1:efficiency;
+            bool efficiencyAssumed=!direct && !efficiency.HasValue;
+            double? calcEta=direct?1:(efficiency??1.0);
             effectiveRatedTorqueNm=dut==null?dutRatedTorqueNm:dut.ratedTorqueNm;
             if (ratio<=0 || eta<=0 || eta>1 || effectiveRatedTorqueNm<=0 || period<=0 || fraction<=0)
                 throw new ArgumentException("减速比、额定扭矩可留空，填写时需为正数。效率可留空，填写范围 (0,1]。");
             totalRatio=motor.gearRatio*ratio;
-            outputFactor=torqueSensorLocation=="before_dut"?ratio*eta:1;
-            double? gain=torqueSensorLocation=="before_dut"?1:ratio*eta;
+            outputFactor=torqueSensorLocation=="before_dut"?ratio*calcEta:1;
+            double? gain=torqueSensorLocation=="before_dut"?1:ratio*calcEta;
             double? calibrated=frozen==null ? calibratedKtNmPerA : frozen.transmission==null ? null : frozen.transmission.calibratedKtNmPerA;
             var measurement=frozen==null?AxisEvidence.Active(Identity(),"motor"):null;
             if(measurement!=null)calibrated=Convert.ToDouble(measurement["kt"]);
@@ -96,8 +98,9 @@ namespace MotorWorkbench
             string loads=rated.HasValue?string.Join(",",new[]{.1,.2,.3}.Select(x=>(rated.Value*x).ToString("G8",System.Globalization.CultureInfo.InvariantCulture))):null;
             string origin = measurement!=null?"双向堵转实测":calibrated.HasValue ? "装夹实测" :
                 !effectiveKt.HasValue ? "缺少依据" :
-                motor.measuredKtNmPerA.HasValue ? (motor.id=="custom"?"手填模组值":"型号实测") : "产品标称";
-            return new {jointModule=motor,context=this,fixtureKey=Identity(),presetName=frozen==null?presetName:frozen.presetName,transmission=new {origin,gain,mode,dut,externalRatio=ratio,efficiency=eta,torqueSensorLocation,
+                motor.measuredKtNmPerA.HasValue ? (motor.id=="custom"?"手填模组值":"型号实测") :
+                efficiencyAssumed ? "产品标称（效率按 100% 估算）" : "产品标称";
+            return new {jointModule=motor,context=this,fixtureKey=Identity(),presetName=frozen==null?presetName:frozen.presetName,transmission=new {origin,gain,mode,dut,externalRatio=ratio,efficiency=eta,efficiencyAssumed,torqueSensorLocation,
                 effectiveRatedTorqueNm,totalRatio,outputFactor,effectiveKt,calibratedKtNmPerA=calibrated,idleA=frozen==null?calibratedIdleA:null,measurement,dynamics=frozen==null?AxisEvidence.Active(Identity(),"dynamic"):null,nominalFF,ratedReference,suggestedMotorAngleScale,period,fraction},
                 suggested=new {rated,loads,peak=target,scale=suggestedMotorAngleScale,ff,kp,ki,integral,slew}};
         }

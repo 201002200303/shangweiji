@@ -1,4 +1,5 @@
 import {useSyncExternalStore} from 'react';
+import {api} from '../api';
 import type {AppState} from '../types';
 import {workspace} from '../utils/workspace';
 
@@ -41,7 +42,7 @@ export function SessionAlerts({state,streamBroken,inputNotice,setInputNotice}:{
   </>;
 }
 
-export function SessionFooter({state,count}:{state:AppState;count:number}) {
+export function SessionFooter({state,count,notify}:{state:AppState;count:number;notify:(msg:string,err?:boolean)=>void}) {
   const preferenceError=useSyncExternalStore(workspace.subscribe,workspace.error);
   return (
       <footer className="h-[24px] shrink-0 px-3.5 hairline-t flex items-center justify-between text-[11px]" style={{ background: 'var(--chrome)', color: 'var(--muted)' }}>
@@ -57,8 +58,17 @@ export function SessionFooter({state,count}:{state:AppState;count:number}) {
             </span>
           )}
         </div>
-        <div className="flex items-center gap-4 shrink-0 tabular">
-          {state.archivePath && <button title={state.archivePath} onClick={() => window.prompt('本次试验原始记录目录（可复制）', state.archivePath)}>记录目录</button>}
+        <div className="flex items-center gap-3 shrink-0 tabular">
+          <button title="更改默认试验数据自动保存根目录" onClick={async()=>{
+            try{
+              const r=await api.setArchiveConfig({browse:true});
+              if(!r.cancelled) notify('默认存盘目录已改为：'+r.rootDir);
+            }catch(e:any){notify(e.message||'更改目录失败',true)}
+          }}>存盘目录</button>
+          <button title={state.archivePath||'打开试验记录根目录'} onClick={async()=>{
+            try{await api.openArchiveFolder(state.archivePath||'')}
+            catch(e:any){notify(e.message||'打开目录失败',true)}
+          }}>记录目录</button>
           <span>v{state.version}</span>
           <span>样本：{count}</span>
         </div>

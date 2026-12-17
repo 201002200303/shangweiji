@@ -33,8 +33,15 @@ export function useCalibrationDraft({preset,state,params}:Session, fixtureKey:st
   }
   useEffect(()=>{workspace.set(memory,{...fields,version:preset?.updatedAt||''})},[memory,preset?.updatedAt,fields]);
   useEffect(()=>{workspace.set('verification:'+fixtureKey,test)},[test,fixtureKey]);
-  const [source,choose]=useState<CurveSource>(state.scanId?'scan':preset?'local':'empty');
-  useEffect(()=>{if(state.scanId)choose('scan')},[state.scanId]);
+  const [source,setSource]=useState<CurveSource>(
+    state.scanId?'scan':preset?.feedforward?.length?'local':params?.feedforward?.length?'board':'empty'
+  );
+  const [manualSource,setManualSource]=useState(false);
+  const choose=(next:CurveSource)=>{setManualSource(true);setSource(next)};
+  useEffect(()=>{if(state.scanId)setSource('scan')},[state.scanId]);
+  useEffect(()=>{
+    if(!manualSource && source==='empty' && params?.feedforward?.length) setSource('board');
+  },[manualSource,source,params?.feedforward?.length]);
   const [sensorEdit,editSensor]=useState<{dynSign:number;dynDecimals:number}>();
   useEffect(()=>editSensor(undefined),[state.connectionId,state.bootId]);
   const sensor={

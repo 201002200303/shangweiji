@@ -161,7 +161,7 @@ export const TrialWorkspace: React.FC<Props> = ({
     : null;
   const showScope = viewMode === 'scope' || (viewMode === 'auto' && (state.running || samples.length > 0));
   React.useEffect(()=>choose(selectedStep?.id||''),[selectedStep?.id,choose]);
-  const hint=selectedStep&&advice(selectedStep,bench?.transmission.effectiveKt);
+  const hint=selectedStep&&advice(selectedStep,bench?.transmission.effectiveKt,bench?.transmission.mode,bench?.transmission.totalRatio);
   const setField=(patch:Partial<TrialStep>)=>selectedStep&&mutateStep(selectedGroup.id,selectedStep.id,patch,true);
 
   const mutateGroup = (gid: string, patch: Partial<TrialGroup>, recordUndo = false) => {
@@ -789,7 +789,7 @@ export const TrialWorkspace: React.FC<Props> = ({
                         </button>
                       </div>
 
-                      {selectedStep.mode!=='dual'&&<StallOptions step={selectedStep} change={setField} kt={bench?.transmission.effectiveKt}/>}
+                      {selectedStep.mode!=='dual'&&<StallOptions step={selectedStep} change={setField} kt={bench?.transmission.effectiveKt} txMode={bench?.transmission.mode} totalRatio={bench?.transmission.totalRatio}/>}
                       {selectedStep.mode === 'sine_stall' ? (
                         <div className="space-y-2.5 pt-2 hairline-t">
                           <div className="grid grid-cols-2 gap-2">

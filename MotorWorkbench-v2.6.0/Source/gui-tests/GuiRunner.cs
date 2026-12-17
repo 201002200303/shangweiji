@@ -870,20 +870,21 @@ internal static class GuiRunner
 
     static void SearchModule(BrowserPage page,int index)
     {
-        string field=".search-select:nth-of-type("+index+") input[role=combobox]";
-        page.Evaluate("document.querySelector('"+field+"').focus();true");
-        SetExperimentField(page,field,"5020 17H B款");
+        string getEl="document.querySelectorAll('.search-select input[role=combobox]')["+(index-1)+"]";
+        page.WaitFor("!!"+getEl,"search combobox "+index);
+        page.Evaluate("(()=>{const el="+getEl+";el.focus();const d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,'5020 17H B款');el.dispatchEvent(new Event('input',{bubbles:true}));})()");
         page.WaitFor("document.querySelectorAll('[role=listbox] [role=option]').length===1 && document.querySelector('[role=listbox] [role=option]').innerText.includes('5020')","unique module search by model and variant");
         page.Key("Enter",13);
-        page.WaitFor("document.querySelector('"+field+"').getAttribute('aria-expanded')==='false' && document.querySelector('"+field+"').value.includes('5020')","module selection committed");
+        page.WaitFor(getEl+".getAttribute('aria-expanded')==='false' && "+getEl+".value.includes('5020')","module selection committed");
     }
 
     static void SaveScheme(BrowserPage page,string name)
     {
-        page.ClickButton("下一步：保存并启用",true);
+        page.Evaluate("if(!document.querySelector('.setup-save')){const b=document.querySelector('.setup-actions .studio-btn-primary');if(b)b.click();}true");
+        page.WaitFor("!!document.querySelector('.setup-save')","step 3 save view");
         SetExperimentField(page,".setup-save label:first-child input",name);
-        page.Evaluate("document.querySelector('.setup-save input[type=checkbox]:checked').click();true");
-        page.WaitFor("!document.querySelector('.setup-save input[type=checkbox]').checked","local save only");
+        page.Evaluate("(()=>{const cb=document.querySelector('.setup-save input[type=checkbox]:checked');if(cb)cb.click();return true})()");
+        page.WaitFor("!document.querySelector('.setup-save input[type=checkbox]:checked')","local save only");
         page.ClickButton("完成并进入试验台",false);
         page.WaitFor("document.querySelector('.scheme-pill span')?.textContent==="+Json.Serialize(name)+" && !document.querySelector('.setup-page')","saved local scheme "+name);
     }
@@ -943,7 +944,7 @@ internal static class GuiRunner
         page.ClickButton("未知新产品",true);
         page.WaitFor("document.querySelector('[data-bench-preview]')?.innerText.includes('前馈 未知')","blank A has no model estimate");
         SetExperimentField(page,"select[aria-label=传动方式]","series_gearbox");
-        page.ClickButton("下一步：校准与验证",true);
+        page.ClickButton("下一步：标定电机 Kt",true);
         page.WaitFor("document.querySelector('.setup-page h1')?.innerText==='校准与验证'","blank B saved");
         page.ClickButton("← 上一步",false);
         page.WaitFor("document.querySelector('select[aria-label=传动方式]')?.value==='series_gearbox' && document.querySelector('[data-bench-preview]')?.innerText.includes('总速比 未知')","blank B restored");
@@ -960,8 +961,8 @@ internal static class GuiRunner
         page.Capture(outDir,"13_fixture.png","串联模组与传感器端换算");
         SetExperimentField(page,"select[aria-label=传动方式]","direct");
         page.WaitFor("document.querySelector('[data-bench-preview]')?.innerText.includes('前馈 0.714286')","restore direct fixture");
-        page.ClickButton("下一步：校准与验证",true);
-        page.WaitFor("document.querySelector('.setup-page h1')?.innerText==='校准与验证' && document.body.innerText.includes('有效 Kt 1.4')","direct bench saved");
+        page.ClickButton("下一步：确认并保存",true);
+        page.WaitFor("document.querySelector('.setup-page h1')?.innerText==='确认并保存' && document.body.innerText.includes('有效 Kt 1.4')","direct bench saved");
         page.ClickButton("设备与管理",false);
         page.Evaluate("window.mwbTestFetch = window.fetch; window.fetch = (url, init) => {" +
             " if (url === '/api/params' && init.method === 'POST') { window.mwbWrites=(window.mwbWrites||0)+1; window.mwbSafetyPatch = JSON.parse(init.body); }" +
@@ -1008,23 +1009,21 @@ internal static class GuiRunner
                    SampleNumber(saved, "protectMask") == SampleNumber(parameters, "protectMask") &&
                    SampleNumber(saved, "motorLimitMa") == SampleNumber(parameters, "motorLimitMa"), "other protection fields retained");
             page.Evaluate("document.querySelector('[data-params-ready=true]').click();true");
-            page.ClickButton("撤销上次载入",false);
+            page.ClickButton("撤销",false);
             page.WaitFor("document.body.innerText.includes('已撤销上次应用')","undo applied RAM");
             Assert(SampleNumber((Dictionary<string,object>)GetJson("/api/params")["params"],"ntcTripC")==oldThreshold,"undo readback");
-            page.ClickButton("校准 / 维护当前装夹",false);
-            const string digits=".setup-columns section:first-child details:has(select) label:first-child select";
-            const string sign=".setup-columns section:first-child details:has(select) label:nth-child(2) select";
-            const string source=".setup-columns section:nth-child(2) select";
-            page.WaitFor("(()=>{const el=Array.from(document.querySelectorAll('.setup-page summary')).find(x=>x.innerText.includes('重新标定'));if(!el)return false;if(!el.parentElement.open)el.click();return true})()","expand recalibration");
+            page.ClickButton("校准 / 维护当前",false);
+            const string digits=".setup-columns section:first-child select";
+            const string sign=".setup-columns section:first-child label:nth-of-type(2) select";
+            page.WaitFor("(()=>{const el=Array.from(document.querySelectorAll('.setup-page summary')).find(x=>x.innerText.includes('重新标定'));if(el&&!el.parentElement.open)el.click();return !!document.querySelector('"+digits+"')})()","recalibration controls visible");
             page.WaitFor("document.querySelector('"+digits+"')?.value==='"+parameters["dynDecimals"]+"'","initial calibration precision matches readback");
             SetExperimentField(page,sign,"-1");
             page.WaitFor("document.body.innerText.includes('采用读值') && Array.from(document.querySelectorAll('button')).some(b=>b.innerText.includes('传感器归零') && b.disabled)","sensor conflict shown before zeroing");
             page.ClickButton("采用读值",true);
             page.WaitFor("!document.body.innerText.includes('采用读值') && document.querySelector('"+sign+"').value==='1'","sensor draft follows board");
-            SetExperimentField(page,source,"board");
             PostJson("/api/params", SafetyWrite(baseline, new { dynDecimals=2 }));
-            page.ClickButton("刷新读取",false);
-            page.WaitFor("document.querySelector('"+source+"').value==='board' && document.querySelector('"+digits+"').value==='2'","refresh preserves source and reflects precision");
+            page.ClickButton("刷新台架",false);
+            page.WaitFor("document.querySelector('"+digits+"').value==='2'","refresh reflects precision");
             SetExperimentField(page,digits,"3");
             page.ClickButton("应用表头设置到台架",false);
             page.WaitFor("window.mwbSafetyPatch.dynDecimals===3 && window.mwbSafetyPatch.persist===false && !document.querySelector('"+digits+"').disabled && !Array.from(document.querySelectorAll('.setup-page button')).some(b=>b.textContent.includes('采用读值'))", "virtual torque decimals restored");
@@ -1032,7 +1031,7 @@ internal static class GuiRunner
             var codec=new JavaScriptSerializer();
             string oldCurve=codec.Serialize(((Dictionary<string,object>)GetJson("/api/params")["params"])["feedforward"]);
             PostJson("/api/calibrate/start",codec.Serialize(new {maxMv=4000,stepMv=1000,settleMs=350,sampleMs=200,currentA=2}));
-            page.WaitFor("document.querySelector('"+source+"').value==='scan' && !!document.querySelector('.curve-plot canvas') && document.body.innerText.includes('虚拟扫描')","fresh scan",25000);
+            page.WaitFor("document.body.innerText.includes('本次自动扫点') && !!document.querySelector('.curve-plot canvas') && document.body.innerText.includes('虚拟扫描')","fresh scan",25000);
             page.Evaluate("document.querySelector('.curve-plot').parentElement.querySelector('details summary').click();true");
             page.WaitFor("document.body.innerText.includes('扫描 Kt') && document.body.innerText.includes('N·m/A')","identified current slope");
             page.Capture(outDir,"14_calibration.png","本次扫描、原始点表和实测斜率");
@@ -1052,17 +1051,25 @@ internal static class GuiRunner
             page.WaitFor(selected+"==="+Json.Serialize(original),"saved selection");
             OpenScheme(page);
             page.ClickButton("+ 新建装夹",false);
+            SetExperimentField(page,"select[aria-label=选择磁粉制动器]","none");
             page.ClickButton("未知新产品",true);
-            page.ClickButton("下一步：校准与验证",true);
-            SetExperimentField(page,source,"empty");
-            page.WaitFor("document.body.innerText.includes('暂无制动曲线')","empty source has no inherited curve");
+            page.ClickButton("下一步：标定电机 Kt",true);
+            page.WaitFor("document.querySelector('.setup-page h1')?.innerText==='校准与验证'","blank bench step 2 ready");
             SaveScheme(page,"空白台架 B");
             OpenScheme(page);
-            page.WaitFor(selected+"==='空白台架 B' && document.body.innerText.includes('该方案尚未标定制动器曲线')","empty plan remains empty");
+            page.WaitFor(selected+"==='空白台架 B' && document.body.innerText.includes('空表')","empty plan remains empty");
             page.Capture(outDir,"31_blank_bench.png","新建空白台架 · 不继承曲线");
+            page.Evaluate("window.mwbWrites=0");
             page.ClickButton(original,true);
-            page.WaitFor(selected+"==="+Json.Serialize(original),"home select restores fixture");
+            page.WaitFor(selected+"==="+Json.Serialize(original),"home select restores fixture and auto-syncs curve");
             CheckSavedFit(original,scan);
+            page.WaitFor("window.mwbWrites===1 && window.mwbSafetyPatch.persist===false && document.body.innerText.includes('并同步制动曲线至台架')","auto-sync RAM submission on scheme select");
+            var combined=(Dictionary<string,object>)GetJson("/api/params")["params"];
+            Assert(points(combined["feedforward"])==scan &&
+                SampleNumber(combined,"motorLimitMa")==SampleNumber(parameters,"motorLimitMa") &&
+                SampleNumber(combined,"dacLimitMv")==SampleNumber(parameters,"dacLimitMv") &&
+                SampleNumber(combined,"protectMask")==SampleNumber(parameters,"protectMask") &&
+                Equals(page.Evaluate("Object.keys(window.mwbSafetyPatch).sort().join(',')"),"bootId,connectionId,expectedDigest,feedforward,persist"),"curve-only patch preserves both safety limits and protection");
             page.ClickButton("设备与管理",false);
             page.ClickButton("方案管理",false);
             page.ClickButton("另存为",false);
@@ -1079,20 +1086,7 @@ internal static class GuiRunner
             else page.ClickButton("关闭",false);
             page.WaitFor(selected+"==="+Json.Serialize(original),"original survives deletion");
             CheckSavedFit(original,scan);
-            Assert(oldCurve==codec.Serialize(((Dictionary<string,object>)GetJson("/api/params")["params"])["feedforward"]),"CRUD did not alter board");
-            Pass("台架方案 · 三步装夹、模组搜索、新建空表、实测斜率、另存、删除及板卡隔离");
-            page.Evaluate("window.mwbWrites=0");
-            OpenScheme(page);
-            page.WaitFor("document.body.innerText.includes('虚拟标定结果')","simulated curve identified");
-            page.ClickButton("载入此方案曲线到台架",false);
-            page.WaitFor("window.mwbWrites===1 && window.mwbSafetyPatch.persist===false && document.body.innerText.includes('已载入台架并生效')","one RAM submission, readback");
-            var combined=(Dictionary<string,object>)GetJson("/api/params")["params"];
-            Assert(points(combined["feedforward"])==scan &&
-                SampleNumber(combined,"motorLimitMa")==SampleNumber(parameters,"motorLimitMa") &&
-                SampleNumber(combined,"dacLimitMv")==SampleNumber(parameters,"dacLimitMv") &&
-                SampleNumber(combined,"protectMask")==SampleNumber(parameters,"protectMask") &&
-                Equals(page.Evaluate("Object.keys(window.mwbSafetyPatch).sort().join(',')"),"bootId,connectionId,expectedDigest,feedforward,persist"),"curve-only patch preserves both safety limits and protection");
-            page.ClickButton("关闭",false);
+            Pass("台架方案 · 三步装夹、模组搜索、新建空表、实测斜率、另存、删除及自动同步");
             page.ClickButton("设备与保护",false);
             page.ClickButton("核对上电默认值",false);
             page.WaitFor("document.body.innerText.includes('将整套运行参数写入 Flash')","full Flash preview");
@@ -1114,9 +1108,11 @@ internal static class GuiRunner
             page.ClickButton(original,true);
             page.WaitFor(selected+"==="+Json.Serialize(original),"restore selected plan");
             OpenScheme(page);
-            page.ClickButton("校准 / 维护当前装夹",false);
+            page.ClickButton("校准 / 维护当前",false);
             page.WaitFor("document.querySelector('.setup-page h1')?.innerText==='校准与验证' && document.body.innerText.includes('有效 Kt 1.4')","maintenance resumes calibration for selected fixture");
             page.ClickButton("返回试验台",false);
+            page.ClickButton("放弃并恢复原装夹",false);
+            page.WaitFor("!document.querySelector('.setup-page')","abandoned maintenance cleanly");
             Pass("台架历史恢复、维护入口保留装夹和运行设置撤销");
             Pass("方案临时应用与设备页显式整套保存分离，虚拟标识及读回一致");
             Pass("T9 五通道、直连及串联前馈、保存新扫描且板卡未变，电流、电压、标定点越界拒绝且读回不变，保护参数读回门控、只提交改动字段、旧连接和旧 BOOT_ID 拦截、标定参数写回");

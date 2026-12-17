@@ -227,6 +227,79 @@ namespace MotorWorkbench
                     result = workbench.HandleRunStart(ReadBody(ctx), agentSession);
                 else if (path == "/api/run/stop" && ctx.Request.HttpMethod == "POST")
                     result = workbench.HandleRunStop();
+                else if (path == "/api/archive/config" && ctx.Request.HttpMethod == "GET")
+                {
+                    var cfg = ArchiveSettings.Load();
+                    result = new { rootDir = ArchiveSettings.ResolveRoot(), defaultRoot = ArchiveSettings.DefaultRoot(), lastExportDir = cfg.lastExportDir ?? "" };
+                }
+                else if (path == "/api/archive/config" && ctx.Request.HttpMethod == "POST")
+                {
+                    var body = ReadBody(ctx);
+                    var cfg = ArchiveSettings.Load();
+                    bool browse = ModernRequest.Bool(body, "browse", false);
+                    bool reset = ModernRequest.Bool(body, "reset", false);
+                    if (reset)
+                    {
+                        cfg.rootDir = "";
+                        cfg.Save();
+                        result = new { ok = true, cancelled = false, rootDir = ArchiveSettings.ResolveRoot(), defaultRoot = ArchiveSettings.DefaultRoot(), lastExportDir = cfg.lastExportDir ?? "" };
+                    }
+                    else if (browse)
+                    {
+                        string picked = ArchiveSettings.BrowseFolder("选择试验原始数据默认保存根目录", ArchiveSettings.ResolveRoot());
+                        if (string.IsNullOrWhiteSpace(picked))
+                            result = new { ok = true, cancelled = true, rootDir = ArchiveSettings.ResolveRoot(), defaultRoot = ArchiveSettings.DefaultRoot(), lastExportDir = cfg.lastExportDir ?? "" };
+                        else
+                        {
+                            cfg.rootDir = picked;
+                            cfg.Save();
+                            result = new { ok = true, cancelled = false, rootDir = ArchiveSettings.ResolveRoot(), defaultRoot = ArchiveSettings.DefaultRoot(), lastExportDir = cfg.lastExportDir ?? "" };
+                        }
+                    }
+                    else
+                    {
+                        string nextDir = ModernRequest.Str(body, "rootDir", "").Trim();
+                        cfg.rootDir = nextDir;
+                        cfg.Save();
+                        result = new { ok = true, cancelled = false, rootDir = ArchiveSettings.ResolveRoot(), defaultRoot = ArchiveSettings.DefaultRoot(), lastExportDir = cfg.lastExportDir ?? "" };
+                    }
+                }
+                else if (path == "/api/archive/open" && ctx.Request.HttpMethod == "POST")
+                {
+                    var body = ReadBody(ctx);
+                    string target = ModernRequest.Str(body, "path", "").Trim();
+                    if (string.IsNullOrEmpty(target) || !Directory.Exists(target)) target = ArchiveSettings.ResolveRoot();
+                    ArchiveSettings.OpenInExplorer(target);
+                    result = new { ok = true, path = target };
+                }
+                else if (path == "/api/archive/save-as" && ctx.Request.HttpMethod == "POST")
+                {
+                    var body = ReadBody(ctx);
+                    string src = ModernRequest.Str(body, "path", "").Trim();
+                    var cfg = ArchiveSettings.Load();
+                    string initial = !string.IsNullOrWhiteSpace(cfg.lastExportDir) && Directory.Exists(cfg.lastExportDir)
+                        ? cfg.lastExportDir : ArchiveSettings.ResolveRoot();
+                    string destParent = ArchiveSettings.BrowseFolder("选择另存试验原始数据的目标目录", initial);
+                    if (string.IsNullOrWhiteSpace(destParent))
+                        result = new { ok = true, cancelled = true };
+                    else
+                        result = new { ok = true, cancelled = false, savedPath = ArchiveSettings.CopyRunTo(src, destParent) };
+                }
+                else if (path == "/api/archive/rename" && ctx.Request.HttpMethod == "POST")
+                {
+                    var body = ReadBody(ctx);
+                    string src = ModernRequest.Str(body, "path", "").Trim();
+                    string newName = ModernRequest.Str(body, "name", "").Trim();
+                    string renamed = ArchiveSettings.RenameRunFolder(src, newName);
+                    result = new { ok = true, path = renamed };
+                }
+                else if (path == "/api/archive/discard" && ctx.Request.HttpMethod == "POST")
+                {
+                    var body = ReadBody(ctx);
+                    string src = ModernRequest.Str(body, "path", "").Trim();
+                    ArchiveSettings.DiscardRunFolder(src);
+                    result = new { ok = true };
+                }
                 else
                 {
                     WriteJson(ctx, 404, new { ok = false, error = "Not Found: " + path });

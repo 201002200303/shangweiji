@@ -16,8 +16,10 @@ export function changeTrialMode(s:TrialStep,mode:TrialStep['mode']):Partial<Tria
     ...(mode==='dual'?{}:stallSlots[mode]),stallSlots,mode};
 }
 
-export function stallPath(s:TrialStep,fixtureKt?:number|null) {
+export function stallPath(s:TrialStep,fixtureKt?:number|null,txMode?:string,totalRatio?:number|null) {
   if(s.stallServo && s.stallServo!=='auto')return s.stallServo;
+  const highFrictionSeries=txMode==='series_gearbox' || (typeof totalRatio==='number' && totalRatio>=60);
+  if(highFrictionSeries)return 'position';
   const kt=s.servoKt||fixtureKt||0;
   const a=Math.abs(s.stallStartNm), b=Math.abs(s.stallEndNm);
   const peak=s.mode==='sine_stall'?s.sineStallPeakNm??50:
@@ -64,13 +66,13 @@ export function effectiveGains(p:BoardParams,nm:number) {
 }
 export const num=(n?:number|null,d=3)=>n==null||!Number.isFinite(n)?'—':String(+n.toFixed(d));
 const names={current:'相电流',position:'相对位置',speed:'速度',mit:'MIT',rest:'休眠',torque:'电机扭矩'};
-export function advice(s:TrialStep,kt?:number|null){
+export function advice(s:TrialStep,kt?:number|null,txMode?:string,totalRatio?:number|null){
   const notes:string[]=[];
   const seek=s.mode==='dual'&&s.brakeMode==='lock_nm'&&s.motorMode!=='rest';
   const wait=s.mode==='dual'&&s.motorMode!=='rest'&&s.brakeMode==='direct_v'&&s.brakeShape==='const'&&s.waitForOut1;
   const prepare=seek?'寻压 '+s.brakeStart+' N·m · '+s.lockCurrentA+' A':wait?'等待 OUT1 稳定':s.mode==='dual'?'无需寻压':'抱闸 '+s.stallLockV+' V';
   const brake={off:'制动关闭',lock_nm:'保持寻得电压',closed_nm:'持续扭矩闭环',direct_v:'直接电压'}[s.brakeMode];
-  const path=stallPath(s,kt)==='current'?'电流主导':s.mode==='sine_stall'?'正弦位置寻峰':'位置级联';
+  const path=stallPath(s,kt,txMode,totalRatio)==='current'?'电流主导':s.mode==='sine_stall'?'位置级联（自动寻峰）':'位置级联';
   const run=s.mode!=='dual'?path:s.motorMode==='rest'?'电机与制动均关闭':names[s.motorMode]+' · '+brake;
   let match:number|undefined;
   if(s.mode==='dual'){
@@ -88,4 +90,24 @@ export function advice(s:TrialStep,kt?:number|null){
     if(s.brakeMode==='closed_nm'&&['sine','triangle'].includes(s.brakeShape)&&s.brakeStart<Math.abs(s.brakeAmp))notes.push('制动负半波按 0 执行');
   }
   return {notes,prepare,run,match};
+}
+
+export function describeFixtureStrategy(kt?:number|null, origin?:string, curveCount=0, txMode?:string, totalRatio?:number|null) {
+  const validKt = typeof kt === 'number' && Number.isFinite(kt) && kt > 0 ? kt : null;
+  const stepNm = validKt ? validKt * 0.01 : null;
+  const switchNm = validKt ? validKt * 0.2 : null;
+  const ff = validKt ? 1 / validKt : null;
+  const highFrictionSeries = txMode === 'series_gearbox' || (typeof totalRatio === 'number' && totalRatio >= 60);
+  const stall = highFrictionSeries
+    ? '自动路由：串联/高减速比默认走位置级联（自动寻峰，避免静摩擦粘滑台阶；可在试验台手动改电流主导）'
+    : validKt
+      ? `自动路由：目标 ≥ ${num(switchNm, 1)} N·m 走电流内环（前馈 ${num(ff, 4)} A/N·m），< ${num(switchNm, 1)} N·m 切位置闭环（0.01 A 步进 = ${num(stepNm, 2)} N·m）`
+      : '位置级联闭环（有效 Kt 未知，标定电机 Kt 后可启用电流内环）';
+  const brake = curveCount > 0
+    ? `前馈查表（${curveCount} 点）+ 实时扭矩闭环`
+    : '暂无制动曲线（仅开环/定压；需标定制动器后启用扭矩闭环）';
+  const ktText = validKt
+    ? `${num(validKt, 3)} N·m/A${origin ? ` · ${origin}` : ''}`
+    : '待标定';
+  return { validKt, stepNm, switchNm, ff, stall, brake, ktText, highFrictionSeries };
 }

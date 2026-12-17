@@ -33,14 +33,38 @@ namespace MotorWorkbench
         public readonly string Folder;
         public static string Root
         {
-            get { return Path.Combine(JointModuleProfile.Root,"Runs"); }
+            get { return ArchiveSettings.ResolveRoot(); }
+        }
+
+        static string ExtractRunLabel(object plan, System.Collections.Generic.Dictionary<string, object> bench)
+        {
+            string scheme = bench != null && bench.ContainsKey("presetName") ? Convert.ToString(bench["presetName"]) : "";
+            if (string.IsNullOrWhiteSpace(scheme) && bench != null && bench.ContainsKey("jointModule"))
+            {
+                var jm = bench["jointModule"] as System.Collections.Generic.Dictionary<string, object>;
+                if (jm != null && jm.ContainsKey("model")) scheme = Convert.ToString(jm["model"]);
+            }
+            string planName = "";
+            if (plan != null)
+            {
+                var t = plan.GetType();
+                var nameProp = t.GetProperty("Name") ?? t.GetProperty("Title") ?? t.GetProperty("Id");
+                if (nameProp != null) planName = Convert.ToString(nameProp.GetValue(plan, null));
+                else
+                {
+                    var nameField = t.GetField("name") ?? t.GetField("Name") ?? t.GetField("id");
+                    if (nameField != null) planName = Convert.ToString(nameField.GetValue(plan));
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(scheme) && !string.IsNullOrWhiteSpace(planName))
+                return scheme + "_" + planName;
+            return !string.IsNullOrWhiteSpace(scheme) ? scheme : planName;
         }
 
         public RunArchive(string root, object plan, H723Connection board,int capacity=8192,System.Collections.Generic.Dictionary<string,object> bench=null,int? mode=null,object calibration=null,string port=null,string runId=null,string angleSource=null)
         {
             rawCapacity=capacity;
-            Folder = Path.Combine(root, DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
-                + "-" + Guid.NewGuid().ToString("N"));
+            Folder = ArchiveSettings.MakeUniqueFolder(root, ExtractRunLabel(plan, bench));
             Directory.CreateDirectory(Folder);
             File.WriteAllText(Path.Combine(Folder, "manifest.json"), json.Serialize(new {
                 jointModule=bench!=null&&bench.ContainsKey("jointModule")?bench["jointModule"]:null,

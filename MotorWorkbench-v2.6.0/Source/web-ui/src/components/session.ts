@@ -5,7 +5,7 @@ import type {CommitSettings} from './BoardSettings';
 export type MainTab = 'trial' | 'experiments' | 'device';
 export type DeviceTab = 'device' | 'products' | 'plans';
 export type ProductSelection = {id:string; kind:string};
-export type WizardMode = {start:1 | 2; product?:ProductSelection};
+export type WizardMode = {start:1 | 2 | 3; product?:ProductSelection};
 
 export interface Session {
   state: AppState;

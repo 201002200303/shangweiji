@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
-import {Activity, Moon, OctagonAlert, RefreshCw, Sun} from 'lucide-react';
+import {Activity, Moon, OctagonAlert, RefreshCw, RotateCcw, Sun} from 'lucide-react';
 import {HelpPanel} from './HelpPanel';
 import {SchemePopover} from './SchemePopover';
 import type {DeviceTab, MainTab, Session} from './session';
@@ -20,6 +20,7 @@ type Props = {
   toggleDark: () => void;
   stop: () => void;
   estop: () => void;
+  clearFault: () => void;
 };
 
 const tabs = [['trial','试验台'],['experiments','标准试验库'],['device','设备与管理']] as const;
@@ -46,6 +47,11 @@ export function TopNav(p:Props) {
   useEffect(()=>show(undefined),[p.tab,p.wizard,s.connectionId]);
   const current = s.connected ? s.transport==='h723-virtual'?'h723-virtual':s.port : p.target;
   const topic = p.wizard?'calibration':p.tab==='device'?p.deviceTab:p.tab;
+  const hasFault = s.connected && (
+    (!!s.latest?.fault && s.latest.fault !== 'None' && s.latest.fault !== '无故障' && s.latest.fault !== '0') ||
+    /故障|急停|ESTOP|FAULT/i.test(s.status || '') ||
+    /故障|急停|ESTOP|FAULT/i.test(s.motionBlock || '')
+  );
   return <header className="workbench-toolbar" ref={header}>
     <div className="nav-track">
       <strong className="mw-brand" title={'MotorWorkbench v'+s.version}><Activity size={21}/> MotorWorkbench</strong>
@@ -72,6 +78,9 @@ export function TopNav(p:Props) {
     </div>
     {panel==='help'&&<HelpPanel topic={topic} close={()=>show(undefined)}/>}
     {(s.running||s.calibrating||s.debugging)&&<button className="studio-btn px-3 py-2" onClick={p.stop}>停止</button>}
+    {hasFault&&<button className="px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 shrink-0"
+      style={{background:'#f59e0b',color:'#111827'}} title="清除板卡急停/故障锁存（不离开当前页面）"
+      onClick={p.clearFault}><RotateCcw size={14}/> 清除故障</button>}
     <button className="emergency" onClick={p.estop}><OctagonAlert size={16}/> 急停</button>
   </header>;
 }

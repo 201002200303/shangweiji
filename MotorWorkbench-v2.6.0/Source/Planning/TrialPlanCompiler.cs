@@ -706,11 +706,14 @@ namespace MotorWorkbench
             double kt=Option.Read(step,"servoKt");
             if(kt==0) kt=Option.Read(transmission,"effectiveKt");
             double resolution=kt*.01;
+            string txMode=transmission!=null && transmission.ContainsKey("mode") ? Convert.ToString(transmission["mode"]) : "direct";
+            double totalRatio=Option.Read(transmission,"totalRatio");
             string path=ReadString(step,"stallServo","auto");
             if(path=="auto")
             {
+                bool highFrictionSeries=string.Equals(txMode,"series_gearbox",StringComparison.OrdinalIgnoreCase) || totalRatio>=60;
                 double tolerance=Option.Read(step,"servoResolutionNm",peak/20);
-                path=kt>0 && mv>0 && amps<=327.67 && (tolerance==0 || resolution<=tolerance) ? "current" : "position";
+                path=!highFrictionSeries && kt>0 && mv>0 && amps<=327.67 && (tolerance==0 || resolution<=tolerance) ? "current" : "position";
             }
             if(path=="current")
             {

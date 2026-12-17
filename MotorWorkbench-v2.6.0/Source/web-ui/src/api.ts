@@ -77,7 +77,20 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ...serializePlanPayload(groups, globalPlan, onlyChecked), previewOnly,...board,fixtureKey:fixtureKey||undefined })
     }),
-  stopRun: () => req<StopOutcome & { ok: boolean }>('/api/run/stop', { method: 'POST', body: '{}' })
+  stopRun: () => req<StopOutcome & { ok: boolean }>('/api/run/stop', { method: 'POST', body: '{}' }),
+  getArchiveConfig: () => req<{ rootDir: string; defaultRoot: string; lastExportDir: string }>('/api/archive/config'),
+  setArchiveConfig: (opts: { rootDir?: string; browse?: boolean; reset?: boolean }) =>
+    req<{ ok: boolean; cancelled?: boolean; rootDir: string; defaultRoot: string; lastExportDir: string }>('/api/archive/config', {
+      method: 'POST', body: JSON.stringify(opts)
+    }),
+  openArchiveFolder: (path?: string) =>
+    req<{ ok: boolean; path: string }>('/api/archive/open', { method: 'POST', body: JSON.stringify({ path: path || '' }) }),
+  saveArchiveAs: (path: string) =>
+    req<{ ok: boolean; cancelled?: boolean; savedPath?: string }>('/api/archive/save-as', { method: 'POST', body: JSON.stringify({ path }) }),
+  renameArchiveFolder: (path: string, name: string) =>
+    req<{ ok: boolean; path: string }>('/api/archive/rename', { method: 'POST', body: JSON.stringify({ path, name }) }),
+  discardArchiveFolder: (path: string) =>
+    req<{ ok: boolean }>('/api/archive/discard', { method: 'POST', body: JSON.stringify({ path }) })
 };
 
 export function subscribeStream(
