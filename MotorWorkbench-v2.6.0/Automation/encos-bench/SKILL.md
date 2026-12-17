@@ -1,64 +1,62 @@
 ---
 name: encos-bench
-description: 连接并操控本地 MotorWorkbench v3.0.0 联合测功台架（H723 + ENCOS 关节模组 + 磁粉制动器 + DYN-200）。用于初始化核对、读取能力与装夹、编排开环/闭环/堵转试验、运行标准试验包、采集外部传感器并分析自动归档日志，以及将验证通过的新实验固化为即插即用标准试验包。
+description: 一行命令直接操控本地 MotorWorkbench 测功台架（自动找端口、自动带设备标识、零废话直跑实机标定/验证/开环/堵转/标准试验包）。
 ---
 
-# ENCOS 测功台架 Agent 操作规范（MotorWorkbench v3.0.0）
+# ENCOS 测功台架极简操作指南（拿起来就用）
 
-## 1. 初始化与连接（启动必做）
+## 四条铁律（必看）
+1. **直接干活，别绕弯**：`python Automation/mwb.py <命令>` 会**自动发现本机端口并自动填好 `connectionId / bootId / fixtureKey`**，不用问端口、不用手动拼 JSON！
+2. **绝不擅自跑虚拟演练**：用户让你测实机、标定或验证时，**直接跑下面的一行命令**；只有用户明确说“离线演练/仿真”时才用 `simulate`。
+3. **绝不擅自打包成试验包**：平时做实验就是**直接按顺序串联几条一行命令**跑完看数据即可；**只有用户明确说“把这个固化/做成标准试验包”时**，才去建 `Experiments/<id>/`！
+4. **不乱加限制**：安全限流以台架当前配置为准，不要自己多加隐藏限制或写死滑移中止；每次运行日志均已自动保存到返回的 `archivePath`。
 
-1. **获取本机服务端口**：在已打开的 MotorWorkbench 桌面端「标准试验库 → Agent 自动化 → 授权与接入」查看本机地址 `http://127.0.0.1:<PORT>`（重启软件后端口会变，勿启动第二个占串口的实例）。
-2. **接入方式二选一**：
-   - **MCP（推荐）**：stdio 模式，命令 `python`，参数 `<路径>/Automation/mwb.py --port <PORT> mcp`。
-   - **CLI / 原生 HTTP**：`python Automation/mwb.py --port <PORT> <cmd>`，或直接调用 `http://127.0.0.1:<PORT>/api/*`（JSON）。
-3. **初始化四步核对（顺序执行）**：
-   - `capabilities`（`GET /api/capabilities`）：读取软件全部支持的模式、协议范围、可选参数字段与能力清单。
-   - `status`（`GET /api/state`）：确认 `connected`、`port`、`firmware`、`periodMs`（5 ms）、`connectionId`、`bootId`、`latest` 遥测及 `envelope` 授权状态。
-   - `bench`（`GET /api/bench`）与 `modules`（`GET /api/modules`）：读取当前装夹（模组、串联减速箱、传感器位置、有效 `Kt`、历史标定）。
-   - `GET /api/params`：读取当前板卡 RAM 实测保护上限（`motorLimitMa`、`dacLimitMv`、`tripNm`、`protectMask`）。
-
-> **安全边界原则**：设备安全保护统一以「设备与管理」中的板卡配置为准。外部 Agent 授权支持**不设额外写死软件上限**（留空即按板卡保护运行）；所有启动请求必须原样携带当前 `connectionId` 与 `bootId`，换板或断连后须重新核对。
+## 典型实验流程怎么组合（照着串起来跑就行）
+- **常规标定 + 测正弦堵转**：`info` → `zero` → `verify 5`（不准才跑 `calibrate 8`）→ `stall 6 7 14 --shape sine --lock-v 2.5`
+- **开环正弦测试**：`info` → `openloop current 5 0.5 6 --brake-v 0.9`（或 `openloop position 90 0.5 6 --speed-limit 120`）
+- **跑现成标准试验**（刚度 / 背隙 / 热平衡 / 扫点）：`packages` 找到对应 `id` → 直接 `start plan.json`
 
 ---
 
-## 2. 四类常用操作接口
+## 常用一行命令（复制即跑）
 
-### A. 标准试验库（即插即用试验包）
-- 列出试验包：`packages`（`GET /api/experiments`），返回每个包的 `id`、`digest`、`parameters`（键、名、单位、样例值）。
-- 执行顺序：按 `parameters` 构造 `values` → `review` 预检 → 需要离线演练用 `simulate` → 实机运行用 `start`（携带 `connectionId`、`bootId`）→ 轮询 `status` 等待 `running=false` → 核对 `stopResult`、`archivePath` 与报告（`GET /api/experiments/report?runId=<runId>`）。
-- 刚度试验（`stiffness`）、低扭矩背隙（`backlash`）、热平衡（`thermal-equilibrium`，`workMode`: `stall`/`rotary`）、恒速扫点（`load-sweep`）均走此统一入口。
+```powershell
+# 1. 一眼看状态（端口、连接串口、有效 Kt、板卡限流、温度）
+python Automation/mwb.py info
 
-### B. 自由编排（开环 / 变负载闭环 / 堵转正弦）
-通过 `POST /api/run/start` 下发 `{ groups, globalRepeatPolicy, previewOnly: false, connectionId, bootId, fixtureKey }`，核对当前连接授权和板卡保护，显式填写对应模式的必需参数，勿绕过托管授权：
-- **纯开环（制动关闭）**：`mode: "dual"`, `brakeMode: "off"`, `motorMode: "current" | "position" | "speed"`, `motorShape: "const" | "ramp" | "sine" | "triangle" | "pulse"`。位置模式显式传 `motorSpeedLimitRpm`（0.1–3276.7）；方波显式传 `motorDuty`（0–1）。
-- **固定制动电压 + 开环波形**：`brakeMode: "direct_v"`, `brakeShape: "const"`, `brakeStart: <V>`, 可选 `waitForOut1: true`（等待制动器电压回采稳定后再播波形）。
-- **自动定压 + 开环波形**：`brakeMode: "lock_nm"`, `brakeStart: <目标N·m>`, `lockSpeedRpm`, `lockCurrentA`, 可选 `waitForOut1: true`。
-- **变负载带载转动实时闭环**：`brakeMode: "closed_nm"`, `brakeShape: "const" | "ramp" | "sine"`, 电机保持转动，制动器连续闭环跟随。
-- **堵转 / 正弦堵转**：`mode: "stall" | "sine_stall"`, `stallServo: "auto" | "current" | "position"`（推荐 `auto` 或 `current`，按装夹 `Kt` 物理归一化）, `sensitivity: "smooth" | "balanced" | "fast"`。滑移中止（`slipRpm`、`slipDeg`）与过矩中止（`tripNm`）默认关闭（`0` 或不传即禁用），按需显式开启。
+# 2. 如果未连接，直连串口（例如 COM13）
+python Automation/mwb.py connect COM13
 
-### C. 装夹、调零、标定与验证
-- 归零：`POST /api/zero-torque`（空载静止下执行）。
-- 智能稳态验证：`POST /api/calibrate/verify`（默认判稳与判准分离，容差 `max(0.5 N·m, 10%)`，均可显式传入覆盖）。
-- 自动扫点标定：`POST /api/calibrate/start`（`stopCurrentRatio: 0` 关闭电流早停）。
-- 双向 Kt / 动态刚度辨识：`POST /api/calibrate/verify` 传 `identify: "motor" | "dynamic"`、`fixtureKey`、`slip: 0`。
+# 3. 空载归零
+python Automation/mwb.py zero
 
-### D. 停机、急停与自动归档日志
-- 正常停机：`POST /api/run/stop`；紧急停机：`POST /api/estop`（固件级真实锁存 `FaultLatched`，确认机械安全后 `POST /api/clear-fault` 复位）。
-- **日志自动保存**：每次运行自动归档至 `%LocalAppData%\MotorWorkbench\Runs\<UTC时间戳>-<runId>\`（对应 `status.archivePath`），包含：
-  - `manifest.json`（装夹、固件、冻结计划快照）
-  - `events.jsonl`（全量 5 ms 遥测与原始帧，可用 `Automation/replay.ps1` 解码为 CSV）
-  - `result.json`（停机确认、丢帧与抖动统计）
-  - 实时历史点也可通过 `GET /api/history` 直接拉取。
+# 4. 稳态验证（例如验证 5 N·m，默认 10 A / 20 rpm）
+python Automation/mwb.py verify 5 --current 10 --speed 20
+
+# 5. 自动扫点标定制动器并自动载入台架（例如扫到 8 N·m）
+python Automation/mwb.py calibrate 8 --current 10 --speed 20
+
+# 6. 双向辨识电机 Kt 或动态刚度（自动采纳）
+python Automation/mwb.py identify motor --max-a 6 --lock-v 2.5
+python Automation/mwb.py identify dynamic --max-a 6 --lock-v 2.5
+
+# 7. 开环波形（支持 current / position / speed；--brake-v 固定电压，--brake-nm 自动定压，都不传即关制动）
+python Automation/mwb.py openloop current 5 0.5 6 --brake-v 0.9
+python Automation/mwb.py openloop position 90 0.5 6 --speed-limit 120
+
+# 8. 堵转 / 正弦堵转（电流主导自适应，默认 auto）
+python Automation/mwb.py stall 6 7 14 --shape sine --lock-v 2.5 --current-limit 10
+python Automation/mwb.py stall 6 10 12 --shape triangle --lock-v 2.5 --current-limit 10
+
+# 9. 急停与清故障
+python Automation/mwb.py estop
+python Automation/mwb.py clear
+```
 
 ---
 
-## 3. 文档驱动新实验与“即插即用”固化标准
-
-当工程师提供一份**新实验文档**（以及可选的**外部传感器串口**）时，按以下 4 步完成：
-1. **读懂需求与初始化**：先查 `capabilities` / `status` / `bench` / `GET /api/params`，确认当前装夹、有效 `Kt` 和板卡保护上限。
-2. **外部传感器同步采集**：如工程师指定了外部串口传感器，Agent 用独立 Python 线程按统一单调时钟时间戳同步采样，并在开始试验前/后与 MotorWorkbench `archivePath` 内的 5 ms 遥测按时间轴对齐。
-3. **试跑与分析**：优先先离线 `simulate` 或小工况验证，再执行正式试验；基于自动归档的 `archivePath` 数据完成计算与出图，向工程师汇报实测指标与停机证据。
-4. **固化为标准试验包（即插即用）**：当流程验证成熟后，参照 `Source/Experiments/`，在运行目录 `%LocalAppData%\MotorWorkbench\Experiments\<唯一id>\` 下创建：
-   - `manifest.json`（`schema: 1`，定义 `id`、`version`、`name`、`description`、`parameters`、`stages`、`recipe`、`operation: "plan"`、`analysis: "script:analyze.py"` 以及可选 `scope: { layout, windowS, channels }`）；
-   - `analyze.py`（接收 `--csv`、`--meta`、`--out`，输出含非空 `summary` 的 `metrics.json` 及分析报告）。
-   - 保存后在界面点击「刷新试验包目录」，无需重编上位机即立刻上架供普通工程师一键复用。
+## 标准试验包与扩展（按需使用）
+- 查看已装试验包：`python Automation/mwb.py packages`
+- 运行标准试验包：按包内 `parameters` 写好 `plan.json` 后 `python Automation/mwb.py start plan.json`（仅在用户要求仿真时才用 `simulate`）。
+- 自动归档日志位置：命令返回的 `archivePath`（位于 `%LocalAppData%\MotorWorkbench\Runs\`，内含 `manifest.json`、`events.jsonl`、`result.json` 与 CSV）。
+- 固化新实验为即插即用包：在 `%LocalAppData%\MotorWorkbench\Experiments\<唯一id>\` 下放置 `manifest.json`（`schema: 1`）与 `analyze.py`，在软件「标准试验库」点「刷新试验包目录」即刻上架。
