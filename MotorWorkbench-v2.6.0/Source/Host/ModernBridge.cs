@@ -76,7 +76,8 @@ namespace MotorWorkbench
                 }
 
                 string path = ctx.Request.Url.AbsolutePath;
-                if (headless && !(ctx.Request.HttpMethod=="GET"&&(path=="/api/modules"||path=="/api/bench"||path=="/api/capabilities")) && path!="/api/state" && path!="/api/experiments" && path!="/api/experiments/report" &&
+                string agentSession = ctx.Request.Headers["X-MWB-Agent-Session"];
+                if (headless && !(ctx.Request.HttpMethod=="GET"&&(path=="/api/modules"||path=="/api/bench"||path=="/api/capabilities"||path=="/api/samples")) && path!="/api/state" && path!="/api/experiments" && path!="/api/experiments/report" &&
                     path!="/api/experiments/analyze" && path!="/api/automation/simulate" && path!="/api/automation/stop" &&
                     path!="/api/experiments/review" && !(startup!=null && (path=="/api/automation/connect" || path=="/api/automation/start" || path=="/api/estop" || path=="/api/disconnect")))
                     throw new InvalidOperationException("无窗口宿主未开放此接口。实机需 --allow-physical 授权，数值上限可选，通过 automation 接口执行。");
@@ -125,7 +126,7 @@ namespace MotorWorkbench
                 else if(path=="/api/automation/connect" && ctx.Request.HttpMethod=="POST")
                     result=workbench.ConnectAutomation(ReadBody(ctx),startup);
                 else if (path == "/api/automation/start" && ctx.Request.HttpMethod == "POST")
-                    result = workbench.StartAutomation(ReadBody(ctx));
+                    result = workbench.StartAutomation(ReadBody(ctx), agentSession);
                 else if (path == "/api/automation/simulate" && ctx.Request.HttpMethod == "POST")
                 {
                     var request=ReadBody(ctx);
@@ -170,7 +171,12 @@ namespace MotorWorkbench
                     ModernUiPreferences.Write(prefs);
                     result = new { ok = true, prefs };
                 }
-                else if (path == "/api/history" && ctx.Request.HttpMethod == "GET")
+                else if (path == "/api/samples" && ctx.Request.HttpMethod == "GET" && ctx.Request.QueryString["full"] == "1")
+                {
+                    WriteFullSamples(ctx);
+                    return;
+                }
+                else if ((path == "/api/history" || path == "/api/samples") && ctx.Request.HttpMethod == "GET")
                     result = workbench.Journal.HistorySnapshot();
                 else if (path == "/api/ports" && ctx.Request.HttpMethod == "GET")
                     result = new { ports = ModernWorkbenchSession.AvailablePorts() };
@@ -205,11 +211,11 @@ namespace MotorWorkbench
                 else if(path=="/api/axis" && ctx.Request.HttpMethod=="POST")
                     result=workbench.Identification(ReadBody(ctx));
                 else if (path == "/api/calibrate/start" && ctx.Request.HttpMethod == "POST")
-                    result = workbench.HandleCalibrateStart(ReadBody(ctx));
+                    result = workbench.HandleCalibrateStart(ReadBody(ctx), agentSession);
                 else if (path == "/api/calibrate/stop" && ctx.Request.HttpMethod == "POST")
                     result = workbench.HandleCalibrateStop();
                 else if (path == "/api/calibrate/verify" && ctx.Request.HttpMethod == "POST")
-                    result = workbench.HandleCalibrateVerify(ReadBody(ctx));
+                    result = workbench.HandleCalibrateVerify(ReadBody(ctx), agentSession);
                 else if (path == "/api/plan/limits" && ctx.Request.HttpMethod == "POST")
                     result = workbench.ReviewPlan(ReadBody(ctx));
                 else if (path == "/api/plan/preview" && ctx.Request.HttpMethod == "POST")
@@ -218,7 +224,7 @@ namespace MotorWorkbench
                     result = workbench.PreviewPlan(req);
                 }
                 else if (path == "/api/run/start" && ctx.Request.HttpMethod == "POST")
-                    result = workbench.HandleRunStart(ReadBody(ctx));
+                    result = workbench.HandleRunStart(ReadBody(ctx), agentSession);
                 else if (path == "/api/run/stop" && ctx.Request.HttpMethod == "POST")
                     result = workbench.HandleRunStop();
                 else
@@ -336,6 +342,26 @@ namespace MotorWorkbench
                 string raw = sr.ReadToEnd();
                 if (string.IsNullOrWhiteSpace(raw)) return new Dictionary<string, object>();
                 return json.Deserialize<Dictionary<string, object>>(raw) ?? new Dictionary<string, object>();
+            }
+        }
+
+        void WriteFullSamples(HttpListenerContext ctx)
+        {
+            string id;
+            var rows = workbench.Journal.FullSamples(out id);
+            // Long runs exceed the normal JSON response limit. Stream one DTO at a time.
+            ctx.Response.ContentType = "application/json; charset=utf-8";
+            ctx.Response.Headers["Cache-Control"] = "no-store";
+            ctx.Response.SendChunked = true;
+            using (var writer = new StreamWriter(ctx.Response.OutputStream, new UTF8Encoding(false), 65536))
+            {
+                writer.Write("{\"ok\":true,\"full\":true,\"runId\":" + json.Serialize(id) + ",\"samples\":[");
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    if (i != 0) writer.Write(',');
+                    writer.Write(json.Serialize(rows[i]));
+                }
+                writer.Write("]}");
             }
         }
 

@@ -190,6 +190,14 @@ namespace MotorWorkbench
             };
         }
 
+        // Snapshot the run identity and every recorded row together. Serialize off the journal lock.
+        internal ModernSampleDto[] FullSamples(out string id)
+        {
+            var view = Capture();
+            id = view.RunId;
+            return view.Samples;
+        }
+
         public object HistorySnapshot()
         {
             lock (gate)

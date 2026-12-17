@@ -6,6 +6,8 @@ MotorWorkbench 版本记录
 版本历史
 
 v3.0.0  2026-12-17  正式发布，架构与操作流程升级
+2026-12-17 Agent 审计修复（同版源码，尚未重新发包）。两份 Automation 与 AGENT_START_HERE.md 同步更新。Bench 修正装夹与 Kt 读取，增加 run、status、data 和 csv_path，按归档或全量接口读取采样。回调异常或中断先停止，停机失败请求急停。Application、Host、Recording 和 H723Connection 接入托管会话校验、标定指令检查和全量采样，图表仍抽点。
+本次验证仅运行 Automation/test_adapter.py 和 Source/build.ps1。原发布程序及临时构建的离线与虚拟测试通过，超过 6000 行的 CSV 与全量接口逐行时间戳一致。未连接实机，未重跑完整离线回归和桌面 GUI 验收。新宿主功能需重新打包并在安全停机后重启生效。以下为原发布验证记录。
 按负责人要求原版号定稿。公开版本 v3.0.0，产品 3.0.0，程序集和文件 3.0.0.0。试验台、标准试验库、设备与管理三入口，装夹选型、校准与验证、保存方案三步向导，支持模组与减速箱搜索、独立波形草稿和三曲线追溯。顶栏同步曲线不覆盖设备保护。支持 5 ms 控制和遥测、固定电压稳压、自动寻压保持、变负载闭环、K_eff 电流主导堵转与自动分辨率选路。判稳与判准分离，修正非整周期窗口并恢复欠滑移超时的实测峰值。新增 Agent 入口、实验提示词、试验包和自动归档指引。
 涉及 Source/web-ui、ui.html、Application、Host、Planning、Control、Runtime、Devices、Recording、Automation、Experiments、tests、gui-tests/GuiRunner.cs、package.ps1、Firmware_H723、根目录和 Source/ 的说明与版本文档。
 验证（2026-12-17）前端 tsc --noEmit、npm test 45/45、npm run build 通过。完整 verify.ps1 通过，含 80 组标定至双向控制序列、41 档历史增益双向闭环（最大端点相对误差 4.866%）。另测 Kt=0.65、1.4、10、50、90 N·m/A 五路虚拟闭环，三位小数采集，最大端点相对误差 0.308%。低量程一位小数结果与适用条件见 Source/docs/v3.0.0/发布核验.md。

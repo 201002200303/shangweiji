@@ -1,45 +1,37 @@
-# MotorWorkbench 本机自动化（Python SDK / CLI / MCP）
+# MotorWorkbench 本机自动化
 
-Python 3.9 以上，仅用标准库。桌面端 `MotorWorkbench.exe` 负责独占串口、5 ms 通信、实时示波、硬件急停与自动存盘；外部脚本和 Agent 通过 `Automation/mwb.py` 直接操控。
+在含 `Automation/` 的目录运行 Python 3.9+，仅需标准库。先启动 MotorWorkbench。桌面端负责串口、5 ms 采集、示波和归档。
 
-- **Agent 1 页纸工具卡与示例模板**：[encos-bench/SKILL.md](encos-bench/SKILL.md)
-- **外部 Agent 启动提示词**：[AGENT_PROMPT.md](AGENT_PROMPT.md)
+[Bench 工具卡与三个模板](encos-bench/SKILL.md) · [外部 Agent 提示词](AGENT_PROMPT.md) · [SDK 源码](mwb.py)
 
-## 1. 推荐用法：Python `Bench` SDK（自动发现本机端口）
+## 接入与授权
 
 ```python
 from Automation.mwb import Bench
-
-b = Bench()                                        # 自动连上桌面端，无需传端口
-print(b.info())                                    # 串口、固件、当前角度/扭矩/温度、Kt、限流
-b.zero()                                           # 空载归零
-b.verify(5.0, current=10, speed=20)                # 稳态验证（不准再调 b.calibrate(8.0)）
-res = b.stall(peak=6, period=7, duration=14, lock_v=2.5)
-print(res["stopResult"], res["torqueRmsErrNm"], res["archivePath"])
+b = Bench()
+print(b.info())
 ```
 
-复杂自定义流程（多段波形、10° 偏角保护、同步采集外接串口传感器、临时调高 RAM 限流并自动恢复）直接用 `b.run_steps(steps, repeat_count=..., on_tick=...)` 与 `b.set_current_limit(...)`，完整范本见 [encos-bench/SKILL.md](encos-bench/SKILL.md)。
+`Bench()` 自动发现本机 HTTP 端口，也可传 `port=` 指定实例。`b.info()["port"]` 是板卡串口，`http_port` 是本机 HTTP 端口。CLI 和 MCP 保留原有的 `port` 与 `device` 字段含义。
 
-## 2. 一行命令行（同样自动发现端口）
+上位机启用托管时，SDK 通过 `/api/capabilities` 获取当前会话，自动附带 `X-MWB-Agent-Session`。无单独授权要求时可直接使用桌面接口。无头宿主仍按原有权限限制运行。先分析意图，用 ≤3 行确认方案，获得明确答复后再跑实机。
+
+## 数据与停机
+
+- `b.data()` 优先读取本实例最近一次试验的 `archivePath/measurement.csv`，也可传入目录或文件。无本次路径时查找上位机当前归档或最新记录。无法读取当前归档时请求 `/api/samples?full=1`。显式指定历史文件时只读取该文件。
+- `b.samples()` 与 `b.data()` 等价。CSV 保留原列名并提供 `t`、`angle`、`phaseA`、`torque` 等 SDK 字段。空值为 `None`。`b.csv_path()` 返回路径。图表的 `/api/history` 会抽点，分析请用全量接口。
+- 回调按约 50–100 ms 轮询主机。H723 设置承担硬实时保护。异常或 Ctrl+C 会触发停止，未确认时升级为急停。核对 `stopResult == "Confirmed"`、`lastError` 和现场状态后再继续。
+- 兼容 `openloop()`、`stall()`、`run_steps()`、`identify()`、`set_current_limit()` 和 `clear()`。限流只改 RAM，临时变更须在 `finally` 中恢复。
+
+## CLI、MCP 与离线工具
 
 ```powershell
 python Automation/mwb.py info
-python Automation/mwb.py connect COM13
-python Automation/mwb.py zero
-python Automation/mwb.py verify 5 --current 10 --speed 20
-python Automation/mwb.py calibrate 8 --current 10 --speed 20
-python Automation/mwb.py openloop current 5 0.5 6 --brake-v 0.9
-python Automation/mwb.py stall 6 7 14 --shape sine --lock-v 2.5 --current-limit 10
-python Automation/mwb.py estop
-python Automation/mwb.py clear
+python Automation/mwb.py status
+python Automation/mwb.py capabilities
+python Automation/mwb.py --help
+python Automation/mwb.py mcp
+python Automation/test_adapter.py
 ```
 
-## 3. 原始帧回放与可选 MCP / 无头模式
-
-- **原始帧解码为 CSV**（不占串口）：
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File Automation/replay.ps1 -Run <archivePath> -Output decoded.csv
-  ```
-- **MCP stdio（可选）**：命令 `python`，参数 `<路径>/Automation/mwb.py mcp`（可附加 `--port <端口>`）。
-- **无头离线验收**：`python Automation/test_adapter.py MotorWorkbench.exe`。
-- 每次运行自动归档至 `%LocalAppData%\MotorWorkbench\Runs\<UTC时间戳>-<runId>\`，仅供可信本机使用。
+MCP 使用 stdio，工作目录设为项目根目录。手动指定 HTTP 端口时将 `--port <端口>` 放在子命令前。离线解码使用 `powershell -ExecutionPolicy Bypass -File Automation/replay.ps1 -Run <archivePath> -Output decoded.csv`。

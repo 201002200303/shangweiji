@@ -202,6 +202,10 @@ namespace MotorWorkbench
             {
                 if (owner != runId) throw new OperationCanceledException("调试会话已结束。");
                 Check();
+                // Managed calibration uses debug frames, which do not pass through Send().
+                var validate=ValidateCommand;
+                if (validate!=null) validate(new H723Setpoint { Mode=H723Mode.Speed, SpeedRpm=rpm,
+                    CurrentA=currentA, BrakeDirect=true, BrakeDirectMv=mv }, Latest);
                 session.SendLive(new BoardLiveCommand { RunId = runId, Mode = BoardLiveMode.Debug,
                     MotorMilliRpm = H723Setpoint.Milli(rpm), MotorLimitMilliA = checked((uint)H723Setpoint.Milli(currentA)),
                     DirectDacMilliV = mv }, false);

@@ -55,6 +55,16 @@ namespace MotorWorkbench
         {
             if(envelope!=null && (!envelope.Valid || board==null)) Revoke();
         }
+
+        // Called under gate at submission. A revoked grant must never become an unrestricted run.
+        SessionEnvelope AgentGrant(string token)
+        {
+            if (token == null) return null;
+            RefreshEnvelope();
+            if (envelope == null || token != envelope.Token)
+                throw new InvalidOperationException("自动化托管已变更、到期或撤销，请重新核对授权。");
+            return envelope;
+        }
         string runId = "";
         BoardActivityCoordinator.Lease active;
         Activity activity;
@@ -169,7 +179,7 @@ namespace MotorWorkbench
                     settingsStatus=!connected?"disconnected":settings==null?"busy":"readback",
                     effectiveVoltageV=settings==null?(double?)null:LimitReview.VoltageLimit(settings)*.001,
                     currentStepA=.01, speedLimitStepA=.1, positionLimitStepA=.1,
-                    envelope, authorized=envelope!=null, fixture=PlanFixture(null),
+                    envelope, authorized=envelope!=null, agentSessionToken=envelope==null?null:envelope.Token, fixture=PlanFixture(null),
                     packageEndpoint="/api/experiments", stateEndpoint="/api/state",
                     requestFields=new[]{"id","digest","values","simulate","checkOnly","connectionId","bootId"},
                     optionalLimits=new[]{"maxTorqueNm","maxCurrentA","maxVoltageV","ttlMinutes"}
@@ -680,7 +690,7 @@ namespace MotorWorkbench
             return run;
         }
 
-        internal object StartAutomation(Dictionary<string,object> request)
+        internal object StartAutomation(Dictionary<string,object> request, string agentSession=null)
         {
             lock(gate)
             {
@@ -689,7 +699,7 @@ namespace MotorWorkbench
                 RequireConnection(request);
                 request["simulate"]=false;
                 var run=CompileExperiment(request);
-                run.Envelope=envelope;
+                run.Envelope=AgentGrant(agentSession) ?? envelope;
                 return Submit(run);
             }
         }
@@ -784,12 +794,13 @@ namespace MotorWorkbench
             return new ModernTrialExecutor(request,false,PlanFixture(request));
         }
 
-        public object HandleRunStart(Dictionary<string,object> request)
+        public object HandleRunStart(Dictionary<string,object> request, string agentSession=null)
         {
             lock(gate)
             {
                 var run=FreePlan(request);
                 if (!run.Preview) RequireConnection(request);
+                if (!run.Preview) run.Envelope=AgentGrant(agentSession);
                 return Submit(run);
             }
         }
@@ -836,7 +847,7 @@ namespace MotorWorkbench
             return v=>v.ConfigureCalibrationFixture(gain,VirtualBoard.DefaultCalibrationIdleA,brake);
         }
 
-        public object HandleCalibrateStart(Dictionary<string, object> req)
+        public object HandleCalibrateStart(Dictionary<string, object> req, string agentSession=null)
         {
             BoardActivityCoordinator.Lease lease;
             Action<VirtualBoard> fixture;
@@ -847,13 +858,16 @@ namespace MotorWorkbench
                 fixture=VirtualFixture();
                 runner.Fixture=JointModuleProfile.Json.Deserialize<Transmission>(plans.Current.Identity());
                 runner.ConnectionId=connectionId;
+                var grant=AgentGrant(agentSession);
+                if (grant!=null) RequireConnection(req);
                 lease = Start(Activity.Calibration, "标定扫描进行中");
+                if (grant!=null) lease.Board.ValidateCommand=grant.Check;
                 calibration = runner;
             }
             Task.Run(() => RunWorker(lease, () => {
                 if (fixture!=null) lease.Board.Simulate(fixture);
                 return runner.Scan(lease,req,Journal);
-            }, "标定已取消", "标定失败"));
+            }, "标定已取消", "标定失败", () => lease.Board.ValidateCommand=null));
             return new { ok = true };
         }
 
@@ -876,7 +890,7 @@ namespace MotorWorkbench
             }
         }
 
-        public object HandleCalibrateVerify(Dictionary<string, object> req)
+        public object HandleCalibrateVerify(Dictionary<string, object> req, string agentSession=null)
         {
             BoardActivityCoordinator.Lease lease;
             BrakeCalibrationRunner runner;
@@ -888,7 +902,10 @@ namespace MotorWorkbench
                     Request.Str(req,"fixtureKey","")!=plans.Current.Identity() ||
                     !new[]{"motor","dynamic"}.Contains(Request.Str(req,"identify",""))))
                     throw new InvalidOperationException("辨识类型、板卡连接或装夹已变化。");
+                var grant=AgentGrant(agentSession);
+                if (grant!=null) RequireConnection(req);
                 lease = Start(Activity.Calibration,req.ContainsKey("identify")?"抱闸双向辨识":"正在校验闭环");
+                if (grant!=null) lease.Board.ValidateCommand=grant.Check;
                 runner = calibration;
                 runner.ConnectionId=connectionId;
                 runner.InvalidateVerification();
@@ -903,7 +920,7 @@ namespace MotorWorkbench
             catch (Exception ex) { error = ex.Message; throw; }
             finally
             {
-                stop = RunSupervisor.Finish(gate, lease, error, null, (resultStop, failure) => {
+                stop = RunSupervisor.Finish(gate, lease, error, () => lease.Board.ValidateCommand=null, (resultStop, failure) => {
                     if (!resultStop.Confirmed || failure!=null) runner.InvalidateVerification();
                     EndActivity(lease, resultStop, failure == null ? runner.Snapshot().Message : "闭环验证失败", failure);
                 });

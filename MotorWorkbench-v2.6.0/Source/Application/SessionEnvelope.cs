@@ -8,6 +8,7 @@ namespace MotorWorkbench
     // Shared by review and the live send path. Revocation applies to an in-flight run too.
     internal sealed class SessionEnvelope
     {
+        internal readonly string Token = Guid.NewGuid().ToString("N");
         public readonly double? maxTorqueNm,maxCurrentA,maxVoltageV;
         public readonly string expiresUtc;
         readonly DateTime until;
