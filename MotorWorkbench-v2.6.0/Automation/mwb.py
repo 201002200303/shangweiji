@@ -1,4 +1,4 @@
-"""MotorWorkbench local CLI and MCP stdio adapter. Python 3.9+, standard library."""
+"""MotorWorkbench local Python SDK, CLI, and MCP stdio adapter. Python 3.9+, standard library."""
 import argparse
 import json
 import math
@@ -59,20 +59,22 @@ def discover_port():
     raise ValueError("未发现运行中的 MotorWorkbench 桌面实例，请先启动 MotorWorkbench.exe 或手动指定 --port")
 
 
-def wait_idle(port, timeout_s=120):
+def wait_idle(port, timeout_s=120, on_tick=None, poll_s=0.1):
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout_s:
         s = call(port, "state", timeout=10)
+        if on_tick is not None:
+            on_tick(s)
         if not s.get("running") and not s.get("calibrating") and not s.get("debugging"):
             return s
-        time.sleep(0.25)
+        time.sleep(poll_s)
     raise TimeoutError(f"等待台架空闲超时 ({timeout_s}s)")
 
 
 def ensure_board(port):
     st = call(port, "state")
     if not st.get("connected"):
-        raise ValueError(f"台架未连接串口（可用串口：{st.get('ports', [])}），请先执行：python Automation/mwb.py connect <COM口>")
+        raise ValueError(f"台架未连接串口（可用串口：{st.get('ports', [])}），请先执行：b.connect('COM13')")
     prm = call(port, "params")["params"]
     ax = call(port, "axis", {})
     return st, prm, ax.get("fixtureKey") or ""
@@ -85,12 +87,14 @@ def summarize_history(port):
     trq = [x["torque"] for x in hist if x.get("torque") is not None]
     spd = [x["speed"] for x in hist if x.get("speed") is not None]
     amp = [x["phaseA"] for x in hist if x.get("phaseA") is not None]
+    ang = [x["angle"] for x in hist if x.get("angle") is not None]
     outv = [x["outMeasV"] for x in hist if x.get("outMeasV") is not None]
     res = {
         "samples": len(hist),
         "torqueNm": [round(min(trq), 3), round(max(trq), 3)] if trq else None,
         "speedRpm": [round(min(spd), 2), round(max(spd), 2)] if spd else None,
         "phaseA": [round(min(amp), 2), round(max(amp), 2)] if amp else None,
+        "angleSpanDeg": round(max(ang) - min(ang), 3) if ang else None,
         "brakeV": [round(min(outv), 3), round(max(outv), 3)] if outv else None,
     }
     pairs = [(x["targetTorque"], x["torque"]) for x in hist
@@ -100,6 +104,128 @@ def summarize_history(port):
         res["torqueRmsErrNm"] = round(math.sqrt(sum(e * e for e in errs) / len(errs)), 3)
         res["torqueMaxErrNm"] = round(max(abs(e) for e in errs), 3)
     return res
+
+
+class Bench:
+    """Plug-and-play Python SDK for controlling the running MotorWorkbench desktop app."""
+
+    def __init__(self, port=None):
+        self.port = port if port else discover_port()
+
+    def api(self, path, body=None, timeout=60):
+        return call(self.port, path, body, timeout=timeout)
+
+    def info(self):
+        return invoke(self.port, "info", {})
+
+    def state(self):
+        return call(self.port, "state")
+
+    def params(self):
+        return call(self.port, "params")["params"]
+
+    def connect(self, device):
+        return invoke(self.port, "connect", {"device": device})
+
+    def zero(self):
+        return invoke(self.port, "zero", {})
+
+    def estop(self):
+        return invoke(self.port, "estop", {})
+
+    def clear(self):
+        return invoke(self.port, "clear", {})
+
+    def stop(self, run_id=""):
+        return invoke(self.port, "stop", {"runId": run_id})
+
+    def samples(self):
+        return call(self.port, "history").get("samples", [])
+
+    def set_current_limit(self, amps):
+        """Temporarily update board RAM phase current limit (does NOT write Flash). Returns previous limit in A."""
+        st, prm, _ = ensure_board(self.port)
+        prev_a = prm["motorLimitMa"] / 1000.0
+        call(self.port, "params", {
+            "motorLimitMa": int(round(amps * 1000)),
+            "connectionId": st["connectionId"],
+            "bootId": st["bootId"],
+            "expectedDigest": prm["digest"],
+            "persist": False,
+        })
+        return prev_a
+
+    def verify(self, target, current=10.0, speed=20.0, tol=None, timeout=15.0):
+        return invoke(self.port, "verify", {
+            "target": target, "current": current, "speed": speed, "tol": tol, "timeout": timeout
+        })
+
+    def calibrate(self, max_nm, current=10.0, speed=20.0, max_v=6.0, step_v=0.5, one_way=False, apply=True):
+        return invoke(self.port, "calibrate", {
+            "max_nm": max_nm, "current": current, "speed": speed,
+            "max_v": max_v, "step_v": step_v, "one_way": one_way, "no_apply": not apply
+        })
+
+    def identify(self, kind="motor", max_a=6.0, lock_v=2.5, slew=6.0, adopt=True):
+        return invoke(self.port, "identify", {
+            "kind": kind, "max_a": max_a, "lock_v": lock_v, "slew": slew, "no_adopt": not adopt
+        })
+
+    def openloop(self, motor_mode, amp, freq, duration, center=0.0, shape="sine",
+                 current_limit=10.0, speed_limit=120.0, brake_v=0.0, brake_nm=0.0, on_tick=None):
+        brake_mode = "lock_nm" if brake_nm > 0 else ("direct_v" if brake_v > 0 else "off")
+        step = {
+            "id": "s1", "name": f"openloop-{motor_mode}", "enabled": True,
+            "mode": "dual", "durationS": duration,
+            "motorMode": motor_mode, "motorShape": shape,
+            "motorStart": center, "motorEnd": center,
+            "motorAmp": amp, "motorFreqHz": freq, "motorDuty": 0.5,
+            "motorCurrentA": current_limit, "motorSpeedLimitRpm": speed_limit,
+            "brakeMode": brake_mode, "brakeShape": "const",
+            "brakeStart": brake_nm if brake_nm > 0 else brake_v,
+            "brakeEnd": brake_nm if brake_nm > 0 else brake_v,
+            "brakeAmp": 0.0, "brakeFreqHz": 0.5, "brakeDuty": 0.5,
+            "waitForOut1": brake_mode in ("direct_v", "lock_nm"),
+            "lockSpeedRpm": 20.0, "lockCurrentA": current_limit,
+            "lockTimeoutS": 15.0, "lockMinRpm": 0,
+        }
+        return self.run_steps([step], name=f"openloop-{motor_mode}", timeout_s=max(45, duration + 30), on_tick=on_tick)
+
+    def stall(self, peak, period, duration, shape="sine", lock_v=2.5,
+              current_limit=10.0, servo="auto", sensitivity="balanced", on_tick=None):
+        is_sine = shape == "sine"
+        step = {
+            "id": "s1", "name": f"stall-{shape}", "enabled": True,
+            "mode": "sine_stall" if is_sine else "stall", "durationS": duration,
+            "stallServo": servo, "sensitivity": sensitivity,
+            "stallLockV": lock_v, "stallMaxCurrentA": current_limit,
+            "stallShape": shape, "stallStartNm": 0.0, "stallEndNm": 0.0,
+            "stallAmpNm": peak, "stallFreqHz": 1.0 / period, "stallDuty": 0.5,
+            "sineStallPeakNm": peak, "sineStallPeriodS": period, "sineStallRampAps": 1.0,
+        }
+        return self.run_steps([step], name=f"stall-{shape}", timeout_s=max(60, duration + 35), on_tick=on_tick)
+
+    def run_steps(self, steps, name="custom-run", repeat_count=1, timeout_s=None, on_tick=None):
+        """Run any custom list of step dicts on the real bench with optional live on_tick(state) monitor."""
+        st, _, fkey = ensure_board(self.port)
+        total_s = sum(float(s.get("durationS", 5.0)) for s in steps) * max(1, repeat_count)
+        call(self.port, "run/start", {
+            "groups": [{
+                "id": "g1", "name": name, "enabled": True,
+                "repeatPolicy": "count" if repeat_count > 1 else "once",
+                "repeatCount": repeat_count, "repeatDurationS": max(60, total_s),
+                "steps": steps,
+            }],
+            "globalRepeatPolicy": "once", "globalRepeatCount": 1, "globalRepeatDurationS": max(60, total_s),
+            "previewOnly": False, "connectionId": st["connectionId"], "bootId": st["bootId"], "fixtureKey": fkey or None,
+        })
+        end = wait_idle(self.port, timeout_s=timeout_s or max(60, total_s + 40), on_tick=on_tick)
+        return {
+            "stopResult": end.get("stopResult"),
+            "lastError": end.get("lastError"),
+            "archivePath": end.get("archivePath"),
+            **summarize_history(self.port),
+        }
 
 
 def invoke(port, name, args):
@@ -117,6 +243,7 @@ def invoke(port, name, args):
         st = call(port, "state")
         bench = call(port, "bench")
         prm = call(port, "params")["params"] if st.get("connected") else None
+        latest = st.get("latest") or {}
         return {
             "port": port,
             "connected": st.get("connected"),
@@ -128,10 +255,14 @@ def invoke(port, name, args):
             "effectiveKt": (bench.get("transmission") or {}).get("effectiveKt"),
             "boardCurrentLimitA": prm["motorLimitMa"] / 1000.0 if prm else None,
             "brakeCurvePoints": len(prm.get("feedforward", [])) if prm else 0,
-            "fault": (st.get("latest") or {}).get("fault"),
-            "torqueNm": (st.get("latest") or {}).get("torque"),
-            "motorC": (st.get("latest") or {}).get("motorC"),
-            "mosC": (st.get("latest") or {}).get("mosC"),
+            "stage": latest.get("stage"),
+            "fault": latest.get("fault"),
+            "angleDeg": latest.get("angle"),
+            "torqueNm": latest.get("torque"),
+            "phaseA": latest.get("phaseA"),
+            "busV": latest.get("busV"),
+            "motorC": latest.get("motorC"),
+            "mosC": latest.get("mosC"),
         }
     if name == "packages":
         return call(port, "experiments")
@@ -218,53 +349,19 @@ def invoke(port, name, args):
             })
         return cand or {"error": "未生成有效辨识结果"}
     if name == "openloop":
-        st, _, fkey = ensure_board(port)
-        brake_v = args.get("brake_v", 0.0)
-        brake_nm = args.get("brake_nm", 0.0)
-        brake_mode = "lock_nm" if brake_nm > 0 else ("direct_v" if brake_v > 0 else "off")
-        step = {
-            "id": "s1", "name": f"openloop-{args['motor_mode']}", "enabled": True,
-            "mode": "dual", "durationS": args["duration"],
-            "motorMode": args["motor_mode"], "motorShape": args.get("shape", "sine"),
-            "motorStart": args.get("center", 0.0), "motorEnd": args.get("center", 0.0),
-            "motorAmp": args["amp"], "motorFreqHz": args["freq"], "motorDuty": 0.5,
-            "motorCurrentA": args.get("current_limit", 10.0),
-            "motorSpeedLimitRpm": args.get("speed_limit", 120.0),
-            "brakeMode": brake_mode, "brakeShape": "const",
-            "brakeStart": brake_nm if brake_nm > 0 else brake_v,
-            "brakeEnd": brake_nm if brake_nm > 0 else brake_v,
-            "brakeAmp": 0.0, "brakeFreqHz": 0.5, "brakeDuty": 0.5,
-            "waitForOut1": brake_mode in ("direct_v", "lock_nm"),
-            "lockSpeedRpm": 20.0, "lockCurrentA": args.get("current_limit", 10.0),
-            "lockTimeoutS": 15.0, "lockMinRpm": 0,
-        }
-        call(port, "run/start", {
-            "groups": [{"id": "g1", "name": "openloop", "enabled": True, "repeatPolicy": "once", "repeatCount": 1, "repeatDurationS": 60, "steps": [step]}],
-            "globalRepeatPolicy": "once", "globalRepeatCount": 1, "globalRepeatDurationS": 60,
-            "previewOnly": False, "connectionId": st["connectionId"], "bootId": st["bootId"], "fixtureKey": fkey or None,
-        })
-        end = wait_idle(port, timeout_s=max(45, args["duration"] + 30))
-        return {"stopResult": end.get("stopResult"), "lastError": end.get("lastError"), "archivePath": end.get("archivePath"), **summarize_history(port)}
+        return Bench(port).openloop(
+            args["motor_mode"], args["amp"], args["freq"], args["duration"],
+            center=args.get("center", 0.0), shape=args.get("shape", "sine"),
+            current_limit=args.get("current_limit", 10.0), speed_limit=args.get("speed_limit", 120.0),
+            brake_v=args.get("brake_v", 0.0), brake_nm=args.get("brake_nm", 0.0),
+        )
     if name == "stall":
-        st, _, fkey = ensure_board(port)
-        shape = args.get("shape", "sine")
-        is_sine = shape == "sine"
-        step = {
-            "id": "s1", "name": f"stall-{shape}", "enabled": True,
-            "mode": "sine_stall" if is_sine else "stall", "durationS": args["duration"],
-            "stallServo": args.get("servo", "auto"), "sensitivity": args.get("sensitivity", "balanced"),
-            "stallLockV": args.get("lock_v", 2.5), "stallMaxCurrentA": args.get("current_limit", 10.0),
-            "stallShape": shape, "stallStartNm": 0.0, "stallEndNm": 0.0,
-            "stallAmpNm": args["peak"], "stallFreqHz": 1.0 / args["period"], "stallDuty": 0.5,
-            "sineStallPeakNm": args["peak"], "sineStallPeriodS": args["period"], "sineStallRampAps": 1.0,
-        }
-        call(port, "run/start", {
-            "groups": [{"id": "g1", "name": "stall", "enabled": True, "repeatPolicy": "once", "repeatCount": 1, "repeatDurationS": 60, "steps": [step]}],
-            "globalRepeatPolicy": "once", "globalRepeatCount": 1, "globalRepeatDurationS": 60,
-            "previewOnly": False, "connectionId": st["connectionId"], "bootId": st["bootId"], "fixtureKey": fkey or None,
-        })
-        end = wait_idle(port, timeout_s=max(60, args["duration"] + 35))
-        return {"stopResult": end.get("stopResult"), "lastError": end.get("lastError"), "archivePath": end.get("archivePath"), **summarize_history(port)}
+        return Bench(port).stall(
+            args["peak"], args["period"], args["duration"],
+            shape=args.get("shape", "sine"), lock_v=args.get("lock_v", 2.5),
+            current_limit=args.get("current_limit", 10.0),
+            servo=args.get("servo", "auto"), sensitivity=args.get("sensitivity", "balanced"),
+        )
     if name == "analyze":
         result = call(port, "experiments/analyze", {k: args[k] for k in ("csv", "peak", "period", "name")})
         return {k: result[k] for k in ("folder", "metrics")}

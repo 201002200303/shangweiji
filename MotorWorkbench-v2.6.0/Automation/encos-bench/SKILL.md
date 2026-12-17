@@ -1,62 +1,103 @@
 ---
 name: encos-bench
-description: 一行命令直接操控本地 MotorWorkbench 测功台架（自动找端口、自动带设备标识、零废话直跑实机标定/验证/开环/堵转/标准试验包）。
+description: 用极简 Python SDK（Bench）直接操控本地运行中的 MotorWorkbench 测功台架：自动找端口、零样板代码直跑实机标定/开环/堵转/刚度与自定义传感器同步实验，实时示波、硬件急停与 5 ms 自动归档全由桌面端托管。
 ---
 
-# ENCOS 测功台架极简操作指南（拿起来就用）
+# ENCOS 测功台架工具卡（第一性原理 · Python 直调）
 
-## 四条铁律（必看）
-1. **直接干活，别绕弯**：`python Automation/mwb.py <命令>` 会**自动发现本机端口并自动填好 `connectionId / bootId / fixtureKey`**，不用问端口、不用手动拼 JSON！
-2. **绝不擅自跑虚拟演练**：用户让你测实机、标定或验证时，**直接跑下面的一行命令**；只有用户明确说“离线演练/仿真”时才用 `simulate`。
-3. **绝不擅自打包成试验包**：平时做实验就是**直接按顺序串联几条一行命令**跑完看数据即可；**只有用户明确说“把这个固化/做成标准试验包”时**，才去建 `Experiments/<id>/`！
-4. **不乱加限制**：安全限流以台架当前配置为准，不要自己多加隐藏限制或写死滑移中止；每次运行日志均已自动保存到返回的 `archivePath`。
+> **核心定位**：MotorWorkbench 桌面端负责占串口、5 ms 通信、实时示波、硬件急停和自动存盘；**你直接写短 Python 调 `Bench` 完成实验与分析**，比走 MCP 快、比自己重写串口协议安全十倍。
 
-## 典型实验流程怎么组合（照着串起来跑就行）
-- **常规标定 + 测正弦堵转**：`info` → `zero` → `verify 5`（不准才跑 `calibrate 8`）→ `stall 6 7 14 --shape sine --lock-v 2.5`
-- **开环正弦测试**：`info` → `openloop current 5 0.5 6 --brake-v 0.9`（或 `openloop position 90 0.5 6 --speed-limit 120`）
-- **跑现成标准试验**（刚度 / 背隙 / 热平衡 / 扫点）：`packages` 找到对应 `id` → 直接 `start plan.json`
+## 四条硬规矩
+1. **直接写 Python 调 `Bench()`**：自动发现本机端口与设备标识，不要问端口、不要手写串口协议。
+2. **绝不擅自虚拟演练**：用户让你测实机/标定就直接跑实机；只有明确说“仿真/演练”时才用虚拟板。
+3. **绝不擅自打包成试验包**：平时跑完脚本、算好数据、画好图就结束；只有用户明确说“做成软件里的固定试验包”时才写 `Experiments/<id>/manifest.json`。
+4. **安全与日志**：板卡保护以桌面端为准（如需临时调高限流用 `set_current_limit`，跑完在 `finally` 恢复原值，不写 Flash）；每次运行全量 5 ms 日志自动保存在 `res["archivePath"]`（`%LocalAppData%\MotorWorkbench\Runs\`）。
 
 ---
 
-## 常用一行命令（复制即跑）
+## 一、核心原语一览（`from Automation.mwb import Bench`）
 
-```powershell
-# 1. 一眼看状态（端口、连接串口、有效 Kt、板卡限流、温度）
-python Automation/mwb.py info
+| 调用 | 作用 |
+| --- | --- |
+| `b = Bench()` | 自动连上运行中的 MotorWorkbench（如未连串口则 `b.connect("COM13")`） |
+| `b.info()` | 1 次拿到串口、固件、当前角度/扭矩/温度、装夹 `Kt`、板卡限流 |
+| `b.zero()` | 空载静止归零 DYN-200 |
+| `b.verify(target, current=10, speed=20)` | 稳态验证（不准再调 `b.calibrate(max_nm)` 自动扫点并载入） |
+| `b.identify("motor" \| "dynamic", max_a=6, lock_v=2.5)` | 双向阶梯辨识电机 `Kt` 或轴系刚度 |
+| `b.openloop(mode, amp, freq, duration, brake_v=0, ...)` | 开环正弦/三角/方波（`current`/`position`/`speed`，`brake_v=0` 即关制动） |
+| `b.stall(peak, period, duration, shape="sine", lock_v=2.5)` | 电流主导自适应堵转 / 正弦堵转 |
+| `b.run_steps(steps, repeat_count=1, on_tick=fn)` | 跑任意多段自定义序列，并可挂 `on_tick(state)` 做实时监控/保护/同步读外部串口 |
+| `prev = b.set_current_limit(50)` | 临时调整板卡 RAM 限流（不写 Flash，结束调回 `prev`） |
+| `b.samples()` / `b.estop()` / `b.clear()` | 拉取全量 5 ms 采样点 / 硬件锁存急停 / 清故障 |
 
-# 2. 如果未连接，直连串口（例如 COM13）
-python Automation/mwb.py connect COM13
+---
 
-# 3. 空载归零
-python Automation/mwb.py zero
+## 二、3 个可直接改写的 Python 示例模板
 
-# 4. 稳态验证（例如验证 5 N·m，默认 10 A / 20 rpm）
-python Automation/mwb.py verify 5 --current 10 --speed 20
+### 示例 1：常规标定 + 正弦堵转（5 行跑完）
+```python
+from Automation.mwb import Bench
 
-# 5. 自动扫点标定制动器并自动载入台架（例如扫到 8 N·m）
-python Automation/mwb.py calibrate 8 --current 10 --speed 20
-
-# 6. 双向辨识电机 Kt 或动态刚度（自动采纳）
-python Automation/mwb.py identify motor --max-a 6 --lock-v 2.5
-python Automation/mwb.py identify dynamic --max-a 6 --lock-v 2.5
-
-# 7. 开环波形（支持 current / position / speed；--brake-v 固定电压，--brake-nm 自动定压，都不传即关制动）
-python Automation/mwb.py openloop current 5 0.5 6 --brake-v 0.9
-python Automation/mwb.py openloop position 90 0.5 6 --speed-limit 120
-
-# 8. 堵转 / 正弦堵转（电流主导自适应，默认 auto）
-python Automation/mwb.py stall 6 7 14 --shape sine --lock-v 2.5 --current-limit 10
-python Automation/mwb.py stall 6 10 12 --shape triangle --lock-v 2.5 --current-limit 10
-
-# 9. 急停与清故障
-python Automation/mwb.py estop
-python Automation/mwb.py clear
+b = Bench()
+print(b.info())
+b.zero()
+v = b.verify(5.0, current=10, speed=20)
+if not v["passed"]:
+    b.calibrate(8.0, current=10, speed=20)
+res = b.stall(peak=6.0, period=7.0, duration=14.0, shape="sine", lock_v=2.5, current_limit=10)
+print(res)  # 含 torqueRmsErrNm 与自动保存目录 archivePath
 ```
 
----
+### 示例 2：先调制动电压 + 开环正弦电流（或纯开环位置/速度）
+```python
+from Automation.mwb import Bench
 
-## 标准试验包与扩展（按需使用）
-- 查看已装试验包：`python Automation/mwb.py packages`
-- 运行标准试验包：按包内 `parameters` 写好 `plan.json` 后 `python Automation/mwb.py start plan.json`（仅在用户要求仿真时才用 `simulate`）。
-- 自动归档日志位置：命令返回的 `archivePath`（位于 `%LocalAppData%\MotorWorkbench\Runs\`，内含 `manifest.json`、`events.jsonl`、`result.json` 与 CSV）。
-- 固化新实验为即插即用包：在 `%LocalAppData%\MotorWorkbench\Experiments\<唯一id>\` 下放置 `manifest.json`（`schema: 1`）与 `analyze.py`，在软件「标准试验库」点「刷新试验包目录」即刻上架。
+b = Bench()
+# 固定制动电压 0.9 V（自动等电压稳住）+ 正弦电流 ±7 A / 0.25 Hz / 8 s
+print(b.openloop("current", amp=7.0, freq=0.25, duration=8.0, brake_v=0.9, current_limit=10))
+# 纯开环位置正弦 ±90° / 0.5 Hz / 显式 120 rpm 期望速度（制动关闭）
+print(b.openloop("position", amp=90.0, freq=0.5, duration=6.0, speed_limit=120, current_limit=10))
+```
+
+### 示例 3（高级模板）：无扭矩传感器直连锁止刚度测试（1 圈预载 + 2 圈正式 + 10° 偏角保护 + 临时调高限流）
+> 适用于 A7216 / A10825 等锁盘直连工况：无 DYN-200 扭矩传感器时，按力矩常数或手册实测电流-扭矩曲线分段插值折算扭矩；CAN 角度已折算至输出侧，无需再除减速比；桌面示波器全程实时可见。
+
+```python
+from Automation.mwb import Bench
+
+b = Bench()
+info = b.info()
+assert info["connected"] and info["fault"] == "None", info
+origin_deg = info["angleDeg"]  # 加载前位置作为零点
+
+# 参数：以 A10825 ±100 N·m（Kt=2.0 → ±50 A），120 s/圈，1 圈预载 + 2 圈正式为例
+kt = 2.0
+peak_a = 50.0
+period_s = 120.0
+max_deg = 10.0  # 任一时刻偏角超 10° 立即急停
+
+def guard(st):
+    ang = (st.get("latest") or {}).get("angle")
+    if ang is not None and abs(ang - origin_deg) >= max_deg:
+        b.estop()
+        raise RuntimeError(f"偏角超 {max_deg}°（当前 {ang - origin_deg:.2f}°），已触发急停")
+
+prev_lim = b.set_current_limit(max(peak_a, info["boardCurrentLimitA"] or 30.0))
+try:
+    tri = {
+        "id": "tri", "name": "锁止刚度三角波", "enabled": True,
+        "mode": "dual", "durationS": period_s,
+        "motorMode": "current", "motorShape": "triangle",
+        "motorStart": 0.0, "motorEnd": 0.0, "motorAmp": peak_a,
+        "motorFreqHz": 1.0 / period_s, "motorDuty": 0.5, "motorCurrentA": peak_a,
+        "brakeMode": "off", "brakeShape": "const", "brakeStart": 0.0, "brakeEnd": 0.0,
+    }
+    res = b.run_steps([tri], name="直连锁止刚度", repeat_count=3, on_tick=guard)
+    samples = b.samples()  # 全量 5 ms 采样点：[t, angle, phaseA, motorC, ...]
+    print("停机确认:", res["stopResult"], "采样数:", len(samples), "自动归档:", res["archivePath"])
+    # 后续直接用 Python 按周期切分（第 1 圈预载，第 2/3 圈正式），
+    # 用手册堵转电流-扭矩曲线分段线性插值算扭矩，拟合正反向刚度（N·m/arcmin）、重复性（≤5%）并画 1:1 滞回图；
+    # 报告中如实说明：无独立扭矩传感器/法兰角时为输入侧表观刚度，未扣除锁盘柔度。
+finally:
+    b.set_current_limit(prev_lim)  # 恢复板卡原 RAM 限流，不写 Flash
+```

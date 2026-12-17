@@ -1,23 +1,21 @@
-# MotorWorkbench v3.0.0 · Agent 从这里开始（拿起来就用）
+# MotorWorkbench v3.0.0 · Agent 从这里开始
 
-- **看这一页就够**：[台架极简 Skill](Automation/encos-bench/SKILL.md)
-- **发给外部 Agent 的提示词**：[通用启动提示词](Automation/AGENT_PROMPT.md)
-- **一行命令工具**：[Automation/mwb.py](Automation/mwb.py)（自动发现端口、自动带设备标识，无需传 `--port`）
+- **1 页纸工具卡（含 3 个直接可改的 Python 模板）**：[Automation/encos-bench/SKILL.md](Automation/encos-bench/SKILL.md)
+- **发给外部 Agent 的启动提示词**：[Automation/AGENT_PROMPT.md](Automation/AGENT_PROMPT.md)
+- **Python SDK / CLI**：[Automation/mwb.py](Automation/mwb.py)（自动找端口、自动带设备标识）
 
-## 最快上手（2 步直跑实机，不要绕去跑虚拟演练）
+## 第一性原理用法：直接写几行 Python 调 `Bench`
 
-```powershell
-# 第 1 步：看一眼台架状态（自动找端口）
-python Automation/mwb.py info
+```python
+from Automation.mwb import Bench
 
-# 第 2 步：直接干活（按需选一条）
-python Automation/mwb.py zero
-python Automation/mwb.py verify 5 --current 10 --speed 20
-python Automation/mwb.py calibrate 8 --current 10 --speed 20
-python Automation/mwb.py openloop current 5 0.5 6 --brake-v 0.9
-python Automation/mwb.py stall 6 7 14 --shape sine --lock-v 2.5 --current-limit 10
+b = Bench()                                                    # 自动连上桌面端
+print(b.info())                                                # 1 步看状态、Kt 与限流
+b.zero()                                                       # 归零
+res = b.stall(peak=6, period=7, duration=14, lock_v=2.5)       # 直接跑实机
+print(res["stopResult"], res["torqueRmsErrNm"], res["archivePath"])
 ```
 
-- 每次运行自动保存日志至 `%LocalAppData%\MotorWorkbench\Runs\`（命令输出中的 `archivePath`）。
-- 需要 MCP 时命令为 `python Automation/mwb.py mcp`（同样自动找端口，也可加 `--port <端口>`）。
-- 需要把新实验固化为即插即用标准包时，放入 `%LocalAppData%\MotorWorkbench\Experiments\<id>\` 后点「刷新试验包目录」。
+- 桌面端自动负责 5 ms 通信、实时示波、硬件急停与自动归档（`%LocalAppData%\MotorWorkbench\Runs\`）。
+- 平时直接写短 Python 跑完分析画图即可，**不要擅自跑虚拟演练，也不要擅自打包成试验包**。
+- 命令行一行模式同样可用：`python Automation/mwb.py info | zero | verify | calibrate | openloop | stall | estop`。

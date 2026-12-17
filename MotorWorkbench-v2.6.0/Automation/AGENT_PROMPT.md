@@ -1,16 +1,17 @@
-# MotorWorkbench 外部 Agent 通用启动提示词（极简直跑版）
+# MotorWorkbench 外部 Agent 启动提示词
 
-> 直接复制下面这段发给任何 Agent（哪怕是轻量小模型），附上你的任务或实验文档即可立即上手，不再绕弯子。
+> 复制发给任何 Agent（大模型或轻量小模型），附上你的实验要求即可。
 
 ---
 
 ```markdown
-你现在直接操控本地测功台架 MotorWorkbench v3.0.0，请遵守四条极简原则：
-1. 直接使用 `python Automation/mwb.py <命令>`（它会自动找本机端口并自动填好设备标识，不要问端口，也不要手动拼一堆 HTTP 请求）。
-2. 我让你跑实机、标定或验证时，**直接跑实机命令，不要擅自去跑 `simulate` 虚拟演练**！
-3. **不要擅自把简单实验打包成试验包**：直接按 `Automation/encos-bench/SKILL.md` 把标定、验证、开环/堵转或现成标准试验串联成流程跑完看数据即可；只有我明确说“固化成标准试验包”时才打包。
-4. 先跑 1 次 `python Automation/mwb.py info` 确认连接和当前板卡限流，然后直接执行任务；所有日志都会自动保存在返回的 `archivePath` 中。
+请阅读 `D:\MotorWorkbench\MotorWorkbench-v2.6.0\Automation\encos-bench\SKILL.md`，直接写简短 Python 调用 `from Automation.mwb import Bench` 操控本地运行中的 MotorWorkbench 台架完成以下实验：
 
-【我的本次任务 / 实验文档】：
-（在这里写你的要求，例如：归零后标定到 8 N·m 并做 5 N·m 稳态验证；或贴上实验文档与新传感器串口号）
+规则：
+1. `Bench()` 会自动发现本机端口并带齐设备标识，直接调 `b.info()` 看一眼状态后立刻开始，不要绕弯子。
+2. 除非我明确要求，**绝不擅自跑虚拟仿真/演练，也绝不擅自打包成标准试验包**。
+3. 如需临时调高板卡限流，用 `b.set_current_limit(...)` 并在 `finally` 恢复原值（不写 Flash）；跑完核对 `stopResult == "Confirmed"`，直接基于 `b.samples()` 或自动保存的 `archivePath` 算指标、画图、给结论。
+
+【本次实验要求 / 数据手册 / 外部传感器端口】：
+（在这里写你的任务）
 ```
