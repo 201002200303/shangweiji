@@ -86,7 +86,7 @@ export function advice(s:TrialStep,kt?:number|null,txMode?:string,totalRatio?:nu
       if(peak<s.brakeStart)notes.push('估计峰值 '+num(peak,2)+' N·m < '+s.brakeStart+' N·m，可能无法起转');
     }
     if(s.motorMode==='rest'&&s.brakeMode!=='off')notes.push('休眠段不执行制动曲线');
-    if(s.motorMode==='speed'&&s.motorStart===0)notes.push('零速帧由固件改发零电流');
+    if(s.motorMode==='speed'&&s.motorStart===0&&s.motorCurrentA===0)notes.push('零速且限流 0 A 时电机自由释放');
     if(s.brakeMode==='closed_nm'&&['sine','triangle'].includes(s.brakeShape)&&s.brakeStart<Math.abs(s.brakeAmp))notes.push('制动负半波按 0 执行');
   }
   return {notes,prepare,run,match};

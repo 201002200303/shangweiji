@@ -834,6 +834,30 @@ namespace MotorWorkbench
             }
         }
 
+        internal void UpdateArchivePath(string oldPath, string newPath)
+        {
+            lock (gate)
+            {
+                if (trial != null && !string.IsNullOrEmpty(trial.Folder) &&
+                    string.Equals(trial.Folder.TrimEnd('\\', '/'), (oldPath ?? "").TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (string.IsNullOrEmpty(newPath))
+                    {
+                        trial.Folder = "";
+                        trial.Report = "";
+                    }
+                    else
+                    {
+                        string prev = trial.Folder.TrimEnd('\\', '/');
+                        string next = newPath.TrimEnd('\\', '/');
+                        trial.Folder = next;
+                        if (!string.IsNullOrEmpty(trial.Report) && trial.Report.StartsWith(prev, StringComparison.OrdinalIgnoreCase))
+                            trial.Report = next + trial.Report.Substring(prev.Length);
+                    }
+                }
+            }
+        }
+
         public object HandleRunStop() { return Stop(Activity.Trial, "试验已停止"); }
 
         // Freeze a virtual plant at launch. Loading a local plan never issues a board command.

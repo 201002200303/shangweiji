@@ -41,8 +41,10 @@ export function BrakeCalibration({
 
   const m=bench.jointModule;
   const t=bench.transmission;
-  const ratedOutput=t.mode==='series_gearbox' ? t.effectiveRatedTorqueNm : (m.catalog?.rotationNm ?? m.ratedTorqueNm);
-  const kt=t.effectiveKt ?? (t.mode==='direct' ? (m.measuredKtNmPerA ?? m.ktNmPerA) : null);
+  const suggestedRated=typeof bench.suggested?.rated==='number' && Number.isFinite(bench.suggested.rated) ? bench.suggested.rated : null;
+  const ratedOutput=t.mode==='series_gearbox' ? suggestedRated : (m.catalog?.rotationNm ?? m.ratedTorqueNm);
+  const scanKt=data.fit?.ktNmPerA && !data.fit.virtual ? data.fit.ktNmPerA : null;
+  const kt=t.effectiveKt ?? scanKt ?? (t.mode==='direct' ? (m.measuredKtNmPerA ?? m.ktNmPerA) : null);
   const recTorque=ratedOutput ? Math.max(1, Math.round(ratedOutput * 0.6 * 10) / 10) : 5;
   const recCurrent=kt && kt > 0 ? Math.max(2, Math.min(Math.round((recTorque / kt) * 1.5 * 10) / 10, (params?.motorLimitMa ?? 30000) / 1000)) : (m.ratedCurrentA ?? 10);
   const recSpeed=20;

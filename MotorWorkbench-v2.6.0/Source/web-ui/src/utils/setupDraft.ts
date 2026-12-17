@@ -13,6 +13,7 @@ export interface SetupDraft {
   newBrakeRatedNm: number | null;
   pendingBrake?: BrakeProfile | null;
   previousContext?: Bench['context'] | null;
+  previousPresetName?: string;
   context: Bench['context'];
   name: string;
   note: string;

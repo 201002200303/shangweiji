@@ -47,10 +47,10 @@ export function TopNav(p:Props) {
   useEffect(()=>show(undefined),[p.tab,p.wizard,s.connectionId]);
   const current = s.connected ? s.transport==='h723-virtual'?'h723-virtual':s.port : p.target;
   const topic = p.wizard?'calibration':p.tab==='device'?p.deviceTab:p.tab;
+  const faultText = (s.latest?.fault || '').trim();
   const hasFault = s.connected && (
-    (!!s.latest?.fault && s.latest.fault !== 'None' && s.latest.fault !== '无故障' && s.latest.fault !== '0') ||
-    /故障|急停|ESTOP|FAULT/i.test(s.status || '') ||
-    /故障|急停|ESTOP|FAULT/i.test(s.motionBlock || '')
+    (!!faultText && faultText !== 'None' && faultText !== '无故障' && faultText !== '0') ||
+    s.latest?.stage === 'FaultLatched'
   );
   return <header className="workbench-toolbar" ref={header}>
     <div className="nav-track">

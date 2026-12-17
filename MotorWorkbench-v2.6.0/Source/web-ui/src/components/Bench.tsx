@@ -29,6 +29,7 @@ export type FixtureStepResult = {
   brakeProfile: BrakeProfile | null;
   isUnknownProduct: boolean;
   previousContext: Context | null;
+  previousPresetName?: string;
 };
 
 export function FixtureForm({session,bench,product,fresh,next}:{
@@ -36,6 +37,7 @@ export function FixtureForm({session,bench,product,fresh,next}:{
 }) {
   const cached = useRef(loadSetupDraft()).current;
   const previousContext = useRef<Context>(cached?.previousContext ?? bench.context).current;
+  const previousPresetName = useRef<string>(cached?.previousPresetName ?? session.preset?.name ?? '').current;
   const brakeList = useMemo(() => listBrakeProfiles(), []);
 
   const [brakeChoice, setBrakeChoice] = useState<BrakeChoice>(() => cached?.brakeChoice ?? 'library');
@@ -78,6 +80,7 @@ export function FixtureForm({session,bench,product,fresh,next}:{
       newBrakeRatedNm,
       pendingBrake,
       previousContext,
+      previousPresetName,
       context: d,
       name: cached?.name || '',
       note: cached?.note || ''
@@ -142,7 +145,7 @@ export function FixtureForm({session,bench,product,fresh,next}:{
       const finalCtx: Context = { ...d, brakeName, brakeRatedNm };
       await resolve({context:finalCtx,save:true,newFixture:fresh});
       await session.refresh();
-      next({ brakeChoice, brakeProfile: chosenProfile, isUnknownProduct: custom, previousContext });
+      next({ brakeChoice, brakeProfile: chosenProfile, isUnknownProduct: custom, previousContext, previousPresetName });
     } catch(e:any){error(e.message)} finally {wait(false)}
   }
 

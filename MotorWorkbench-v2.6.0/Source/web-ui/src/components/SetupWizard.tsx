@@ -32,7 +32,8 @@ export function SetupWizard({session,bench,mode,dark,exit}:Props) {
       brakeChoice: d?.brakeChoice ?? 'library',
       brakeProfile: bp,
       isUnknownProduct: d?.custom ?? (bench.context.moduleId==='custom'),
-      previousContext: d?.previousContext ?? bench.context
+      previousContext: d?.previousContext ?? bench.context,
+      previousPresetName: d?.previousPresetName ?? session.preset?.name ?? ''
     };
   });
 
@@ -45,22 +46,27 @@ export function SetupWizard({session,bench,mode,dark,exit}:Props) {
   },[step]);
 
   async function abandonDraft() {
+    if (session.busy) {
+      session.notify('台架活动进行中，请先停止后再放弃草稿', true);
+      return;
+    }
     setRollingBack(true);
     try {
       const prev = fixtureStep.previousContext;
-      clearSetupDraft();
-      // Roll back backend bench_context.json to the exact pre-wizard fixture (zero dirty state!)
-      if (prev) {
+      const prevPreset = fixtureStep.previousPresetName;
+      if (prevPreset && session.presets.some(p => p.name === prevPreset)) {
+        await api.applyPreset(prevPreset);
+        await session.refresh();
+      } else if (prev) {
         await resolve({ context: prev, save: true });
         await session.refresh();
       }
+      clearSetupDraft();
       setExitPrompt(false);
       exit();
       session.notify('已放弃草稿并恢复原装夹');
     } catch (e: any) {
-      session.notify('恢复原装夹失败：' + e.message, true);
-      setExitPrompt(false);
-      exit();
+      session.notify('恢复原装夹失败（草稿已保留）：' + e.message, true);
     } finally {
       setRollingBack(false);
     }
@@ -106,12 +112,15 @@ function CalibrationSteps({session,bench,dark,step,go,exit,fixtureStep}:Omit<Pro
   const needNewBrake=fixtureStep.brakeChoice==='new';
   const needMotorCal=fixtureStep.isUnknownProduct && !motorReady && !bench.transmission.effectiveKt;
 
-  // Single source of truth for the brake curve: Brake Library profile or fresh scan
+  // Single source of truth for the brake curve: fresh scan -> maintenance active preset -> Brake Library profile -> default board curve
   const scanActive = !!state.scanId && !!(state.scanCurve?.length);
+  const preserveLocalPreset = !scanActive && fixtureStep.brakeChoice === 'library' && !!session.preset?.feedforward?.length &&
+    (!fixtureStep.brakeProfile?.feedforward?.length || fixtureStep.brakeProfile.isDefault);
   const brakeCurve = (() => {
     if (fixtureStep.brakeChoice === 'none') return [];
     if (scanActive) return state.scanCurve!;
     if (fixtureStep.brakeChoice === 'new') return [];
+    if (preserveLocalPreset) return session.preset!.feedforward;
     const bp = fixtureStep.brakeProfile;
     if (bp?.feedforward?.length) return bp.feedforward;
     if (bp?.isDefault && params?.feedforward?.length) return params.feedforward;
@@ -122,11 +131,13 @@ function CalibrationSteps({session,bench,dark,step,go,exit,fixtureStep}:Omit<Pro
     ? '无制动器（仅开环）'
     : scanActive
       ? '本次自动扫点'
-      : fixtureStep.brakeProfile?.feedforward?.length
-        ? `制动器库 · ${fixtureStep.brakeProfile.name}`
-        : fixtureStep.brakeProfile?.isDefault && params?.feedforward?.length
-          ? `默认制动器（复用台架 ${params.feedforward.length} 点）`
-          : '待扫点标定';
+      : preserveLocalPreset
+        ? `当前方案 · ${session.preset!.name}`
+        : fixtureStep.brakeProfile?.feedforward?.length
+          ? `制动器库 · ${fixtureStep.brakeProfile.name}`
+          : fixtureStep.brakeProfile?.isDefault && params?.feedforward?.length
+            ? `默认制动器（复用台架 ${params.feedforward.length} 点）`
+            : '待扫点标定';
 
   const [kind,select]=useState<'brake'|'motor'>(()=>(needNewBrake ? 'brake' : needMotorCal ? 'motor' : 'brake'));
   const [pending,wait]=useState(false);
@@ -166,9 +177,11 @@ function CalibrationSteps({session,bench,dark,step,go,exit,fixtureStep}:Omit<Pro
         ? 'empty'
         : scanActive
           ? 'scan'
-          : brakeCurve.length
-            ? (params && ffKey(params.feedforward)===ffKey(brakeCurve) ? 'board' : 'local')
-            : 'empty';
+          : preserveLocalPreset && local
+            ? 'local'
+            : brakeCurve.length
+              ? (params && ffKey(params.feedforward)===ffKey(brakeCurve) ? 'board' : 'library')
+              : 'empty';
       const result=await api.savePreset({
         name:name.trim(),note,source:saveSource,sourceName:saveSource==='local'?local?.name:undefined,
         scanId:saveSource==='scan'?state.scanId:undefined,

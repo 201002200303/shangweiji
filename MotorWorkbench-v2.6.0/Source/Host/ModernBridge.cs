@@ -251,6 +251,8 @@ namespace MotorWorkbench
                             result = new { ok = true, cancelled = true, rootDir = ArchiveSettings.ResolveRoot(), defaultRoot = ArchiveSettings.DefaultRoot(), lastExportDir = cfg.lastExportDir ?? "" };
                         else
                         {
+                            if (!ArchiveSettings.CanWriteDirectory(picked))
+                                throw new UnauthorizedAccessException("所选目录无写入权限：" + picked);
                             cfg.rootDir = picked;
                             cfg.Save();
                             result = new { ok = true, cancelled = false, rootDir = ArchiveSettings.ResolveRoot(), defaultRoot = ArchiveSettings.DefaultRoot(), lastExportDir = cfg.lastExportDir ?? "" };
@@ -259,6 +261,8 @@ namespace MotorWorkbench
                     else
                     {
                         string nextDir = ModernRequest.Str(body, "rootDir", "").Trim();
+                        if (!string.IsNullOrEmpty(nextDir) && !ArchiveSettings.CanWriteDirectory(nextDir))
+                            throw new UnauthorizedAccessException("目标目录无写入权限：" + nextDir);
                         cfg.rootDir = nextDir;
                         cfg.Save();
                         result = new { ok = true, cancelled = false, rootDir = ArchiveSettings.ResolveRoot(), defaultRoot = ArchiveSettings.DefaultRoot(), lastExportDir = cfg.lastExportDir ?? "" };
@@ -291,6 +295,7 @@ namespace MotorWorkbench
                     string src = ModernRequest.Str(body, "path", "").Trim();
                     string newName = ModernRequest.Str(body, "name", "").Trim();
                     string renamed = ArchiveSettings.RenameRunFolder(src, newName);
+                    workbench.UpdateArchivePath(src, renamed);
                     result = new { ok = true, path = renamed };
                 }
                 else if (path == "/api/archive/discard" && ctx.Request.HttpMethod == "POST")
@@ -298,6 +303,7 @@ namespace MotorWorkbench
                     var body = ReadBody(ctx);
                     string src = ModernRequest.Str(body, "path", "").Trim();
                     ArchiveSettings.DiscardRunFolder(src);
+                    workbench.UpdateArchivePath(src, "");
                     result = new { ok = true };
                 }
                 else

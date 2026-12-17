@@ -1,4 +1,5 @@
 import {ChevronDown, Layers3} from 'lucide-react';
+import {api} from '../api';
 import {describeCurve, ffKey, presetPatch} from '../utils/bench';
 import {label, resolve} from './Bench';
 import {num} from '../utils/engineering';
@@ -35,12 +36,22 @@ export function SchemePopover({session, wizard, select, open, show}:Props) {
       {draft && <div className="rounded-lg p-2.5 space-y-2 hairline" style={{background:'var(--elevated)'}}>
         <div className="mw-row text-xs">
           <strong>未完成装夹（配置中 · 第 {draft.step} 步）</strong>
-          <button className="text-xs underline" style={{color:'var(--muted)'}} onClick={async()=>{
-            const prev=draft.previousContext;
-            clearSetupDraft();
-            show(false);
-            if(prev){try{await resolve({context:prev,save:true});await session.refresh()}catch{}}
-            session.notify('已放弃草稿并恢复原装夹');
+          <button className="text-xs underline" disabled={session.busy} style={{color:'var(--muted)'}} onClick={async()=>{
+            if(session.busy)return;
+            try{
+              if(draft.previousPresetName && session.presets.some(p=>p.name===draft.previousPresetName)){
+                await api.applyPreset(draft.previousPresetName);
+                await session.refresh();
+              } else if(draft.previousContext){
+                await resolve({context:draft.previousContext,save:true});
+                await session.refresh();
+              }
+              clearSetupDraft();
+              show(false);
+              session.notify('已放弃草稿并恢复原装夹');
+            }catch(e:any){
+              session.notify('恢复原装夹失败（草稿已保留）：'+e.message,true);
+            }
           }}>放弃</button>
         </div>
         <button className="studio-btn-primary w-full py-1.5 text-xs" disabled={session.busy||!session.bench}

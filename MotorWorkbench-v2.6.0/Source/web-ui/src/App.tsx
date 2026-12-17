@@ -396,7 +396,7 @@ export default function App() {
         {benchError} <button className="underline" onClick={()=>refreshPresets().catch(()=>{})}>重新载入装夹</button>
       </p>}
       <SessionAlerts state={state} streamBroken={streamBroken} inputNotice={inputNotice} setInputNotice={setInputNotice}/>
-      <RunArchiveBar state={state} sampleCount={samples.length} notify={showToast}
+      <RunArchiveBar state={state} sampleCount={state.historyCount || samples.length} notify={showToast}
         onPathChanged={(nextPath)=>setState(prev=>({...prev, archivePath: nextPath}))}/>
       <StreamInterrupted.Provider value={streamBroken}>
         <main className="flex-1 min-h-0 overflow-hidden">

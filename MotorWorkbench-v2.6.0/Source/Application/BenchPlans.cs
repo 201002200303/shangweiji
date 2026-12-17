@@ -108,6 +108,10 @@ namespace MotorWorkbench
                     preset.Feedforward=running.Feedforward;
                     preset.CalibrationSource="板卡运行表";
                     break;
+                case "library":
+                    preset.Feedforward=Request.ParseFeedforward(req.ContainsKey("feedforward")?req["feedforward"]:null)??new FeedforwardPoint[0];
+                    preset.CalibrationSource=preset.Feedforward.Length>0?"制动器库":"未标定";
+                    break;
                 case "legacy":
                     preset.Feedforward=Request.ParseFeedforward(req.ContainsKey("feedforward")?req["feedforward"]:null)??new FeedforwardPoint[0];
                     break;

@@ -227,6 +227,7 @@ class Bench:
         previous_token = self._token
         caps = self._capabilities()
         if previous_token and previous_token != self._token:
+            self._token = previous_token
             raise RuntimeError("托管会话已变更或撤销，请先用 info() 重新核对")
         st = self.state()
         if not st.get("connected"):
@@ -270,6 +271,15 @@ class Bench:
         try:
             result = self.stop()
             if result.get("stopConfirmed") or result.get("stopResult") == "Confirmed":
+                return
+        except BaseException:
+            pass
+        try:
+            st = self.status()
+            active = st.get("running") or st.get("calibrating")
+            if not active:
+                return
+            if self._run_id and st.get("runId") and st.get("runId") != self._run_id:
                 return
         except BaseException:
             pass
@@ -323,14 +333,25 @@ class Bench:
             state = {}
         if state.get("archivePath") or state.get("running") or state.get("runId") or state.get("historyCount"):
             return state
-        root = os.environ.get("MWB_TEST_DATA")
-        if not root and os.environ.get("LOCALAPPDATA"):
-            root = Path(os.environ["LOCALAPPDATA"]) / "MotorWorkbench"
-        if root:
-            latest = max((Path(root) / "Runs").glob("*/measurement.csv"),
-                         key=lambda p: p.stat().st_mtime_ns, default=None)
-            if latest:
-                return {"archivePath": str(latest.parent)}
+        roots = []
+        try:
+            cfg = self.api("archive/config", timeout=5)
+            if cfg.get("rootDir"):
+                roots.append(Path(cfg["rootDir"]))
+        except Exception:
+            pass
+        for env_key in ("MWB_DATA_ROOT", "MWB_TEST_DATA"):
+            val = os.environ.get(env_key)
+            if val:
+                roots.append(Path(val) / "Runs")
+                roots.append(Path(val))
+        if os.environ.get("LOCALAPPDATA"):
+            roots.append(Path(os.environ["LOCALAPPDATA"]) / "MotorWorkbench" / "Runs")
+        for r in roots:
+            if r.is_dir():
+                latest = max(r.glob("*/measurement.csv"), key=lambda p: p.stat().st_mtime_ns, default=None)
+                if latest:
+                    return {"archivePath": str(latest.parent)}
         return state
 
     def csv_path(self, run_dir=None):
@@ -501,7 +522,7 @@ class Bench:
             "stallAmpNm": peak, "stallFreqHz": 1.0 / period, "stallDuty": 0.5,
             "sineStallPeakNm": peak, "sineStallPeriodS": period, "sineStallRampAps": 1.0,
         }
-        return self.run_steps([step], name=f"stall-{shape}", timeout_s=max(60, duration + 35), on_tick=on_tick)
+        return self.run_steps([step], name=f"stall-{shape}", timeout_s=max(120, duration + 90), on_tick=on_tick)
 
     def run(self, steps, name="custom-run", repeat_count=1, timeout_s=None, on_tick=None):
         """Run any custom list of step dicts on the real bench with optional live on_tick(state) monitor."""

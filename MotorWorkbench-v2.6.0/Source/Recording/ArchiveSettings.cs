@@ -61,21 +61,14 @@ namespace MotorWorkbench
                 return Path.Combine(JointModuleProfile.Root, "Runs");
 
             var cfg = Load();
-            if (!string.IsNullOrWhiteSpace(cfg.rootDir))
-            {
-                try
-                {
-                    Directory.CreateDirectory(cfg.rootDir);
-                    return cfg.rootDir;
-                }
-                catch { }
-            }
+            if (!string.IsNullOrWhiteSpace(cfg.rootDir) && CanWriteDirectory(cfg.rootDir))
+                return cfg.rootDir;
             string def = DefaultRoot();
             try { Directory.CreateDirectory(def); } catch { }
             return def;
         }
 
-        static bool CanWriteDirectory(string dir)
+        internal static bool CanWriteDirectory(string dir)
         {
             try
             {
@@ -151,13 +144,27 @@ namespace MotorWorkbench
             Process.Start(new ProcessStartInfo("explorer.exe", "\"" + folder + "\"") { UseShellExecute = true });
         }
 
+        static void CopyDirectoryRecursive(string srcDir, string dstDir)
+        {
+            Directory.CreateDirectory(dstDir);
+            foreach (string file in Directory.GetFiles(srcDir))
+                File.Copy(file, Path.Combine(dstDir, Path.GetFileName(file)), true);
+            foreach (string sub in Directory.GetDirectories(srcDir))
+                CopyDirectoryRecursive(sub, Path.Combine(dstDir, Path.GetFileName(sub)));
+        }
+
         internal static string CopyRunTo(string sourceFolder, string targetParentDir)
         {
             if (string.IsNullOrWhiteSpace(sourceFolder) || !Directory.Exists(sourceFolder))
                 throw new DirectoryNotFoundException("原始数据目录不存在：" + sourceFolder);
             if (string.IsNullOrWhiteSpace(targetParentDir))
                 throw new ArgumentException("目标目录为空。");
-            Directory.CreateDirectory(targetParentDir);
+            string fullSrc = Path.GetFullPath(sourceFolder).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            string fullTarget = Path.GetFullPath(targetParentDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            if (fullTarget.StartsWith(fullSrc, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("目标目录不能位于源记录目录内部。");
+            if (!CanWriteDirectory(targetParentDir))
+                throw new UnauthorizedAccessException("目标目录不可写：" + targetParentDir);
             string name = Path.GetFileName(sourceFolder.TrimEnd('\\', '/'));
             string dest = Path.Combine(targetParentDir, name);
             int n = 2;
@@ -166,11 +173,7 @@ namespace MotorWorkbench
                 dest = Path.Combine(targetParentDir, name + "_" + n);
                 n++;
             }
-            Directory.CreateDirectory(dest);
-            foreach (string file in Directory.GetFiles(sourceFolder))
-            {
-                File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), true);
-            }
+            CopyDirectoryRecursive(sourceFolder, dest);
             var cfg = Load();
             cfg.lastExportDir = targetParentDir;
             cfg.Save();

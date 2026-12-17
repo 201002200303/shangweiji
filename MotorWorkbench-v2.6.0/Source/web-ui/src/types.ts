@@ -230,7 +230,7 @@ export interface FeedforwardPt {
   mv: number;
 }
 
-export type CurveSource = 'local' | 'board' | 'scan' | 'empty';
+export type CurveSource = 'local' | 'board' | 'scan' | 'library' | 'empty';
 
 export interface BenchPreset {
   context?: Bench['context'] | null;
